@@ -1371,6 +1371,148 @@ namespace Mocer.Tests
             Assert.AreEqual(0, k1 + k2, "ドリフトが続く");
         }
 
+        // ---- タイヤの煙・跡・音（本当に滑っているときだけ出す） ---------------------------------------
+
+        struct EffectResult
+        {
+            public float seconds;     // 測った時間 [秒]
+            public float smoke;       // どれかのタイヤから煙が出ていた時間 [秒]
+            public float red;         // タイヤの表示が赤（滑っている）だった時間 [秒]
+            public float squeal;      // 鳴きの強さの平均 0〜1
+            public float drifting;    // ドリフト角 15° 以上の時間 [秒]
+            public float smokeWhileDrifting; // そのうち煙が出ていた時間 [秒]
+        }
+
+        /// <summary>操作しながら、煙・跡（TireEffects と同じ計算）・鳴き（CarAudio と同じ計算）・タイヤの表示の色を測る。15km/h 未満は数えない。</summary>
+        EffectResult MeasureEffects(float kmh, int gear, float seconds, System.Func<float, float, RawInput> inputs, bool abs = true)
+        {
+            var e = new EffectResult();
+            car.aids.abs = abs;
+            float squealSum = 0f;
+            Drive(ControlProfile.Keyboard(), kmh, gear, seconds, (t, seen) =>
+            {
+                if (car.Body.linearVelocity.magnitude * 3.6f >= 15f && t > 0f)
+                {
+                    float smoke = 0f, squeal = 0f, slip = 0f;
+                    foreach (WheelState w in car.Wheels)
+                    {
+                        if (!w.grounded) continue;
+                        smoke = Mathf.Max(smoke, Mocer.Effects.TireEffects.LevelOf(w));
+                        squeal = Mathf.Max(squeal, Mocer.Audio.CarAudio.SquealLevelOf(w));
+                        slip = Mathf.Max(slip, w.SlipToPeak);
+                    }
+                    e.seconds += Dt;
+                    if (smoke > 0.02f) e.smoke += Dt;
+                    if (slip > 1.5f) e.red += Dt;
+                    squealSum += squeal * Dt;
+                    if (Mathf.Abs(DriftAngle()) >= 15f) { e.drifting += Dt; if (smoke > 0.02f) e.smokeWhileDrifting += Dt; }
+                }
+                return inputs(t, seen);
+            });
+            e.squeal = e.seconds > 0f ? squealSum / e.seconds : 0f;
+            return e;
+        }
+
+        static string Describe(EffectResult e) =>
+            $"{e.seconds:0.0}秒のうち 煙{e.smoke:0.00}秒 表示が赤{e.red:0.00}秒 鳴き平均{e.squeal:0.00}" +
+            (e.drifting > 0f ? $" / ドリフト{e.drifting:0.0}秒のうち煙{e.smokeWhileDrifting:0.0}秒" : "");
+
+        /// <summary>
+        /// 煙とタイヤの跡は、ゴムが本当に路面をこすっているとき（ロック・ドリフト）だけ出て、ABS のブレーキではほとんど出ない。
+        /// 以前は「こすれる速さ」だけで決めていて、100km/h を超えると ABS のブレーキでも煙と跡が出て、
+        /// タイヤの表示もずっと赤になり、ロックしているように見えた（2026-12-03 のユーザーの声「ブレーキ中のタイヤのロックが気になる」）。
+        /// </summary>
+        [Test]
+        public void タイヤの煙と跡は_本当に滑っているときだけ出る()
+        {
+            TearDown(); SetUp();
+            EffectResult straight = MeasureEffects(140f, 4, 6f, (t, seen) => new RawInput { brake = 1f });
+            TearDown(); SetUp();
+            EffectResult turning = MeasureEffects(120f, 4, 7f, (t, seen) => new RawInput { steer = 1f, brake = 1f });
+            TearDown(); SetUp();
+            EffectResult locked = MeasureEffects(100f, 3, 5f, (t, seen) => new RawInput { brake = 1f }, abs: false);
+            TearDown(); SetUp();
+            EffectResult handbrake = MeasureEffects(80f, 2, 6f, (t, seen) => HeldDriftRight(t));
+            TearDown(); SetUp();
+            EffectResult power = MeasureEffects(50f, 2, 6f, (t, seen) => new RawInput { steer = 1f, throttle = 1f });
+            Report("タイヤの煙・跡・鳴き:" +
+                   $"\n  140km/hから↓（ABS）: {Describe(straight)}" +
+                   $"\n  120km/hから↓+→（ABS）: {Describe(turning)}" +
+                   $"\n  100km/hから↓（ABSなし・ロック）: {Describe(locked)}" +
+                   $"\n  サイドブレーキで振り出したドリフト: {Describe(handbrake)}" +
+                   $"\n  50km/hで→+↑のドリフト: {Describe(power)}");
+
+            Assert.Less(straight.smoke, 0.3f, "ABS のまっすぐのブレーキでは、煙はほとんど出ない");
+            Assert.Less(straight.red, straight.seconds * 0.3f, "ABS のブレーキでは、タイヤの表示はほとんど赤にならない");
+            Assert.Less(turning.smoke, turning.seconds * 0.2f, "ABS で曲がりながらのブレーキでも、煙はほとんど出ない");
+            Assert.Greater(locked.smoke, locked.seconds * 0.8f, "ロックしたら煙が出る");
+            Assert.Greater(locked.squeal, straight.squeal, "ロックしたほうが、ABS のブレーキより強く鳴く");
+            Assert.Greater(handbrake.smokeWhileDrifting, handbrake.drifting * 0.5f, "ドリフト中は煙が出る");
+            Assert.Greater(power.smokeWhileDrifting, power.drifting * 0.5f, "アクセルのドリフトでも煙が出る");
+        }
+
+        // ---- ブレーキを残したまま曲がり始めたときの、車の向きの変わり方（物理の確認） ----------------
+
+        /// <summary>
+        /// まっすぐブレーキで turnKmh まで減速 → ブレーキ（brake の強さ）を残したまま → を 0.8 秒押す。その間のいちばん大きいドリフト角 [度]。
+        /// directSteer が 0 以上なら、キーボードの補助を通さずに、最大舵角のその割合まで 0.25 秒で切る。
+        /// </summary>
+        float BrakeTurnInAngle(float frontBias, float brake, float entryKmh, int gear, float turnKmh, float directSteer, out bool spun)
+        {
+            spec.brakes.frontBias = frontBias; // ガレージの「ブレーキ配分（前）」と同じ値
+            car.simulateTires = true;
+            car.FitNewTires();
+            LaunchAt(entryKmh, gear, autoShift: true);
+            var assist = new DriveAssist();
+            ControlProfile profile = ControlProfile.Keyboard();
+            bool turning = false;
+            float turnAt = 0f, maxAngle = 0f;
+            spun = false;
+            for (float t = 0f; t < 8f; t += Dt)
+            {
+                if (!turning && car.Body.linearVelocity.magnitude * 3.6f <= turnKmh) { turning = true; turnAt = t; }
+                if (turning && t - turnAt >= 0.8f) break;
+                var raw = new RawInput { brake = turning ? brake : 1f, steer = turning ? 1f : 0f };
+                DriverCommand cmd = assist.Process(profile, raw, car, Dt);
+                if (turning && directSteer >= 0f) cmd.steer = directSteer * Mathf.Clamp01((t - turnAt) / 0.25f);
+                Step(cmd);
+                if (turning) maxAngle = Mathf.Max(maxAngle, DriftAngle());
+                if (Mathf.Abs(DriftAngle()) > 110f) { spun = true; break; }
+            }
+            return maxAngle;
+        }
+
+        /// <summary>
+        /// ブレーキを強く踏んだまま曲がり始めると、4輪ともブレーキでグリップを使い切っていて、曲がる力がほとんど残らない。
+        /// 前輪が先に滑って（アンダーステア）、後ろはほとんど出ない。本物の ABS 付きの車と同じ。
+        /// ブレーキを少しゆるめて（トレールブレーキ）、前後の配分を後ろ寄りにすると、後ろが出やすくなる。
+        /// キーボードの補助を通さずにハンドルを大きく切っても、全開のブレーキでは後ろはほとんど出ない
+        /// ＝止めているのは補助ではなく物理（2026-12-03 に「Space と ←→ だけでも後ろが出るように」を調べた記録。docs/pitfalls.md）。
+        /// </summary>
+        [Test]
+        public void ブレーキ全開で曲がると前が滑り_ゆるめて後ろ寄りの配分にすると後ろが出る()
+        {
+            var log = new StringBuilder();
+            bool anySpin = false;
+            foreach ((float entry, int gear, float turn) in new[] { (100f, 3, 60f), (120f, 4, 75f) })
+            {
+                TearDown(); SetUp();
+                float full = BrakeTurnInAngle(0.64f, 1f, entry, gear, turn, -1f, out bool s1);
+                TearDown(); SetUp();
+                float fullDirect = BrakeTurnInAngle(0.64f, 1f, entry, gear, turn, 0.6f, out bool s2);
+                TearDown(); SetUp();
+                float trail = BrakeTurnInAngle(0.5f, 0.6f, entry, gear, turn, -1f, out bool s3);
+                anySpin |= s1 | s2 | s3;
+                log.Append($"\n  {entry:0}→{turn:0}km/h: 全開ブレーキ{full:0}° 全開＋補助なしで大きく切る{fullDirect:0}° ゆるめて(6割)後ろ寄り(前50%){trail:0}°");
+
+                Assert.Less(full, 10f, "全開のブレーキで曲がり始めても、後ろはほとんど出ない（前が先に滑る）");
+                Assert.Less(fullDirect, 12f, "補助を通さずに大きく切っても、全開のブレーキでは後ろはほとんど出ない");
+                Assert.Greater(trail, full + 5f, "ブレーキをゆるめて後ろ寄りの配分にすると、後ろが出やすい");
+            }
+            Report($"ブレーキを残したまま→を0.8秒（いちばん大きいドリフト角）:{log}");
+            Assert.IsFalse(anySpin, "どの操作でもスピンしない");
+        }
+
         /// <summary>
         /// ヘアピンの立ち上がりで↑を押しっぱなしにしても、1速の回転の上限に張りついたままにならず、2速に上がって加速していく。
         /// 後輪が少し空転していると、車速から求めた回転はシフトアップの回転に届かないので、

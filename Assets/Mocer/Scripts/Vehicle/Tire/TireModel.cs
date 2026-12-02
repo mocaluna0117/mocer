@@ -162,6 +162,42 @@ namespace Mocer.Vehicle
         }
 
         /// <summary>
+        /// いまの滑りが「いちばんグリップする滑り」の何倍か（前後の滑り率と横すべり角を合わせたもの）。
+        /// タイヤは、限界までは路面をつかんだまま、ゴムがよじれて少しずつ遅れて（ずれて）転がっている。
+        /// 1 を大きく超えると、ゴムが路面をこすって本当に滑っている。
+        /// </summary>
+        public static float SlipToPeak(TireParams p, float slipRatio, float slipAngleRad)
+        {
+            float lat = Mathf.Abs(Mathf.Tan(slipAngleRad)) / Mathf.Tan(Mathf.Max(p.peakSlipAngleDeg, 0.5f) * Mathf.Deg2Rad);
+            float lon = Mathf.Abs(slipRatio) / Mathf.Max(p.peakSlipRatio, 0.01f);
+            return Mathf.Sqrt(lat * lat + lon * lon);
+        }
+
+        /// <summary>
+        /// ゴムが本当に路面をこすっている度合い 0〜1（煙とタイヤの跡に使う）。限界の 1.2 倍までは 0、2.5 倍で 1。
+        /// ABS のブレーキは限界のすぐ上（1〜1.3 倍）を行き来するので、ほとんど出ない。
+        /// ロック・空転・ドリフト（何倍も超える）では 1。
+        /// （以前は「こすれる速さ」だけで決めていて、速いときは ABS のブレーキでも煙と跡が出て、ロックしたように見えた）
+        /// </summary>
+        public static float SlidingShare(float slipToPeak)
+        {
+            return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(SlideStart, SlideFull, slipToPeak));
+        }
+
+        /// <summary>本当に滑り始めたとみなす滑り（限界の何倍か）。タイヤの表示の「赤」もここから。</summary>
+        public const float SlideStart = 1.2f;
+        const float SlideFull = 2.5f;
+
+        /// <summary>
+        /// タイヤが鳴く度合い 0〜1（音に使う）。本物のタイヤは、限界の少し手前から鳴き始める。
+        /// 限界の 0.6 倍から鳴き始め、1.4 倍で目いっぱい。ABS のブレーキでは、行き来に合わせて軽く鳴く。
+        /// </summary>
+        public static float SquealShare(float slipToPeak)
+        {
+            return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.6f, 1.4f, slipToPeak));
+        }
+
+        /// <summary>
         /// 温度によるグリップ倍率。適温で1、冷えすぎ・熱すぎの両方で下がる。
         /// 冷えている側はゆるやかに、熱すぎる側（熱ダレ）は急に下がる。
         /// </summary>

@@ -50,6 +50,15 @@ namespace Mocer.Audio
             if (car != null) lastWallHits = car.WallHitCount;
         }
 
+        /// <summary>
+        /// 1輪の鳴きの強さ 0〜1（ぬれ具合は入れない）。限界の少し手前から鳴き始める（WheelState.SquealSpeed）。
+        /// 以前は「こすれる速さ」だけで決めていて、速いときは限界に遠いゆるいカーブでも鳴いていた。
+        /// </summary>
+        public static float SquealLevelOf(WheelState w)
+        {
+            return Mathf.Clamp01((w.SquealSpeed - 2.5f) / 10f);
+        }
+
         void Update()
         {
             if (synth == null) return;
@@ -64,16 +73,10 @@ namespace Mocer.Audio
             synth.load = car.command.throttle;
             synth.boost = pt.Boost;
 
-            // タイヤが路面にこすれる速さ（煙と同じ考え方）。乾いた路面はキーッ、濡れた路面はシャー
-            float slide = 0f;
+            // タイヤが鳴く強さ。乾いた路面はキーッ、濡れた路面はシャー
+            float slideLevel = 0f;
             for (int i = 0; i < car.Wheels.Length; i++)
-            {
-                WheelState w = car.Wheels[i];
-                if (!w.grounded) continue;
-                float spin = w.omega * w.radius - w.vLong;
-                slide = Mathf.Max(slide, Mathf.Sqrt(w.vLat * w.vLat + spin * spin));
-            }
-            float slideLevel = Mathf.Clamp01((slide - 2.5f) / 10f);
+                if (car.Wheels[i].grounded) slideLevel = Mathf.Max(slideLevel, SquealLevelOf(car.Wheels[i]));
             float wet = Mathf.Clamp01(car.SurfaceWetness); // タイヤの下の路面のぬれ具合（トンネルの中は乾いている）
             synth.squeal = slideLevel * (1f - wet);
             float speed = Mathf.Abs(car.ForwardSpeed);

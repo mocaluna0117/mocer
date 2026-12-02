@@ -35,6 +35,17 @@ namespace Mocer.Effects
             for (int i = 0; i < 4; i++) smoke[i] = CreateSmoke(i);
         }
 
+        /// <summary>
+        /// 1輪の煙と跡の濃さ 0〜1（ぬれ具合は入れない）。
+        /// ゴムが本当に路面をこすって滑っている速さ（WheelState.SlidingSpeed）で決める。
+        /// 以前は「こすれる速さ」だけで決めていて、100km/h を超えると ABS のブレーキ（タイヤはロックしていない）でも
+        /// 煙と跡が出て、ロックしたように見えた（2026-12-03 のユーザーの声）。本物でも、ABS のブレーキで煙はまず出ない。
+        /// </summary>
+        public static float LevelOf(WheelState w, float threshold = 3.5f)
+        {
+            return Mathf.Clamp01((w.SlidingSpeed - threshold) / 12f);
+        }
+
         ParticleSystem CreateSmoke(int index)
         {
             var go = new GameObject("TireSmoke" + index);
@@ -82,10 +93,7 @@ namespace Mocer.Effects
             {
                 WheelState w = car.Wheels[i];
                 if (!w.grounded) { marking[i] = false; continue; }
-                // 路面に対してタイヤがこすれる速さ（横滑り ＋ 回転と進む速さの差）
-                float spinSlip = w.omega * w.radius - w.vLong;
-                float slide = Mathf.Sqrt(w.vLat * w.vLat + spinSlip * spinSlip);
-                float level = Mathf.Clamp01((slide - slideThreshold) / 12f);
+                float level = LevelOf(w, slideThreshold);
 
                 // 煙: 乾いた路面ほど多い
                 float smokeLevel = level * (1f - wet * 0.9f);

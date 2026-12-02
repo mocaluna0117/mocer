@@ -63,6 +63,28 @@ namespace Mocer.Vehicle
             }
         }
 
+        /// <summary>路面に対してタイヤがこすれる速さ [m/s]（横すべり ＋ 回転と進む速さの差）。</summary>
+        public float RubSpeed
+        {
+            get
+            {
+                float slipLong = omega * radius - vLong;
+                return Mathf.Sqrt(vLat * vLat + slipLong * slipLong);
+            }
+        }
+
+        /// <summary>いまの滑りが「いちばんグリップする滑り」の何倍か（TireModel.SlipToPeak）。</summary>
+        public float SlipToPeak => tire != null ? TireModel.SlipToPeak(tire, slipRatio, slipAngleRad) : 10f;
+
+        /// <summary>
+        /// ゴムが本当に路面をこすって滑っている速さ [m/s]。煙とタイヤの跡に使う。
+        /// 限界の手前のずれ（ゴムのよじれ）は数えないので、速いときの ABS のブレーキや、限界ぎりぎりのコーナリングでは小さい。
+        /// </summary>
+        public float SlidingSpeed => RubSpeed * TireModel.SlidingShare(SlipToPeak);
+
+        /// <summary>タイヤが鳴く元になる速さ [m/s]。限界の少し手前から数える（音に使う）。</summary>
+        public float SquealSpeed => RubSpeed * TireModel.SquealShare(SlipToPeak);
+
         /// <summary>このタイヤが出せる力のうち、いま何割使っているか（1以上で限界）。</summary>
         public float GripUsage
         {

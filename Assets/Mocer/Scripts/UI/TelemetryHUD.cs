@@ -45,6 +45,7 @@ namespace Mocer.Hud
         bool weatherSearched, sessionSearched;
         bool tireWarned; // タイヤの交換どきのお知らせを、もう出したか
         const float ToastTextHeight = 40f; // お知らせの文字の欄の、ふだんの高さ（2行ぶん）
+        const float RedSlipToPeak = 1.5f;  // タイヤの欄を赤（滑っている）にする滑り（限界の何倍か）
         Text weatherText, roadText, hydroText;
         Text timingTitle, timingTime, timingBest, timingStatus;
         float timer;
@@ -163,11 +164,11 @@ namespace Mocer.Hud
             for (int i = 0; i < 4; i++)
             {
                 WheelState w = vehicle.Wheels[i];
-                // 滑り量が「最大グリップになる滑り量」を超えたら、限界を超えて滑っていると判断する
-                float lat = Mathf.Abs(w.slipAngleRad) / (w.tire.peakSlipAngleDeg * Mathf.Deg2Rad);
-                float lon = Mathf.Abs(w.slipRatio) / w.tire.peakSlipRatio;
-                float slip = Mathf.Sqrt(lat * lat + lon * lon);
-                Color c = !w.grounded ? Color.gray : slip > 1.15f ? Red : slip > 0.75f ? Yellow : Green;
+                // 滑りが「いちばんグリップする滑り」の何倍か。限界の手前は黄、はっきり超えて本当に滑っていたら赤。
+                // ABS のブレーキは限界のすぐ上（1〜1.3 倍）を行き来するので黄になる
+                // （以前は 1.15 倍で赤にしていて、ABS が働くとずっと赤になり、ロックしているように見えた）
+                float slip = w.SlipToPeak;
+                Color c = !w.grounded ? Color.gray : slip > RedSlipToPeak ? Red : slip > 0.75f ? Yellow : Green;
 
                 wheelStrip[i].color = c;
                 wheelBar[i].color = c;
