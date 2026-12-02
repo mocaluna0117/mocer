@@ -170,6 +170,15 @@ namespace Mocer.Garage
             return rt;
         }
 
+        /// <summary>
+        /// タイヤが交換どき（8割以上減った）なら、赤い字の「交換どき」。そうでなければ空。
+        /// すり減ったタイヤは、使い切るとグリップが新品の 65% まで落ちて、とても滑りやすくなるため。
+        /// </summary>
+        string ReplaceSoonNote()
+        {
+            return 1f - garage.TireRemaining() >= TireShop.ReplaceSoonWear ? "  <color=#ff6a55>交換どき</color>" : "";
+        }
+
         string StatsText()
         {
             var spec = garage.CurrentSpec;
@@ -180,7 +189,7 @@ namespace Mocer.Garage
                    $"最高出力  {power:0} PS（{atRpm:0} rpm）\n" +
                    $"最大トルク  {CarStats.PeakTorque(spec):0} N·m\n" +
                    $"車重  {spec.body.mass:0} kg（{CarStats.PowerToWeight(spec):0.00} kg/PS）\n" +
-                   $"タイヤ  {tire.name}（残り {garage.TireRemaining() * 100f:0}%）\n" +
+                   $"タイヤ  {tire.name}（残り {garage.TireRemaining() * 100f:0}%）{ReplaceSoonNote()}\n" +
                    $"グリップ  {CarStats.Grip(spec):0.00}   切れ角  {spec.steering.maxAngleDeg:0}°\n" +
                    $"ブレーキ  {spec.brakes.maxTorque:0} N·m   ファイナル {spec.gearbox.finalDrive:0.00}\n" +
                    $"ダウンフォース  前 {spec.aero.downforceFront:0.00} / 後 {spec.aero.downforceRear:0.00}";

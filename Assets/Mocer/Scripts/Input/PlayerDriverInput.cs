@@ -60,6 +60,12 @@ namespace Mocer.Controls
         /// <summary>ドリフトのきっかけ補助が、いまサイドブレーキを引いているか（表示用）。</summary>
         public bool DriftAssistActive => assist.DriftStartActive;
 
+        /// <summary>
+        /// ドリフトのきっかけ補助は「入」だが、タイヤのすり減り・雨・熱ダレで後輪のグリップが落ちているため、
+        /// いまはお休みしているか（表示用）。お休み中は「入」でも「切」でも走りは同じになる。
+        /// </summary>
+        public bool DriftAssistPaused => DriftAssist && assist.DriftStartPaused;
+
         /// <summary>最後に読んだ入力（補助をかける前。走りの記録用）。</summary>
         public RawInput LastInput => latestInput;
 

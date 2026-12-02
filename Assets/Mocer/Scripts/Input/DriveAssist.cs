@@ -156,6 +156,16 @@ namespace Mocer.Controls
         /// <summary>後輪のグリップの落ち具合 0=いつもどおり 〜 1=大きく落ちている（表示用）。</summary>
         public float LowGrip { get; private set; }
 
+        /// <summary>
+        /// グリップの落ち具合（LowGrip）がこれ以上だと、ドリフトのきっかけ補助（自動のサイドブレーキ）はお休みする。
+        /// 雨・すり減ったタイヤ・熱ダレのときに自動で引くと、立て直せずにスピンしやすいため。
+        /// 後輪のグリップが新品・適温・乾いた路面の約 9 割（0.95 − 0.25×0.2）を下回ると、お休みになる。
+        /// </summary>
+        public const float DriftStartMaxLowGrip = 0.2f;
+
+        /// <summary>グリップが落ちているので、ドリフトのきっかけ補助がお休みしているか（表示用）。</summary>
+        public bool DriftStartPaused => LowGrip >= DriftStartMaxLowGrip;
+
         public void Reset()
         {
             steerAngleDeg = 0f;
@@ -199,7 +209,7 @@ namespace Mocer.Controls
             bool wantsDrift = profile.driftStart && Mathf.Abs(raw.steer) > 0.9f && raw.throttle > 0.9f && raw.brake < 0.1f
                               && speed > minKmh / 3.6f && speed < 110f / 3.6f
                               && sinceDrift > 1.5f
-                              && LowGrip < 0.2f   // 雨・すり減ったタイヤ・熱ダレのときは使わない（立て直せずスピンしやすいため）
+                              && LowGrip < DriftStartMaxLowGrip // 雨・すり減ったタイヤ・熱ダレのときは使わない（立て直せずスピンしやすいため）
                               // 曲がり始めているか（ブレーキの直後は切り始めたばかりで横Gがまだ小さいので、低めで判断する）
                               && lateralG * Mathf.Sign(raw.steer) > (afterBraking ? 0.3f : 0.45f);
             intentTime = wantsDrift ? intentTime + dt : 0f;

@@ -25,6 +25,8 @@ DRIFT_END_HOLD = 0.2     # 終わりとみなす長さ [秒]
 DRIFT_MIN_KMH = 15.0
 DRIFT_MIN_SEC = 0.3
 SPIN_DEG = 80.0          # ここまで回ったらスピン
+TIRE_WORN_PCT = 80.0     # 後輪の摩耗がこれ以上なら「すり減っている」（ゲームの「交換どき」と同じ。TireShop.ReplaceSoonWear）
+LOWGRIP_PAUSE = 0.2      # グリップの落ち具合がこれ以上だと、ドリフト補助がお休みする（DriveAssist.DriftStartMaxLowGrip）
 
 
 def load(path):
@@ -176,6 +178,30 @@ def timeline(rows, t0, t1, step=0.2):
               f"{fmt(r['steer_deg']):>5} {fmt(r['drift']):>5} {fmt(r['guard'], '{:.2f}'):>4} {fmt(r['spin_r'], '{:.2f}'):>5}  {' '.join(extra)}")
 
 
+def tire_warning(rows):
+    """
+    タイヤの状態を最初に確かめる。すり減ったタイヤ・グリップの落ちた状態（雨・熱ダレ）で走った記録は、
+    挙動の調整の材料にならない（2026-12-02、後輪を使い切ったまま走った記録を、はじめは見落とした）。
+    wear_r = 後輪の摩耗 [%]（0=新品・100=使い切り）、lowgrip = 後輪のグリップの落ち具合（0=いつもどおり）。
+    """
+    wear = [r["wear_r"] for r in rows if r["wear_r"] is not None]
+    low = [r["lowgrip"] for r in rows if r["lowgrip"] is not None and (r["kmh"] or 0) > 20]
+    temp = [r["temp_r"] for r in rows if r["temp_r"] is not None]
+    if not wear:
+        return
+    print(f"  後輪のタイヤ: 摩耗 {min(wear):.0f}〜{max(wear):.0f}%"
+          + (f" / 温度 {min(temp):.0f}〜{max(temp):.0f}℃" if temp else "")
+          + (f" / グリップの落ち具合 平均 {sum(low) / len(low):.2f}" if low else ""))
+    worn = share(rows, lambda r: (r["wear_r"] or 0) >= TIRE_WORN_PCT)
+    paused = share([r for r in rows if (r["kmh"] or 0) > 20], lambda r: (r["lowgrip"] or 0) >= LOWGRIP_PAUSE)
+    if worn > 0:
+        print(f"  ！！ 後輪が {TIRE_WORN_PCT:.0f}% 以上すり減っていた時間 {worn:.0f}%。"
+              "すり減ったタイヤはずっと滑りやすい（使い切るとグリップが新品の 65%）。"
+              "挙動の調整の材料にする前に、新品のタイヤで走った記録と比べること")
+    if paused > 0:
+        print(f"  ！！ 後輪のグリップが落ちて、ドリフト補助がお休みしていた時間 {paused:.0f}%（この間は補助の入・切で差が出ない）")
+
+
 def summarize(path, at=None):
     notes, rows = load(path)
     if not rows:
@@ -202,6 +228,7 @@ def summarize(path, at=None):
           f" / 壁 {len(hits)} 回 / リセット {len(resets)} 回 / 印 {len(marks)} 個")
     print(f"  ドリフト補助が入っていた時間 {share(rows, lambda r: (r['dassist'] or 0) > 0):.0f}%"
           f" / キーボード {share(rows, lambda r: r['dev'] == 'K'):.0f}%")
+    tire_warning(rows)
 
     drifts = find_drifts(rows)
     print(f"\n  ドリフト {len(drifts)} 回（角度 {DRIFT_START_DEG:.0f}° 以上・{DRIFT_MIN_KMH:.0f} km/h 以上を {DRIFT_MIN_SEC} 秒以上）")

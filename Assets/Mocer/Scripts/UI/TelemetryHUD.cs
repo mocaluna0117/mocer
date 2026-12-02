@@ -43,6 +43,8 @@ namespace Mocer.Hud
         WeatherSystem weather;
         CourseSession session;
         bool weatherSearched, sessionSearched;
+        bool tireWarned; // タイヤの交換どきのお知らせを、もう出したか
+        const float ToastTextHeight = 40f; // お知らせの文字の欄の、ふだんの高さ（2行ぶん）
         Text weatherText, roadText, hydroText;
         Text timingTitle, timingTime, timingBest, timingStatus;
         float timer;
@@ -132,7 +134,13 @@ namespace Mocer.Hud
             // ABS・TCS: オンなら名前を表示し、作動中は「作動」と出して色を変える
             string abs = !vehicle.aids.abs ? "ABS 切" : vehicle.AbsActive ? "ABS 作動" : "ABS 入";
             string tcs = !vehicle.aids.tcs ? "TCS 切" : vehicle.TcsActive ? "TCS 作動" : "TCS 入";
-            string drift = playerInput == null || !playerInput.UsingKeyboard ? "" : !playerInput.DriftAssist ? "   ドリフト補助 切" : playerInput.DriftAssistActive ? "   ドリフト補助 作動" : "   ドリフト補助 入";
+            // ドリフト補助は、タイヤのすり減り・雨・熱ダレで後輪のグリップが落ちるとお休みする。
+            // そのときに「入」と出すと、「入」でも「切」でも同じなのに気づけないので、「お休み」と出す
+            string drift = playerInput == null || !playerInput.UsingKeyboard ? ""
+                         : !playerInput.DriftAssist ? "   ドリフト補助 切"
+                         : playerInput.DriftAssistActive ? "   ドリフト補助 作動"
+                         : playerInput.DriftAssistPaused ? "   ドリフト補助 お休み" // 理由まで書くと、ABS・TCS が「作動」のとき欄からはみ出す
+                         : "   ドリフト補助 入";
             aidsText.text = $"{abs}   {tcs}{drift}";
             aidsText.color = vehicle.AbsActive || vehicle.TcsActive || (playerInput != null && playerInput.DriftAssistActive) ? Yellow : Color.white;
 
@@ -342,11 +350,46 @@ namespace Mocer.Hud
             resultInfo.text = $"{(r.newBest ? "自己ベスト更新！\n" : "")}{laps}{nextText}\n所持金 ¥{r.moneyAfter:N0}";
         }
 
+        /// <summary>
+        /// 右下の所持金の欄。タイヤが交換どき（8割以上減った）なら、赤い字で交換をすすめる。
+        /// 減ったタイヤは同じ走り方でもずっと滑りやすくなる（使い切ると、グリップが新品の 65%）のに、
+        /// 左下のタイヤ欄の「残り 0%」だけでは気づきにくかったため（2026-12-02、すり減った後輪のまま
+        /// 「スピンしやすい」と感じていた）。交換どきになったときに一度だけ、画面の上にもお知らせを出す。
+        /// </summary>
+        void RefreshTireWarning(PlayerProfile profile)
+        {
+            int worst = TireShop.MostWorn(vehicle, out float wear);
+            bool replaceSoon = vehicle != null && wear >= TireShop.ReplaceSoonWear;
+            if (!replaceSoon)
+            {
+                moneyText.text = $"所持金 ¥{profile.money:N0}    タイヤ交換(N) ¥{TireShop.Price:N0}    G=ガレージ";
+                moneyText.color = Color.white;
+                tireWarned = false; // 新品に替えたら、次に減ったときにまたお知らせする
+                return;
+            }
+
+            int remaining = Mathf.RoundToInt((1f - wear) * 100f); // 左下のタイヤ欄と同じ丸め方
+            string key = playerInput == null || playerInput.UsingKeyboard ? "N" : "十字キー上";
+            moneyText.text = $"所持金 ¥{profile.money:N0}    タイヤ残り {remaining}% → 交換({key}) ¥{TireShop.Price:N0}";
+            moneyText.color = Red;
+
+            if (!tireWarned)
+            {
+                tireWarned = true;
+                // グリップがどれだけ落ちているか（摩耗だけの分。温度や雨の分は入れない）
+                float loss = 1f - TireModel.WearGripFactor(vehicle.Wheels[worst].tire, wear);
+                string where = worst >= 2 ? "後ろ" : "前";
+                GameMessages.Post($"{where}のタイヤが残り {remaining}%（グリップ -{loss * 100f:0}%）。" +
+                                  $"とても滑りやすいので、{key} で新品に交換しよう（¥{TireShop.Price:N0}）",
+                                  new Color(1f, 0.55f, 0.45f), 8f);
+            }
+        }
+
         /// <summary>所持金・お知らせ・操作説明（キー配置に合わせる）。</summary>
         void RefreshCommon()
         {
             PlayerProfile profile = GameProfile.Current;
-            moneyText.text = $"所持金 ¥{profile.money:N0}    タイヤ交換(N) ¥{TireShop.Price:N0}    G=ガレージ";
+            RefreshTireWarning(profile);
 
             // お知らせ。結果を表示している間は、結果の枠の一番下に出す（重ならないように）
             bool showingResult = resultPanel.activeSelf;
@@ -357,6 +400,12 @@ namespace Mocer.Hud
             {
                 toastText.text = GameMessages.Text;
                 toastText.color = GameMessages.Color;
+                // 長いお知らせ（タイヤの交換どきなど）は3行になることがあるので、枠の高さを文字に合わせる。
+                // 短いお知らせは、これまでどおりの高さ（2行ぶん）
+                float textHeight = Mathf.Max(ToastTextHeight, toastText.preferredHeight);
+                toastText.rectTransform.sizeDelta = new Vector2(toastText.rectTransform.sizeDelta.x, textHeight);
+                var panel = (RectTransform)toastPanel.transform;
+                panel.sizeDelta = new Vector2(panel.sizeDelta.x, textHeight + 8f);
             }
 
             KeyboardLayout k = playerInput != null ? playerInput.Layout : KeyboardLayouts.Default;
@@ -484,7 +533,7 @@ namespace Mocer.Hud
 
             RectTransform toast = Panel(parent, "Toast", new Vector2(0.5f, 1f), new Vector2(0f, -210f), new Vector2(380f, 48f));
             toastPanel = toast.gameObject;
-            toastText = Label(toast, 10, 4, 360, 40, 14, FontStyle.Normal, TextAnchor.MiddleCenter);
+            toastText = Label(toast, 10, 4, 360, ToastTextHeight, 14, FontStyle.Normal, TextAnchor.MiddleCenter);
             toastText.horizontalOverflow = HorizontalWrapMode.Wrap; // 長いお知らせは折り返す
             toastPanel.SetActive(false);
         }

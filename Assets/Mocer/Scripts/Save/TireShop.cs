@@ -14,6 +14,31 @@ namespace Mocer.Save
         /// <summary>いま履いている種類のタイヤ4本の値段（円）。</summary>
         public static long Price => PartCatalog.FindTire(GameProfile.Current.tireCompound).price;
 
+        /// <summary>
+        /// 交換どきの摩耗（0〜1）。これ以上減ったタイヤがあれば、画面とガレージで交換をすすめる。
+        /// 8割を過ぎると、グリップが急に落ちる（TireModel.WearProgress）ため。
+        /// </summary>
+        public const float ReplaceSoonWear = 0.8f;
+
+        /// <summary>
+        /// 4本のうち、いちばん減っているタイヤの番号（0=左前, 1=右前, 2=左後, 3=右後）と、その摩耗（0〜1）。
+        /// </summary>
+        public static int MostWorn(VehicleController car, out float wear)
+        {
+            int index = 0;
+            wear = 0f;
+            if (car == null || car.tires == null) return index;
+            for (int i = 0; i < car.tires.Length; i++)
+            {
+                if (car.tires[i].wear > wear)
+                {
+                    wear = car.tires[i].wear;
+                    index = i;
+                }
+            }
+            return index;
+        }
+
         /// <summary>同じ種類の新品に交換する。お金が足りなければ何もせず false。</summary>
         public static bool TryBuy(VehicleController car, PlayerProfile profile)
         {
