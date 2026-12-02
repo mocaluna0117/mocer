@@ -252,7 +252,14 @@ namespace Mocer.Tests
         {
             // 聞き比べ用に、標準と、高さ・鳴きの強さを変えた案を WAV に書き出す（ここで音は鳴らさない）
             string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Logs", "sound"));
-            (string name, float pitch, float tone)[] variants = { ("A_standard", 1f, 1f), ("B_higher", 1.3f, 1.6f), ("C_lower", 0.8f, 0.5f) };
+            // 標準 = ゲームで使っている初期値。高め・低めは、そこから少しずらしたもの
+            var d = new CarSoundSynth(Rate);
+            (string name, float pitch, float tone)[] variants =
+            {
+                ("standard", d.squealPitch, d.squealTone),
+                ("higher", d.squealPitch * 1.13f, d.squealTone * 1.25f),
+                ("lower", d.squealPitch * 0.87f, d.squealTone * 0.75f),
+            };
             float stdCentroid = 0f, stdPeak = 0f, stdRms = 0f;
             foreach (var v in variants)
             {
@@ -260,7 +267,7 @@ namespace Mocer.Tests
                 WriteWav(System.IO.Path.Combine(dir, $"drift_tires_{v.name}.wav"), tires);
                 WriteWav(System.IO.Path.Combine(dir, $"drift_scene_{v.name}.wav"), DriftScene(true, v.pitch, v.tone));
                 MeasureSqueal(tires, v.name, out float c, out float p, out float r);
-                if (v.name == "A_standard") { stdCentroid = c; stdPeak = p; stdRms = r; }
+                if (v.name == "standard") { stdCentroid = c; stdPeak = p; stdRms = r; }
             }
             Debug.Log($"[SOUND] 書き出し先: {dir}");
 

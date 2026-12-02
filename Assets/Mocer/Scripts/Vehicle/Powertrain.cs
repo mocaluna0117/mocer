@@ -497,7 +497,13 @@ namespace Mocer.Vehicle
             float roadRpmPerRatio = roadSpeed / wa.radius * RadToRpm; // これにギア比を掛けると回転数になる
             float currentRpm = roadRpmPerRatio * Mathf.Abs(TotalRatio(Gear));
 
-            if (Gear < GearCount && currentRpm > g.upshiftRpm && throttle > 0.1f)
+            // シフトアップは、ふだんは車速から求めた回転で判断する。
+            // ただし、後輪が少し空転している（滑り率 0.25 未満）と、車速から求めた回転はシフトアップの回転に届かないのに、
+            // エンジンは回転の上限に当たっていて、1速のまま加速しなくなることがあった（ヘアピンの立ち上がりで 58km/h のまま）。
+            // そこで、クラッチがつながっていて、エンジンが回転の上限のすぐ手前まで来ていたら、それでも上げる。
+            // （シフトアップの回転で判断すると、発進でわずかに空転しただけで早めに上がり、加速が遅くなったため、上限の手前にする）
+            bool atLimiter = ClutchEngagement > 0.9f && EngineRpm > spec.engine.redlineRpm - 100f;
+            if (Gear < GearCount && (currentRpm > g.upshiftRpm || atLimiter) && throttle > 0.1f)
             {
                 BeginShift(Gear + 1);
                 return;

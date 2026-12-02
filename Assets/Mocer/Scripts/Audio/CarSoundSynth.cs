@@ -40,10 +40,11 @@ namespace Mocer.Audio
         /// <summary>気筒数（爆発の回数が変わり、音の高さが変わる）。</summary>
         public int cylinders = 4;
 
-        /// <summary>スキール音の高さの倍率（1=標準。大きいほど高い音）。</summary>
-        public float squealPitch = 1f;
-        /// <summary>スキール音の中の「キュー」という鳴きの強さ（1=標準。0なら、こすれる音だけ）。</summary>
-        public float squealTone = 1f;
+        // 2026-12-02 に聞き比べてもらい、「A（高さ1・鳴き1）と B（高さ1.3・鳴き1.6）の中間くらい」に決まった
+        /// <summary>スキール音の高さの倍率（大きいほど高い音。変えても音量は変わらない）。</summary>
+        public float squealPitch = 1.15f;
+        /// <summary>スキール音の中の「キュー」という鳴きの強さ（0なら、こすれる音だけ）。</summary>
+        public float squealTone = 1.3f;
 
         // ---- 音の処理の中だけで使う値 ----
         float rpmS = 900f, loadS, boostS, squealS, hissS, windS, volumeS, panS;

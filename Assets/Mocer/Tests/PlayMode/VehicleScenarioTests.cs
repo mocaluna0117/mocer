@@ -458,7 +458,7 @@ namespace Mocer.Tests
                 r.totalYaw += Mathf.Abs(car.Body.angularVelocity.y) * Mathf.Rad2Deg * Dt;
                 if (t > seconds * 0.4f) { angleSum += drift; r.meanSpeed += car.SpeedKmh; count++; r.minAngleLate = Mathf.Min(r.minAngleLate, drift); r.maxAngleLate = Mathf.Max(r.maxAngleLate, drift); }
                 if (Mathf.RoundToInt(t * 100f) % driveLogEvery == 0)
-                    log.Append($"\n  t={t:0.00}s 速度={car.SpeedKmh:0}km/h {car.Powertrain.Gear}速 後輪滑り角={car.RearAxleSlipAngleDeg:0}° 前輪滑り角={car.FrontAxleSlipAngleDeg:0}° ドリフト角={drift:0}° 舵角={car.SteerAngleDeg:0}° 入力(左右={raw.steer:0.0} アクセル={raw.throttle:0.0}) 実アクセル={cmd.throttle:0.00} ブレーキ={cmd.brake:0.0}{(car.AbsActive ? "(ABS)" : "")} 抑制={assist.SpinGuardCut:0.00} {car.Powertrain.EngineRpm:0}rpm 後輪スリップ率={car.Wheels[3].slipRatio:0.00} 横G={car.LocalAccelG.x:0.00}");
+                    log.Append($"\n  t={t:0.00}s 速度={car.SpeedKmh:0}km/h {car.Powertrain.Gear}速 後輪滑り角={car.RearAxleSlipAngleDeg:0}° 前輪滑り角={car.FrontAxleSlipAngleDeg:0}° ドリフト角={drift:0}° 舵角={car.SteerAngleDeg:0}° 入力(左右={raw.steer:0.0} アクセル={raw.throttle:0.0}) 実アクセル={cmd.throttle:0.00} ブレーキ={cmd.brake:0.0}{(car.AbsActive ? "(ABS)" : "")} 抑制={assist.SpinGuardCut:0.00} 空転抑制={assist.TractionCut:0.00} {car.Powertrain.EngineRpm:0}rpm 後輪スリップ率={car.Wheels[3].slipRatio:0.00} 横G={car.LocalAccelG.x:0.00}");
                 if (Mathf.Abs(drift) > 110f) { r.spun = true; break; }
                 // 止まったあともブレーキを押し続けると、ATはバックに入る（仕様）。
                 // 後ろ向きに走るとスピンと見分けがつかないので、バックに入ったらそこで計測を終える
@@ -1369,6 +1369,45 @@ namespace Mocer.Tests
             Assert.AreEqual(0, s1 + s2, "スピンしない");
             Assert.AreEqual(0, n1 + n2, "ドリフトが始まる");
             Assert.AreEqual(0, k1 + k2, "ドリフトが続く");
+        }
+
+        /// <summary>
+        /// ヘアピンの立ち上がりで↑を押しっぱなしにしても、1速の回転の上限に張りついたままにならず、2速に上がって加速していく。
+        /// 後輪が少し空転していると、車速から求めた回転はシフトアップの回転に届かないので、
+        /// 以前は 1速・7150rpm・58km/h のまま、9秒たっても2速に上がらなかった（2026-12-02 にユーザーが「加速しなくなる」と報告）。
+        /// 操作は、人がやるように、ドリフト角が大きければ逆のキー、小さければ曲がる向きのキーを押す。
+        /// </summary>
+        [Test]
+        public void ヘアピンの立ち上がりで_アクセルを踏みっぱなしでも_1速の上限で止まらず2速に上がる()
+        {
+            var log = new StringBuilder();
+            bool allShifted = true, anySpin = false;
+            foreach ((float entry, float turn) in new[] { (80f, 35f), (100f, 50f) })
+            {
+                TearDown(); SetUp();
+                int phase = 0;
+                float accelAt = 0f, shiftedAfter = -1f, maxKmh = 0f;
+                DriftResult r = Drive(ControlProfile.Keyboard(), entry, 3, 9f, (t, seen) =>
+                {
+                    float kmh = car.Body.linearVelocity.magnitude * 3.6f;
+                    if (phase == 0 && kmh <= turn) { phase = 1; accelAt = t; }
+                    if (phase == 1 && t - accelAt >= 0.3f) { phase = 2; accelAt = t; }
+                    if (phase < 2) return new RawInput { steer = phase == 1 ? 1f : 0f, brake = 1f };
+                    maxKmh = Mathf.Max(maxKmh, kmh);
+                    if (shiftedAfter < 0f && car.Powertrain.Gear >= 2) shiftedAfter = t - accelAt;
+                    if (phase == 2 && seen >= 20f) phase = 3;
+                    if (phase == 2) return new RawInput { steer = 1f, throttle = 1f };
+                    float steer = seen > 35f ? -1f : (seen < 15f ? 1f : 0f);
+                    return new RawInput { steer = steer, throttle = 1f };
+                });
+                log.Append($"\n  {entry:0}→{turn:0}km/h: {(shiftedAfter >= 0f ? $"↑を踏んでから{shiftedAfter:0.0}秒で2速" : "2速に上がらない")} ↑のあとの最高{maxKmh:0}km/h{(r.spun ? " スピン" : "")}");
+                if (shiftedAfter < 0f) allShifted = false;
+                if (r.spun) anySpin = true;
+            }
+            Report($"ヘアピンの立ち上がり（↑を押しっぱなし・←→は角度を見て押し分ける）:{log}");
+
+            Assert.IsFalse(anySpin, "スピンしない");
+            Assert.IsTrue(allShifted, "1速の回転の上限に張りついたままにならず、2速に上がる");
         }
 
         // ---- 車種（M9） ---------------------------------------------------------------
