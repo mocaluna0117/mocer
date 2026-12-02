@@ -74,7 +74,7 @@ namespace Mocer.Audio
                 slide = Mathf.Max(slide, Mathf.Sqrt(w.vLat * w.vLat + spin * spin));
             }
             float slideLevel = Mathf.Clamp01((slide - 2.5f) / 10f);
-            float wet = Mathf.Clamp01(car.trackWetness);
+            float wet = Mathf.Clamp01(car.SurfaceWetness); // タイヤの下の路面のぬれ具合（トンネルの中は乾いている）
             synth.squeal = slideLevel * (1f - wet);
             float speed = Mathf.Abs(car.ForwardSpeed);
             synth.hiss = wet * Mathf.Clamp01(speed / 25f) * 0.6f + slideLevel * wet * 0.4f;

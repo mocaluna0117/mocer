@@ -91,6 +91,7 @@ namespace Mocer.Tests
             Assert.IsNotNull(GameObject.Find(tunnel.name), "トンネルがある");
             Assert.IsNotNull(GameObject.Find(bridge.name), "橋がある");
             Assert.IsNotNull(GameObject.Find(view.name), "展望台がある");
+            Assert.IsNotNull(GameObject.Find("RetainingWalls"), "擁壁（少なくともトンネルの入口の前後）がある");
 
             // 看板の文字は、手前の壁や山に隠れるシェーダーで描く（フォントの材料のままだと透けて見える）
             WorldLabel[] labels = Object.FindObjectsByType<WorldLabel>(FindObjectsSortMode.None);

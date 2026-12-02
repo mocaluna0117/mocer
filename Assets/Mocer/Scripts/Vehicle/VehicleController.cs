@@ -107,6 +107,12 @@ namespace Mocer.Vehicle
         /// <summary>後輪の下の路面の、水のたまりやすさ（0 = トンネルの中などぬれない路面、1 = 普通）。水しぶきの量に使う。</summary>
         public float RearSurfaceWater => Mathf.Max(surfaceWater[2], surfaceWater[3]);
 
+        /// <summary>
+        /// タイヤの下の路面のぬれ具合（0〜1。4輪でいちばんぬれている所）。雨でもトンネルの中は 0。
+        /// タイヤの音やタイヤの煙の「ぬれているか」に使う（コース全体のぬれ具合は trackWetness）。
+        /// </summary>
+        public float SurfaceWetness => trackWetness * Mathf.Clamp01(Mathf.Max(Mathf.Max(surfaceWater[0], surfaceWater[1]), Mathf.Max(surfaceWater[2], surfaceWater[3])));
+
         /// <summary>前の車の後ろで、空気抵抗がどれだけ減っているか（0〜0.45。スリップストリーム）。</summary>
         public float Slipstream { get; private set; }
 
@@ -167,7 +173,7 @@ namespace Mocer.Vehicle
         readonly float[] wheelLeanLocalDeg = new float[4]; // 車体から見たタイヤの傾き（右へ倒れていると+）。見た目用
         Vector3 lastVelocity;
         readonly Dictionary<Collider, TrackSurface> surfaceCache = new Dictionary<Collider, TrackSurface>();
-        readonly float[] surfaceWater = new float[4]; // 各輪の下の路面の、水のたまりやすさ
+        readonly float[] surfaceWater = { 1f, 1f, 1f, 1f }; // 各輪の下の路面の、水のたまりやすさ（地面に着くまでは「普通の路面」）
 
         void Awake()
         {

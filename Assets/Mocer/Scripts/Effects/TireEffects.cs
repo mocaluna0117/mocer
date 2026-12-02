@@ -75,7 +75,7 @@ namespace Mocer.Effects
         {
             if (car == null || !car.IsReady || car.Body == null) return;
             float dt = Time.deltaTime;
-            float wet = Mathf.Clamp01(car.trackWetness);
+            float wet = Mathf.Clamp01(car.SurfaceWetness); // タイヤの下の路面のぬれ具合（トンネルの中は乾いている）
             SmokeLevel = 0f;
             Vector3 carVelocity = car.Body.linearVelocity;
             for (int i = 0; i < 4; i++)

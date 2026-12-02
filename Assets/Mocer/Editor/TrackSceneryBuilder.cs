@@ -166,6 +166,26 @@ namespace Mocer.EditorTools
                     if (i - start >= 6) RetainingWall(wallVerts, wallUvs, wallTris, path, start, i - 1, side, w, heights, origin, size);
                 }
             }
+            // トンネルの入口の前後: 山を切り開いた道なので、両側に擁壁を立てる（入口に近いほど高い）。
+            // （いまの地形は道のすぐ横を路面の高さにそろえるので、上の「山側が高い所」はほとんど見つからない）
+            if (def.features != null)
+            {
+                foreach (TrackFeature f in def.features)
+                {
+                    if (f.kind != TrackFeatureKind.Tunnel) continue;
+                    int entryFrom = FrameAt(path, f.from - PortalCutLength), entryTo = FrameAt(path, f.from);
+                    int exitFrom = FrameAt(path, f.to), exitTo = FrameAt(path, f.to + PortalCutLength);
+                    foreach (float side in new[] { -1f, 1f })
+                    {
+                        // 入口の手前: 奥（入口）へ向かって高くなる
+                        WallStrip(wallVerts, wallUvs, wallTris, path, entryFrom, entryTo, side, w,
+                                  (k, count) => PortalCutHeight((float)k / Mathf.Max(count - 1, 1)));
+                        // 出口の先: 出口から離れるほど低くなる
+                        WallStrip(wallVerts, wallUvs, wallTris, path, exitFrom, exitTo, side, w,
+                                  (k, count) => PortalCutHeight(1f - (float)k / Mathf.Max(count - 1, 1)));
+                    }
+                }
+            }
             if (wallTris.Count > 0)
             {
                 var mesh = new Mesh { name = $"{sceneName}_RetainingWalls" };
@@ -215,18 +235,51 @@ namespace Mocer.EditorTools
             return TrackTerrain.Sample(heights, origin, size, p.x, p.z) - f.position.y;
         }
 
-        /// <summary>擁壁（道のほうを向いた、高さの変わる壁）。両端は低くする。</summary>
+        /// <summary>トンネルの入口の前後で、擁壁を立てる長さ [m]。</summary>
+        const float PortalCutLength = 45f;
+
+        /// <summary>トンネルの入口の前後の擁壁の高さ [m]。t = 0 が入口から一番遠い所、1 が入口。</summary>
+        static float PortalCutHeight(float t) => Mathf.Lerp(0.6f, 5.5f, Mathf.Pow(Mathf.Clamp01(t), 1.6f));
+
+        /// <summary>その距離に一番近い中心線の点の番号。</summary>
+        static int FrameAt(TrackPath path, float distance)
+        {
+            int best = 0;
+            float bestGap = float.MaxValue;
+            for (int i = 0; i < path.Count; i++)
+            {
+                float gap = Mathf.Abs(path.frames[i].distance - distance);
+                if (gap < bestGap) { bestGap = gap; best = i; }
+            }
+            return best;
+        }
+
+        /// <summary>擁壁（道のほうを向いた、高さの変わる壁）。山側の地面の高さに合わせ、両端は低くする。</summary>
         static void RetainingWall(List<Vector3> vertices, List<Vector2> uvs, List<int> triangles, TrackPath path, int from, int to, float side,
                                   float w, float[,] heights, Vector2 origin, Vector2 size)
         {
+            WallStrip(vertices, uvs, triangles, path, from, to, side, w, (k, count) =>
+            {
+                float rise = Rise(path, from + k, side, w, heights, origin, size);
+                float ends = Mathf.Clamp01(Mathf.Min(k, count - 1 - k) / 4f); // 両端の 8m で低くする
+                return Mathf.Lerp(0.6f, Mathf.Clamp(rise * 0.85f, 1.2f, 5f), ends);
+            });
+        }
+
+        /// <summary>
+        /// 道に沿った擁壁を1本作る（ガードレールの 1.1m 外、道のほうを向いた面）。
+        /// topAt(k, count) は、from から k 番目の点での壁の高さ（路面から）[m]。
+        /// </summary>
+        static void WallStrip(List<Vector3> vertices, List<Vector2> uvs, List<int> triangles, TrackPath path, int from, int to, float side,
+                              float w, System.Func<int, int, float> topAt)
+        {
             int start = vertices.Count;
             int count = to - from + 1;
+            if (count < 2) return;
             for (int k = 0; k < count; k++)
             {
                 TrackFrame f = path.frames[from + k];
-                float rise = Rise(path, from + k, side, w, heights, origin, size);
-                float ends = Mathf.Clamp01(Mathf.Min(k, count - 1 - k) / 4f); // 両端の 8m で低くする
-                float top = Mathf.Lerp(0.6f, Mathf.Clamp(rise * 0.85f, 1.2f, 5f), ends);
+                float top = topAt(k, count);
                 Vector3 basePoint = f.position + Flat(f.right) * side * (w + 1.1f);
                 vertices.Add(basePoint + Vector3.down * 0.8f);
                 vertices.Add(basePoint + Vector3.up * top);

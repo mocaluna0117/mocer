@@ -96,7 +96,7 @@ namespace Mocer.Tracks
             // F: つづら折り（ヘアピンの連続）
             t.Straight(40, -0.08f);
             Vector3 hairpin4In = t.Position;
-            t.Curve(28, -180, -0.035f, 10); // ヘアピン4（左）。外側に展望台（谷と橋が見える）
+            t.Curve(28, -180, -0.035f, 10); // ヘアピン4（左）。外側に展望台（ヘアピンの外の広場）
             Vector3 hairpin4Out = t.Position;
             t.Straight(65, -0.085f);
             t.Curve(28, 180, -0.035f, 10);
