@@ -6,6 +6,12 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/Mocer/Scenes/Title.unity
+    guid: f5a31f269d4d14b469a02edb35b3ee07
+  - enabled: 1
+    path: Assets/Mocer/Scenes/Garage.unity
+    guid: 253903a5875f74fc5af2a32ba9eaa415
+  - enabled: 1
     path: Assets/Mocer/Scenes/SkidPad.unity
     guid: 7be362573923f4133a76683eadf6ddb8
   - enabled: 1
@@ -14,5 +20,11 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Mocer/Scenes/Touge.unity
     guid: bb72d1be5c46d4259a4388de3414a31c
+  - enabled: 1
+    path: Assets/Mocer/Scenes/TougeBattle.unity
+    guid: 69a8892bd81d1439eb231a8e4faefd54
+  - enabled: 1
+    path: Assets/Mocer/Scenes/CircuitRace.unity
+    guid: 9f20ad397872e4ed4b1a8549c15a9399
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
