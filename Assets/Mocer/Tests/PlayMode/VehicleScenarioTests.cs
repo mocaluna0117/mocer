@@ -1454,14 +1454,18 @@ namespace Mocer.Tests
         // ---- ブレーキを残したまま曲がり始めたときの、車の向きの変わり方（物理の確認） ----------------
 
         /// <summary>
-        /// まっすぐブレーキで turnKmh まで減速 → ブレーキ（brake の強さ）を残したまま → を 0.8 秒押す。その間のいちばん大きいドリフト角 [度]。
+        /// まっすぐブレーキで turnKmh まで減速 → ブレーキ（brake の強さ）を残したまま → を seconds 秒押す。その間のいちばん大きいドリフト角 [度]。
         /// directSteer が 0 以上なら、キーボードの補助を通さずに、最大舵角のその割合まで 0.25 秒で切る。
+        /// brakeKey を渡すと、曲がり始めてからの時間に応じてブレーキのキーを押す・離す（キーボードで Space を小刻みに押す人）。
+        /// prepare は、新品のタイヤを付けたあとに呼ぶ（すり減ったタイヤにするなど）。
         /// </summary>
-        float BrakeTurnInAngle(float frontBias, float brake, float entryKmh, int gear, float turnKmh, float directSteer, out bool spun)
+        float BrakeTurnInAngle(float frontBias, float brake, float entryKmh, int gear, float turnKmh, float directSteer, out bool spun,
+                               System.Func<float, float> brakeKey = null, System.Action prepare = null, float seconds = 0.8f)
         {
             spec.brakes.frontBias = frontBias; // ガレージの「ブレーキ配分（前）」と同じ値
             car.simulateTires = true;
             car.FitNewTires();
+            prepare?.Invoke();
             LaunchAt(entryKmh, gear, autoShift: true);
             var assist = new DriveAssist();
             ControlProfile profile = ControlProfile.Keyboard();
@@ -1471,13 +1475,16 @@ namespace Mocer.Tests
             for (float t = 0f; t < 8f; t += Dt)
             {
                 if (!turning && car.Body.linearVelocity.magnitude * 3.6f <= turnKmh) { turning = true; turnAt = t; }
-                if (turning && t - turnAt >= 0.8f) break;
-                var raw = new RawInput { brake = turning ? brake : 1f, steer = turning ? 1f : 0f };
+                if (turning && t - turnAt >= seconds) break;
+                float turnBrake = brakeKey != null ? brakeKey(t - turnAt) : brake; // brakeKey: 曲がり始めてからの時間 → ブレーキのキー（0 か 1）
+                var raw = new RawInput { brake = turning ? turnBrake : 1f, steer = turning ? 1f : 0f };
                 DriverCommand cmd = assist.Process(profile, raw, car, Dt);
                 if (turning && directSteer >= 0f) cmd.steer = directSteer * Mathf.Clamp01((t - turnAt) / 0.25f);
                 Step(cmd);
                 if (turning) maxAngle = Mathf.Max(maxAngle, DriftAngle());
                 if (Mathf.Abs(DriftAngle()) > 110f) { spun = true; break; }
+                // 止まったあともブレーキを押し続けると、AT はバックに入る（仕様）。後ろ向きに走るとスピンと見分けがつかないので、そこで終える
+                if (car.Powertrain.Gear < 0) break;
             }
             return maxAngle;
         }
@@ -1488,6 +1495,7 @@ namespace Mocer.Tests
         /// ブレーキを少しゆるめて（トレールブレーキ）、前後の配分を後ろ寄りにすると、後ろが出やすくなる。
         /// キーボードの補助を通さずにハンドルを大きく切っても、全開のブレーキでは後ろはほとんど出ない
         /// ＝止めているのは補助ではなく物理（2026-12-03 に「Space と ←→ だけでも後ろが出るように」を調べた記録。docs/pitfalls.md）。
+        /// キーボードで Space を小刻みに押しても 10° ほどで、ドリフトにはならない。後輪がすり減っていてもスピンはしない。
         /// </summary>
         [Test]
         public void ブレーキ全開で曲がると前が滑り_ゆるめて後ろ寄りの配分にすると後ろが出る()
@@ -1502,14 +1510,18 @@ namespace Mocer.Tests
                 float fullDirect = BrakeTurnInAngle(0.64f, 1f, entry, gear, turn, 0.6f, out bool s2);
                 TearDown(); SetUp();
                 float trail = BrakeTurnInAngle(0.5f, 0.6f, entry, gear, turn, -1f, out bool s3);
-                anySpin |= s1 | s2 | s3;
-                log.Append($"\n  {entry:0}→{turn:0}km/h: 全開ブレーキ{full:0}° 全開＋補助なしで大きく切る{fullDirect:0}° ゆるめて(6割)後ろ寄り(前50%){trail:0}°");
+                // キーボードで Space を小刻みに押す（0.2 秒押して 0.1 秒離す）・後ろ寄りの配分・後輪が 8 割減り、を 3 秒。スピンしないか
+                TearDown(); SetUp();
+                float taps = BrakeTurnInAngle(0.5f, 1f, entry, gear, turn, -1f, out bool s4, t => (t % 0.3f) < 0.2f ? 1f : 0f,
+                    () => { car.tires[0] = car.tires[1] = new TireState { wear = 0.3f, temperature = 60f }; car.tires[2] = car.tires[3] = new TireState { wear = 0.8f, temperature = 80f }; }, 3f);
+                anySpin |= s1 | s2 | s3 | s4;
+                log.Append($"\n  {entry:0}→{turn:0}km/h: 全開ブレーキ{full:0}° 全開＋補助なしで大きく切る{fullDirect:0}° ゆるめて(6割)後ろ寄り(前50%){trail:0}° Spaceを小刻みに・後ろ寄り・後輪8割減りで3秒{taps:0}°{(s4 ? " スピン" : "")}");
 
                 Assert.Less(full, 10f, "全開のブレーキで曲がり始めても、後ろはほとんど出ない（前が先に滑る）");
                 Assert.Less(fullDirect, 12f, "補助を通さずに大きく切っても、全開のブレーキでは後ろはほとんど出ない");
                 Assert.Greater(trail, full + 5f, "ブレーキをゆるめて後ろ寄りの配分にすると、後ろが出やすい");
             }
-            Report($"ブレーキを残したまま→を0.8秒（いちばん大きいドリフト角）:{log}");
+            Report($"ブレーキを残したまま→を0.8秒（いちばん大きいドリフト角。小刻みの押し方だけ3秒）:{log}");
             Assert.IsFalse(anySpin, "どの操作でもスピンしない");
         }
 
