@@ -14,7 +14,8 @@
 Assets/Mocer/
   Scripts/Vehicle/      車の物理（VehicleController、Powertrain、TireModel、TireParams、TireThermalModel、
                         CarSpec、CarCatalog、CarFactory など）
-  Scripts/Input/        PlayerDriverInput（キーボード・ゲームパッド）、DriveAssist（補助）、KeyboardLayout、SteeringFilter
+  Scripts/Input/        PlayerDriverInput（キーボード・ゲームパッド）、DriveAssist（補助）、KeyboardLayout、SteeringFilter、
+                        DriveRecorder（走りの記録）
   Scripts/AI/           AIDriver
   Scripts/Environment/  WeatherSystem / WeatherSimulation（天候）、TrackWater（水たまり）、TrackSurface（路面のグリップ）、
                         EffectMaterials
@@ -105,6 +106,17 @@ docs/                   この資料と README の画像
 - 録音は使わず、`CarSoundSynth` でエンジン・ターボ・ブローオフ・タイヤのスキール音・濡れた路面・風・衝突の音を合成している（`OnAudioFilterRead`）。音量の初期値は 60%（合成した音が大きめだったため）
 - **タイヤのスキール音**: 白色ノイズを 2 つの高さ（基準と、その 2.2 倍）で絞った音に、高さが細かく揺れる歪んだ音と、深いドリフトのときの低い「ゴォー」（90〜380Hz）を足し、全体を「ゴムが路面にくっついては離れる」細かい揺れ（約 40Hz）でザラつかせて作る。基準の高さは、軽く滑るとき約 700Hz、深いドリフトで約 430Hz で、これに `CarSoundSynth.squealPitch`（全体の高さの倍率）を掛ける。`squealTone` で「キー」という鳴きの強さを変えられる。高さを変えても音量が変わらないよう、ノイズを絞った音は高さの倍率の平方根で割っている。いまの初期値は squealPitch 1.15・squealTone 1.3（聞き比べで「A（1・1）と B（1.3・1.6）の中間」に決まった。軽く滑るとき約 800Hz、深いドリフトで約 500Hz）。2026-12-02 に「甲高くてカッコ良くない」と言われて作り直した（前は 900Hz のノイズと 950Hz の正弦波で、ほぼ「ピー」という単音だった）
 - **`GameAudio.Muted`** が立っていると、全部の音が消える。テストの SetUpFixture が `ForceMute` を立てるときと、`-batchmode` で動いているとき。新しく音を出す仕組みを作ったら、必ずこれを見ること
+
+## 走りの記録（`DriveRecorder`）
+
+- ユーザーの感想（言葉）だけではドリフトの手応えの原因がわかりにくいので、実際の操作と車の動きを CSV に記録して、Claude が読んで調べる（2026-12-02 にユーザーが了承）
+- プレイヤーの車（`PlayerDriverInput` の `Awake`）に自動で付く。シーンを作り直さなくても動く
+- 場所は `~/Library/Application Support/DefaultCompany/MOCER/drive_logs/日時_シーン名.csv`。1 秒に 50 回、1 行ずつ。シーンを開くたびと、15 分ごとに新しいファイルにし、新しいものから 15 個だけ残す（`DriveRecorder.KeepFiles`）
+- 書く内容: 押したキー（補助の前）、補助のあとで車に渡した値、前輪の角度、ドリフト角、前後の横すべり角、回転の速さ、横G、スピン抑制・発進の空転抑制・グリップの落ち具合・ドリフト補助のサイドブレーキ、後輪の空転・摩耗・温度、壁にぶつかった強さ、位置と向き、コース上の位置（`CourseSession` があるとき）。列の意味はファイルの先頭の `#` の行にも書いてある
+- **B キー**（ゲームパッドは十字キーの下）で「印」をつける。リセット（R）とドリフト補助の入切（F）も「出来事」として書く
+- 読むときは `python3 Tools/drive_log_summary.py`（いちばん新しい記録のドリフト一覧・終わり方・印の前後の経過）。`--list` で一覧、`--at 秒` でその時刻の前後を細かく出す
+- テストの間は `DriveRecorder.Enabled = false`（SetUpFixture が行う）。アプリの自己確認（`-raceSelfCheck`）では、確認用のフォルダに書く
+- 売るときは、記録を止めるか、設定で選べるようにする（[status.md](status.md) のやり残し）
 
 ## セーブ
 

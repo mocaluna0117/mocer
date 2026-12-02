@@ -30,6 +30,8 @@ namespace Mocer.Core
             if (folder == null) return;
             Directory.CreateDirectory(folder);
             Mocer.Save.GameProfile.PathOverride = Path.Combine(folder, "selfcheck_save.json");
+            // 走りの記録も、本物の記録のフォルダではなく確認用のフォルダに書く
+            Mocer.Controls.DriveRecorder.FolderOverride = Path.Combine(folder, "drive_logs");
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]

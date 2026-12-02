@@ -15,12 +15,17 @@ namespace Mocer.Tests
             string path = Path.Combine(Application.temporaryCachePath, "test_save_editmode.json");
             if (File.Exists(path)) File.Delete(path);
             GameProfile.PathOverride = path;
+            // 走りの記録も、本物の記録のフォルダに書かない（記録のテストは、自分で一時フォルダに切り替えて使う）
+            Mocer.Controls.DriveRecorder.Enabled = false;
+            Mocer.Controls.DriveRecorder.FolderOverride = Path.Combine(Application.temporaryCachePath, "test_drive_logs");
         }
 
         [OneTimeTearDown]
         public void After()
         {
             GameProfile.PathOverride = null;
+            Mocer.Controls.DriveRecorder.Enabled = true;
+            Mocer.Controls.DriveRecorder.FolderOverride = null;
         }
     }
 }

@@ -22,7 +22,12 @@ namespace Mocer.Tests
             // テストで車が走るたびにスピーカーから音が出ないようにする
             Mocer.Audio.GameAudio.ForceMute = true;
             AudioListener.volume = 0f;
+            // 走りの記録も、本物の記録のフォルダに書かない（記録のテストは、自分で一時フォルダに切り替えて使う）
+            Mocer.Controls.DriveRecorder.Enabled = false;
+            Mocer.Controls.DriveRecorder.FolderOverride = TestDriveLogFolder;
         }
+
+        public static string TestDriveLogFolder => Path.Combine(Application.temporaryCachePath, "test_drive_logs");
 
         /// <summary>テスト用のセーブを消して、最初の状態（パーツなし・初期の所持金）に戻す。</summary>
         public static void ClearSave()
@@ -36,6 +41,8 @@ namespace Mocer.Tests
         {
             GameProfile.PathOverride = null;
             Mocer.Audio.GameAudio.ForceMute = false;
+            Mocer.Controls.DriveRecorder.Enabled = true;
+            Mocer.Controls.DriveRecorder.FolderOverride = null;
         }
     }
 }

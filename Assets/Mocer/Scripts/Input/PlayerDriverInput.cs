@@ -14,11 +14,12 @@ namespace Mocer.Controls
     ///   左スティック=ステアリング / RT=アクセル / LT=ブレーキ
     ///   A(×)=サイドブレーキ / B(○)=シフトアップ / X(□)=シフトダウン
     ///   LB(L1)=クラッチ / Y(△)=AT・MT切替 / Select=車をリセット
-    ///   十字キー左=ABS切替 / 十字キー右=TCS切替 / 十字キー上=新品タイヤを買う
+    ///   十字キー左=ABS切替 / 十字キー右=TCS切替 / 十字キー上=新品タイヤを買う / 十字キー下=走りの記録に印をつける
     /// キーボード:
     ///   ハンドル・アクセル・ブレーキ・サイドブレーキ・クラッチは、キー配置（K で切り替え）で決まる
     ///   E=シフトアップ / Q=シフトダウン / M=AT・MT切替 / R=車をリセット
     ///   1=ABS切替 / 2=TCS切替 / F=ドリフト補助の切替 / N=新品タイヤを買う / K=キー配置の切り替え / G=ガレージへ
+    ///   B=走りの記録に印をつける（DriveRecorder）
     /// </summary>
     [RequireComponent(typeof(VehicleController))]
     [DefaultExecutionOrder(-10)] // 車の物理（VehicleController）より先に動かして、同じステップで指示が届くようにする
@@ -59,9 +60,16 @@ namespace Mocer.Controls
         /// <summary>ドリフトのきっかけ補助が、いまサイドブレーキを引いているか（表示用）。</summary>
         public bool DriftAssistActive => assist.DriftStartActive;
 
+        /// <summary>最後に読んだ入力（補助をかける前。走りの記録用）。</summary>
+        public RawInput LastInput => latestInput;
+
+        /// <summary>入力に補正をかけている補助（走りの記録で、補助の働きを読むため）。</summary>
+        public DriveAssist Assist => assist;
+
         readonly DriveAssist assist = new DriveAssist();
         RawInput latestInput; // Update で読んだ最新の入力。FixedUpdate で補正をかけて車に渡す
         VehicleController vehicle;
+        DriveRecorder recorder;
         Gamepad rumblingPad;
 
         void Awake()
@@ -73,6 +81,9 @@ namespace Mocer.Controls
             // プレイヤーの車には、ガレージのパーツとセッティングを反映し、タイヤの摩耗はセーブする（付いていなければ付ける）
             if (GetComponent<Mocer.Garage.PlayerCarBuild>() == null) gameObject.AddComponent<Mocer.Garage.PlayerCarBuild>();
             if (GetComponent<ProfileTireLink>() == null) gameObject.AddComponent<ProfileTireLink>();
+            // 走りの記録（テストの間は DriveRecorder.Enabled = false なので、付いても何も書かない）
+            recorder = GetComponent<DriveRecorder>();
+            if (recorder == null) recorder = gameObject.AddComponent<DriveRecorder>();
         }
 
         void Start()
@@ -96,6 +107,7 @@ namespace Mocer.Controls
             ApplyDriftAssist();
             GameProfile.Current.driftAssist = DriftAssist;
             GameProfile.Save();
+            if (recorder != null) recorder.AddEvent(DriftAssist ? "assist_on" : "assist_off");
             GameMessages.Post(DriftAssist
                 ? "ドリフト補助: 入（キーボードで、コーナーで曲がるキーと↑を押し続けると、自動でサイドブレーキを一瞬引いてお尻を出す）"
                 : "ドリフト補助: 切（自分でサイドブレーキやアクセルでお尻を出す）", 5f);
@@ -144,7 +156,7 @@ namespace Mocer.Controls
             var padInput = new RawInput();
             var keyInput = new RawInput();
             bool shiftUp = false, shiftDown = false, toggleAuto = false, reset = false;
-            bool toggleAbs = false, toggleTcs = false, newTires = false, toGarage = false, toggleDrift = false;
+            bool toggleAbs = false, toggleTcs = false, newTires = false, toGarage = false, toggleDrift = false, mark = false;
 
             if (pad != null)
             {
@@ -160,6 +172,7 @@ namespace Mocer.Controls
                 toggleAbs = pad.dpad.left.wasPressedThisFrame;
                 toggleTcs = pad.dpad.right.wasPressedThisFrame;
                 newTires = pad.dpad.up.wasPressedThisFrame;
+                mark = pad.dpad.down.wasPressedThisFrame;
             }
 
             if (keys != null)
@@ -181,6 +194,7 @@ namespace Mocer.Controls
                 toggleTcs |= keys.digit2Key.wasPressedThisFrame;
                 toggleDrift |= keys.fKey.wasPressedThisFrame;
                 newTires |= keys.nKey.wasPressedThisFrame;
+                mark |= keys.bKey.wasPressedThisFrame;
             }
 
             // 最後に触ったデバイスを「いま使っているデバイス」とみなす
@@ -191,6 +205,7 @@ namespace Mocer.Controls
             if (reset)
             {
                 vehicle.ResetInPlace();
+                if (recorder != null) recorder.AddEvent("reset");
                 assist.Reset();
                 gamepad.steering.Reset();
                 keyboard.steering.Reset();
@@ -203,6 +218,7 @@ namespace Mocer.Controls
             if (toGarage) GoToGarage();
             if (shiftUp) vehicle.ShiftUp();
             if (shiftDown) vehicle.ShiftDown();
+            if (mark && recorder != null) recorder.AddMark();
 
             latestInput = UsingKeyboard ? keyInput : padInput;
             UpdateRumble(pad);
