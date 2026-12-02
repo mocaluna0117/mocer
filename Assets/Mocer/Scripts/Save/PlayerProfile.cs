@@ -1,0 +1,143 @@
+using System;
+using System.Collections.Generic;
+using Mocer.Vehicle;
+using UnityEngine;
+
+namespace Mocer.Save
+{
+    /// <summary>イベント1つぶんの自己ベスト。</summary>
+    [Serializable]
+    public class EventRecord
+    {
+        public string eventId;
+
+        [Tooltip("タイムアタックの自己ベスト [秒]（記録なしは -1）")]
+        public float bestTime = -1f;
+
+        [Tooltip("ドリフトの自己ベスト得点（記録なしは -1）")]
+        public long bestScore = -1;
+
+        [Tooltip("取ったことのある一番良いランク（S/A/B/C。なしは空）")]
+        public string bestRank = "";
+
+        [Tooltip("走った回数")]
+        public int runs;
+
+        [Tooltip("レースの最高順位（記録なしは0）")]
+        public int bestPosition;
+    }
+
+    /// <summary>持っている車のうち、いま乗っていない車のデータ（乗り換えるときに入れ替える）。</summary>
+    [Serializable]
+    public class StoredCar
+    {
+        public string carId;
+        public List<string> ownedParts = new List<string>();
+        public List<string> installedParts = new List<string>();
+        public string tireCompound = "sport";
+        public Mocer.Garage.TuningSetup tuning = new Mocer.Garage.TuningSetup();
+        public List<TireState> tires = new List<TireState>();
+        public int paint;
+        public int rim;
+    }
+
+    /// <summary>
+    /// プレイヤーのセーブデータ。所持金・自己ベスト・タイヤの状態・設定をまとめて JSON で保存する。
+    /// パーツ・タイヤ・セッティング・色は「いま乗っている車」のもの。ほかに持っている車のぶんは storedCars にしまってある。
+    /// 項目を増やしても古いセーブが読めるよう、足りない項目は初期値になる。
+    /// </summary>
+    [Serializable]
+    public class PlayerProfile
+    {
+        public const int CurrentVersion = 1;
+        public const long StartingMoney = 30000;
+
+        public int version = CurrentVersion;
+
+        [Tooltip("所持金（円）")]
+        public long money = StartingMoney;
+
+        [Tooltip("これまでに稼いだ賞金の合計（円）")]
+        public long totalEarned;
+
+        public List<EventRecord> records = new List<EventRecord>();
+
+        [Tooltip("いま乗っている車のタイヤの状態（左前・右前・左後・右後）。空ならまだ記録なし")]
+        public List<TireState> tires = new List<TireState>();
+
+        [Tooltip("キーボードのキー配置の名前")]
+        public string keyboardLayout = "";
+
+        [Tooltip("ドリフトのきっかけ補助（コーナーで曲がるキーと↑を押し続けると、自動でサイドブレーキを一瞬引く）")]
+        public bool driftAssist = true;
+
+        /// <summary>走行ライン（路面の矢印。緑=そのまま / 赤=ブレーキ）を表示するか。</summary>
+        public bool showDrivingLine = true;
+
+        /// <summary>全体の音量 0〜1。</summary>
+        public float masterVolume = 0.6f;
+
+        [Tooltip("峠バトルの相手の強さ（0=ルーキー, 1=中級, 2=走り屋）")]
+        public int battleLevel = 1;
+
+        [Tooltip("サーキットレースのクラス（0=ルーキー, 1=中級, 2=走り屋）")]
+        public int raceLevel = 1;
+
+        [Tooltip("持っているパーツ（パーツの識別名）")]
+        public List<string> ownedParts = new List<string>();
+
+        [Tooltip("車に付けているパーツ（1種類につき1つ）")]
+        public List<string> installedParts = new List<string>();
+
+        [Tooltip("いま付けているタイヤの種類")]
+        public string tireCompound = "sport";
+
+        [Tooltip("セッティング")]
+        public Mocer.Garage.TuningSetup tuning = new Mocer.Garage.TuningSetup();
+
+        [Tooltip("いま乗っている車（CarCatalog の識別名）")]
+        public string currentCar = "kaze200t";
+
+        [Tooltip("いま乗っている車のボディの色（CarLooks.Paints の番号）")]
+        public int paint;
+
+        [Tooltip("いま乗っている車のホイールの色（CarLooks.Rims の番号）")]
+        public int rim;
+
+        [Tooltip("持っている車のうち、いま乗っていない車")]
+        public List<StoredCar> storedCars = new List<StoredCar>();
+
+        /// <summary>イベントの記録（無ければ作る）。</summary>
+        public EventRecord RecordFor(string eventId)
+        {
+            foreach (EventRecord r in records)
+                if (r.eventId == eventId) return r;
+            var record = new EventRecord { eventId = eventId };
+            records.Add(record);
+            return record;
+        }
+
+        /// <summary>記録があればそれを、無ければ null を返す（作らない）。</summary>
+        public EventRecord FindRecord(string eventId)
+        {
+            foreach (EventRecord r in records)
+                if (r.eventId == eventId) return r;
+            return null;
+        }
+
+        /// <summary>お金を払う。足りなければ何もせず false。</summary>
+        public bool TrySpend(long amount)
+        {
+            if (amount < 0 || money < amount) return false;
+            money -= amount;
+            return true;
+        }
+
+        public void Earn(long amount)
+        {
+            if (amount <= 0) return;
+            money += amount;
+            totalEarned += amount;
+        }
+    }
+}

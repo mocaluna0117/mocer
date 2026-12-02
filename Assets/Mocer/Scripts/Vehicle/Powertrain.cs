@@ -1,0 +1,498 @@
+using UnityEngine;
+
+namespace Mocer.Vehicle
+{
+    /// <summary>
+    /// 駆動系: エンジン → クラッチ → 変速機 → デフ → 後輪、の力の流れを計算する。
+    ///
+    /// 車輪の回転は変化がとても速いので、物理1ステップ(1/100秒)をさらに細かく分けて
+    /// （サブステップ）計算する。こうしないと、ホイールスピンやロックの計算が暴れてしまう。
+    ///
+    /// 車輪の並びは [0]=左前, [1]=右前, [2]=左後, [3]=右後。M1では後輪駆動(FR)のみ。
+    /// </summary>
+    public class Powertrain
+    {
+        const int FrontLeft = 0;
+        const int FrontRight = 1;
+        const int RearLeft = 2;
+        const int RearRight = 3;
+        const float RpmToRad = Mathf.PI * 2f / 60f; // rpm → rad/s
+        const float RadToRpm = 60f / (Mathf.PI * 2f);
+
+        readonly CarSpec spec;
+
+        // ---- 状態 ----------------------------------------------------------
+        /// <summary>エンジンの回転の速さ [rad/s]。</summary>
+        public float EngineOmega { get; private set; }
+
+        /// <summary>現在のギア。-1=バック, 0=ニュートラル, 1以上=前進。</summary>
+        public int Gear { get; private set; } = 1;
+
+        /// <summary>true ならATモード（自動変速）。</summary>
+        public bool AutoShift = true;
+
+        /// <summary>true の間、ATモードでも自動でシフトダウンしない（車体側が、滑っている最中などに立てる）。</summary>
+        public bool HoldGear;
+
+        /// <summary>
+        /// HoldGear 中でも、アクセルを踏み込んだときのキックダウン（力の出る回転へのシフトダウン）だけは許すか。
+        /// コーナリング中に踏み込んでも高いギアのままだと力が足りず、お尻を出すきっかけが作れないため。
+        /// 横に滑っている最中は車体側が false にする（滑りながらの変速は挙動を乱すため）。
+        /// </summary>
+        public bool KickdownWhileHeld;
+
+        /// <summary>サイドブレーキを引いたとき自動でクラッチを切るか（エンスト防止の補助）。</summary>
+        public bool HandbrakeCutsClutch = true;
+
+        /// <summary>クラッチのつながり具合 0〜1（表示用）。</summary>
+        public float ClutchEngagement { get; private set; }
+
+        /// <summary>いま変速中か。</summary>
+        public bool IsShifting => shiftTimer > 0f;
+
+        /// <summary>レブリミッターが作動中か。</summary>
+        public bool LimiterActive { get; private set; }
+
+        /// <summary>エンジン回転数 [rpm]。</summary>
+        public float EngineRpm => EngineOmega * RadToRpm;
+
+        /// <summary>ターボの過給の度合い 0〜1（ブースト）。アクセルを踏むと少し遅れて上がる。</summary>
+        public float Boost { get; private set; }
+
+        /// <summary>直前のステップでエンジンが出していたトルク [N·m]（表示用）。</summary>
+        public float EngineTorque { get; private set; }
+
+        float shiftTimer;       // 変速の残り時間
+        int pendingGear;        // 変速後に入るギア
+        float shiftCooldown;    // 連続変速を防ぐ待ち時間
+
+        public Powertrain(CarSpec spec)
+        {
+            this.spec = spec;
+            EngineOmega = spec.engine.idleRpm * RpmToRad;
+            pendingGear = Gear;
+        }
+
+        public int GearCount => spec.gearbox.ratios.Length;
+
+        /// <summary>指定ギアの総減速比（ギア比×最終減速比）。バックは負、ニュートラルは0。</summary>
+        public float TotalRatio(int gear)
+        {
+            if (gear == 0) return 0f;
+            if (gear < 0) return -spec.gearbox.reverseRatio * spec.gearbox.finalDrive;
+            int i = Mathf.Clamp(gear, 1, GearCount) - 1;
+            return spec.gearbox.ratios[i] * spec.gearbox.finalDrive;
+        }
+
+        // ---- 変速の操作 -----------------------------------------------------
+        public void ShiftUp()
+        {
+            int from = IsShifting ? pendingGear : Gear;
+            if (from < GearCount) BeginShift(from + 1);
+        }
+
+        public void ShiftDown()
+        {
+            int from = IsShifting ? pendingGear : Gear;
+            if (from > -1) BeginShift(from - 1);
+        }
+
+        /// <summary>指定のギアへ変速を始める。変速中は一時的に駆動が切れる。</summary>
+        public void BeginShift(int targetGear)
+        {
+            targetGear = Mathf.Clamp(targetGear, -1, GearCount);
+            if (targetGear == Gear && !IsShifting) return;
+            pendingGear = targetGear;
+            shiftTimer = spec.gearbox.shiftTime;
+            shiftCooldown = spec.gearbox.shiftTime + 0.35f;
+        }
+
+        /// <summary>待ち時間なしでギアを入れる（リセット時やテスト用）。</summary>
+        public void SetGearImmediate(int gear)
+        {
+            Gear = Mathf.Clamp(gear, -1, GearCount);
+            pendingGear = Gear;
+            shiftTimer = 0f;
+        }
+
+        public void ResetEngine()
+        {
+            EngineOmega = spec.engine.idleRpm * RpmToRad;
+            LimiterActive = false;
+            Boost = 0f;
+        }
+
+        /// <summary>エンジン回転数を直接指定する（走行中の状態から始めるテスト用）。</summary>
+        public void SetEngineRpm(float rpm)
+        {
+            EngineOmega = Mathf.Max(0f, rpm) * RpmToRad;
+        }
+
+        // ---- エンジン -------------------------------------------------------
+        /// <summary>
+        /// エンジンが出すトルク [N·m]。アクセルを戻すと内部抵抗でマイナス（エンジンブレーキ）になる。
+        /// </summary>
+        public float ComputeEngineTorque(float omega, float throttle)
+        {
+            EngineSpec e = spec.engine;
+            float rpm = omega * RadToRpm;
+
+            // アイドリング維持: 回転が落ちすぎたら自動で少しアクセルを開ける
+            if (rpm < e.idleRpm)
+                throttle = Mathf.Max(throttle, Mathf.Clamp01((e.idleRpm - rpm) / 150f));
+
+            // レブリミッター: 上限を超えたら燃料カット。少し下がるまで復帰しない
+            if (rpm > e.redlineRpm) LimiterActive = true;
+            else if (rpm < e.redlineRpm - 150f) LimiterActive = false;
+            if (LimiterActive) throttle = 0f;
+
+            // トルクカーブは「ブーストがかかりきった状態」の値。まだかかっていない分だけ割り引く
+            float full = Mathf.Max(0f, e.torqueCurve.Evaluate(rpm)) * TurboFactor(rpm);
+            float friction = e.frictionBase + e.frictionPerKrpm * rpm / 1000f;
+            return throttle * (full + friction) - friction;
+        }
+
+        // ---- ターボ ---------------------------------------------------------
+        /// <summary>その回転数で、十分待てばブーストがどこまでかかるか 0〜1。低回転では排気が弱くかからない。</summary>
+        float SteadyBoost(float rpm)
+        {
+            EngineSpec e = spec.engine;
+            return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(e.spoolStartRpm, e.fullBoostRpm, rpm));
+        }
+
+        /// <summary>
+        /// いまのブーストで出せるトルクが、トルクカーブの何倍か。
+        /// アクセルを踏んだ直後はブーストがまだ低いので1より小さく、時間がたつと1になる。
+        /// </summary>
+        float TurboFactor(float rpm)
+        {
+            EngineSpec e = spec.engine;
+            if (!e.turbo) return 1f;
+            float factor = (1f + e.boostGain * Boost) / (1f + e.boostGain * SteadyBoost(rpm));
+            return Mathf.Min(factor, 1.05f);
+        }
+
+        /// <summary>
+        /// ブーストを1ステップ進める。アクセルを踏むと遅れて上がり、戻すと下がる。
+        /// 回転数が高いほど排気の勢いが強く、立ち上がりが速い。
+        /// </summary>
+        public void UpdateBoost(float throttle, float dt)
+        {
+            EngineSpec e = spec.engine;
+            if (!e.turbo)
+            {
+                Boost = 0f;
+                return;
+            }
+            float rpm = EngineRpm;
+            float target = Mathf.Clamp01(throttle) * SteadyBoost(rpm);
+            float tau = target > Boost
+                ? e.turboLag * Mathf.Clamp(4000f / Mathf.Max(rpm, 500f), 0.6f, 2.5f)
+                : 0.35f; // アクセルを戻したとき。タービンは惰性で回り続けるので、すぐには落ちない
+            Boost += (target - Boost) * (1f - Mathf.Exp(-dt / Mathf.Max(tau, 0.01f)));
+        }
+
+        /// <summary>ブーストを直接指定する（テスト用）。</summary>
+        public void SetBoost(float boost) { Boost = Mathf.Clamp01(boost); }
+
+        // ---- メインの計算 ---------------------------------------------------
+        /// <summary>
+        /// 物理1ステップ分、駆動系と4輪の回転を進める。
+        /// 結果として各 WheelState の omega / fx / fy / slipRatio が更新される。
+        /// </summary>
+        /// <param name="wheels">4輪（荷重や接地点の速度は呼び出し側が入れておく）</param>
+        /// <param name="throttle">アクセル 0〜1</param>
+        /// <param name="clutchPedal">クラッチペダル 0(つなぐ)〜1(切る)</param>
+        /// <param name="handbrake">サイドブレーキ 0〜1</param>
+        /// <param name="dt">物理ステップの長さ [s]</param>
+        /// <param name="substeps">何分割して計算するか</param>
+        public void Simulate(WheelState[] wheels, float throttle, float clutchPedal, float handbrake,
+                             float dt, int substeps)
+        {
+            substeps = Mathf.Max(1, substeps);
+            float h = dt / substeps;
+
+            UpdateShifting(wheels, throttle, dt);
+
+            // 変速中はアクセルを一瞬戻す（実車のシフト操作と同じ）
+            float engineThrottle = IsShifting ? 0f : throttle;
+            float ratio = IsShifting ? 0f : TotalRatio(Gear);
+
+            // 各輪の力の合計（最後に平均して車体へ渡す）
+            int n = wheels.Length;
+
+            // 駆動輪に力を配る割合が決まっていなければ（車輪を直接作ったテストなど）、駆動輪で等分する
+            int drivenCount = 0;
+            float shareTotal = 0f;
+            for (int i = 0; i < n; i++) if (wheels[i].driven) { drivenCount++; shareTotal += wheels[i].driveShare; }
+            if (drivenCount > 0 && shareTotal <= 0f)
+                for (int i = 0; i < n; i++) if (wheels[i].driven) wheels[i].driveShare = 1f / drivenCount;
+            for (int i = 0; i < n; i++)
+            {
+                wheels[i].stepDt = dt;
+                wheels[i].fx = 0f;
+                wheels[i].fy = 0f;
+                wheels[i].UpdateLateralLag(dt);
+            }
+
+            UpdateBoost(LimiterActive ? 0f : engineThrottle, dt);
+
+            // サブステップ開始時点のタイヤ力
+            var curFx = s_curFx;
+            var effInertia = s_effInertia;
+            for (int i = 0; i < n; i++)
+                wheels[i].EvaluateTire(wheels[i].omega, out curFx[i], out _);
+
+            float lastEngineTorque = 0f;
+            float lastEngagement = 0f;
+
+            for (int step = 0; step < substeps; step++)
+            {
+                // 1. 「実効的な回りにくさ」を求める。
+                //    タイヤは回転が速くなるほど路面から押し返されるので、その分だけ回りにくい。
+                //    これを足しておくと、細かく刻まなくても計算が発散しない（陰解法）。
+                for (int i = 0; i < n; i++)
+                {
+                    WheelState w = wheels[i];
+                    float k = w.LongitudinalStiffness(w.omega, curFx[i]);
+                    effInertia[i] = w.inertia + h * k * w.radius;
+                }
+
+                // 2. エンジントルク
+                float engineTorque = ComputeEngineTorque(EngineOmega, engineThrottle);
+                lastEngineTorque = engineTorque;
+
+                // 3. クラッチ
+                //    「エンジンと駆動輪の回転を一致させるのに必要なトルク」を求め、
+                //    クラッチが伝えられる上限で頭打ちにする。上限を超えた分は滑る（半クラッチ）。
+                //    デフ入力の回転 = 駆動輪の回転を、配る力の割合で重み付けした平均
+                //    （後輪駆動なら左右の平均。4WDも、前後に決まった割合で力を配るデフなら同じ形になる）
+                float carrierOmega = 0f;
+                for (int i = 0; i < n; i++)
+                    if (wheels[i].driveShare > 0f) carrierOmega += wheels[i].driveShare * wheels[i].omega;
+                float clutchTorque = 0f;
+                float engagement = ComputeClutchEngagement(carrierOmega, ratio, clutchPedal, handbrake);
+                lastEngagement = engagement;
+                if (ratio != 0f && engagement > 0f)
+                {
+                    float invCarrierInertia = 0f;
+                    float carrierAccel = 0f;
+                    for (int i = 0; i < n; i++)
+                    {
+                        float share = wheels[i].driveShare;
+                        if (share <= 0f) continue;
+                        invCarrierInertia += share * share * (1f / effInertia[i]);
+                        // クラッチが無かった場合の、駆動輪の回転の加速度
+                        carrierAccel += share * (-curFx[i] * wheels[i].radius / effInertia[i]);
+                    }
+                    // クラッチが無かった場合の、エンジンの回転の加速度
+                    float engineAccel = engineTorque / spec.engine.inertia;
+                    float syncTorque = ((EngineOmega - ratio * carrierOmega) / h + engineAccel - ratio * carrierAccel)
+                                       / (1f / spec.engine.inertia + ratio * ratio * invCarrierInertia);
+                    float capacity = spec.gearbox.clutchMaxTorque * engagement;
+                    clutchTorque = Mathf.Clamp(syncTorque, -capacity, capacity);
+                }
+
+                EngineOmega += h * (engineTorque - clutchTorque) / spec.engine.inertia;
+                if (EngineOmega < 0f) EngineOmega = 0f;
+
+                // 4. 車輪の回転を進める（駆動トルク − タイヤが路面から受ける反力）
+                float driveTorque = clutchTorque * ratio; // デフに入るトルク。駆動輪に、決まった割合で配る
+                for (int i = 0; i < n; i++)
+                {
+                    WheelState w = wheels[i];
+                    float torque = -curFx[i] * w.radius;
+                    if (w.driven) torque += w.driveShare * driveTorque;
+                    w.omega += h * torque / effInertia[i];
+                }
+
+                // 5. デフの差動制限（LSD・直結）
+                //    左右の回転差を無くすのに必要なトルクを求め、デフが出せる上限で頭打ちにする。
+                //    駆動している車軸ごと（後輪駆動なら後ろ、FFなら前、4WDは前後とも）
+                DrivetrainSpec drive = spec.drivetrain;
+                float frontShare = wheels[FrontLeft].driveShare + wheels[FrontRight].driveShare;
+                float rearShare = wheels[RearLeft].driveShare + wheels[RearRight].driveShare;
+                if (frontShare > 0f && drive != null)
+                    LockAxle(wheels, FrontLeft, FrontRight, DiffLockCapacity(drive.frontDifferential, driveTorque * frontShare), effInertia, h);
+                if (rearShare > 0f)
+                    LockAxle(wheels, RearLeft, RearRight, DiffLockCapacity(spec.differential, driveTorque * rearShare), effInertia, h);
+
+                // 4WD: 前後の回転差を抑える（センターデフ・カップリング）。
+                // サイドブレーキを引いている間は切る（後輪だけを止めて向きを変えられるように。ラリー車と同じ）
+                if (frontShare > 0f && rearShare > 0f && drive != null && handbrake <= 0.5f)
+                {
+                    float capacity = drive.centerLock * Mathf.Abs(driveTorque) + drive.centerPreload;
+                    float aFront = 0.25f * (1f / effInertia[FrontLeft] + 1f / effInertia[FrontRight]);
+                    float aRear = 0.25f * (1f / effInertia[RearLeft] + 1f / effInertia[RearRight]);
+                    float frontOmega = 0.5f * (wheels[FrontLeft].omega + wheels[FrontRight].omega);
+                    float rearOmega = 0.5f * (wheels[RearLeft].omega + wheels[RearRight].omega);
+                    float centerTorque = Mathf.Clamp((rearOmega - frontOmega) / (h * (aFront + aRear)), -capacity, capacity);
+                    for (int i = 0; i < 2; i++) wheels[i].omega += h * 0.5f * centerTorque / effInertia[i];
+                    for (int i = 2; i < 4; i++) wheels[i].omega -= h * 0.5f * centerTorque / effInertia[i];
+                }
+
+                // 6. ブレーキと転がり抵抗（どちらも「回転を止めようとする」摩擦）
+                //    回転を止めるのに必要なトルクを上限として、逆回転まではさせない。
+                for (int i = 0; i < n; i++)
+                {
+                    WheelState w = wheels[i];
+                    float rolling = w.grounded && w.tire != null ? w.tire.rollingResistance * w.load * w.radius : 0f;
+                    float capacity = w.brakeTorque + rolling;
+                    if (capacity <= 0f) continue;
+                    float stopTorque = w.omega * effInertia[i] / h;
+                    float brake = Mathf.Clamp(stopTorque, -capacity, capacity);
+                    w.omega -= h * brake / effInertia[i];
+                }
+
+                // 7. 進めた後の回転でタイヤ力を求め直す（これが車体に伝わる力）
+                for (int i = 0; i < n; i++)
+                {
+                    WheelState w = wheels[i];
+                    w.EvaluateTire(w.omega, out float fx, out float fy);
+                    curFx[i] = fx;
+                    w.fx += fx;
+                    w.fy += fy;
+                    w.spinAngle += w.omega * h;
+                }
+            }
+
+            // サブステップの平均を、この物理ステップの力とする
+            float inv = 1f / substeps;
+            for (int i = 0; i < n; i++)
+            {
+                WheelState w = wheels[i];
+                w.fx *= inv;
+                w.fy *= inv;
+                w.slipRatio = w.SlipRatioFor(w.omega);
+                w.slipAngleRad = Mathf.Atan(w.lagTanAlpha);
+                if (w.spinAngle > 1000f || w.spinAngle < -1000f) w.spinAngle %= Mathf.PI * 2f;
+            }
+
+            EngineTorque = lastEngineTorque;
+            ClutchEngagement = lastEngagement;
+        }
+
+        // 毎ステップ配列を作り直さないための作業用バッファ
+        static readonly float[] s_curFx = new float[4];
+        static readonly float[] s_effInertia = new float[4];
+
+        /// <summary>
+        /// クラッチのつながり具合 0〜1 を決める（自動クラッチ）。
+        ///  ・走っているとき（車輪側の回転がアイドリングより十分高い）は完全につなぐ。
+        ///  ・発進時は、エンジン回転が上がるにつれて徐々につなぐ（半クラッチ）。
+        ///  ・止まりかけたら切って、エンストを防ぐ。
+        /// </summary>
+        float ComputeClutchEngagement(float carrierOmega, float ratio, float clutchPedal, float handbrake)
+        {
+            if (ratio == 0f) return 0f;
+            if (HandbrakeCutsClutch && handbrake > 0.5f) return 0f;
+
+            GearboxSpec g = spec.gearbox;
+            float idle = spec.engine.idleRpm;
+            // 車輪側から見たエンジン回転数。ギアと逆向きに転がっているときは負になる
+            float gearboxRpm = carrierOmega * ratio * RadToRpm;
+            float lockByWheel = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(idle, idle + 600f, gearboxRpm));
+            float launch = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(g.launchRpmStart, g.launchRpmFull, EngineRpm));
+            float auto = Mathf.Max(lockByWheel, launch);
+            return auto * (1f - Mathf.Clamp01(clutchPedal));
+        }
+
+        /// <summary>左右の車輪の回転差を、デフが出せる上限までのトルクで抑える。</summary>
+        static void LockAxle(WheelState[] wheels, int left, int right, float lockCapacity, float[] effInertia, float h)
+        {
+            if (lockCapacity <= 0f) return;
+            WheelState l = wheels[left], r = wheels[right];
+            float invSum = 1f / effInertia[left] + 1f / effInertia[right];
+            float lockTorque = (l.omega - r.omega) / (h * invSum);
+            lockTorque = Mathf.Clamp(lockTorque, -lockCapacity, lockCapacity);
+            l.omega -= h * lockTorque / effInertia[left];
+            r.omega += h * lockTorque / effInertia[right];
+        }
+
+        /// <summary>デフが左右の回転差を抑えられる最大トルク [N·m]。driveTorque はその車軸に入るトルク。</summary>
+        float DiffLockCapacity(DifferentialSpec d, float driveTorque)
+        {
+            switch (d.type)
+            {
+                case DifferentialType.Locked:
+                    return float.MaxValue;
+                case DifferentialType.LimitedSlip:
+                    // 前進方向に押しているとき=加速側、逆=減速側（バックのときは符号が逆になる）
+                    bool power = driveTorque * Mathf.Sign(TotalRatio(Gear) == 0f ? 1f : TotalRatio(Gear)) >= 0f;
+                    float lockRatio = power ? d.lockPower : d.lockCoast;
+                    return d.preloadTorque + lockRatio * Mathf.Abs(driveTorque);
+                default:
+                    return 0f;
+            }
+        }
+
+        /// <summary>変速タイマーを進め、ATモードなら自動で変速する。</summary>
+        void UpdateShifting(WheelState[] wheels, float throttle, float dt)
+        {
+            if (shiftCooldown > 0f) shiftCooldown -= dt;
+
+            if (shiftTimer > 0f)
+            {
+                shiftTimer -= dt;
+                if (shiftTimer <= 0f)
+                {
+                    shiftTimer = 0f;
+                    Gear = pendingGear;
+                }
+                return;
+            }
+
+            if (!AutoShift || Gear < 1 || shiftCooldown > 0f) return;
+
+            GearboxSpec g = spec.gearbox;
+
+            // 駆動輪が空転・ロックしている間（ドリフト中、サイドブレーキ中、ブレーキでロック中）は変速しない。
+            // 車輪の回転数が当てにならず、勝手にギアが変わると挙動が乱れるため。
+            // （後輪駆動のときは、これまでどおり後輪の左右で判断する。ほかの駆動方式は駆動輪で）
+            int a = RearLeft, b = RearRight;
+            if (wheels[RearLeft].driveShare <= 0f && wheels[FrontLeft].driveShare > 0f) { a = FrontLeft; b = FrontRight; }
+            WheelState wa = wheels[a], wb = wheels[b];
+            float maxSlip = Mathf.Max(Mathf.Abs(wa.slipRatio), Mathf.Abs(wb.slipRatio));
+            if (wheels[FrontLeft].driveShare > 0f && wheels[RearLeft].driveShare > 0f)
+                maxSlip = Mathf.Max(maxSlip, Mathf.Max(Mathf.Abs(wheels[FrontLeft].slipRatio), Mathf.Abs(wheels[FrontRight].slipRatio)));
+            bool sliding = maxSlip > 0.25f;
+            if (sliding) return;
+
+            // 「路面の速さ」から、いまのギアでのエンジン回転数を求める（車輪の回転ではなく実際の車速を使う）
+            float roadSpeed = 0.5f * (Mathf.Abs(wa.vLong) + Mathf.Abs(wb.vLong));
+            float roadRpmPerRatio = roadSpeed / wa.radius * RadToRpm; // これにギア比を掛けると回転数になる
+            float currentRpm = roadRpmPerRatio * Mathf.Abs(TotalRatio(Gear));
+
+            if (Gear < GearCount && currentRpm > g.upshiftRpm && throttle > 0.1f)
+            {
+                BeginShift(Gear + 1);
+                return;
+            }
+
+            // きついコーナリング中や横滑り中はシフトダウンしない（エンジンブレーキで後輪が流れるため）
+            if (Gear > 1 && (!HoldGear || KickdownWhileHeld))
+            {
+                float safeRpm = g.upshiftRpm - 900f; // シフトダウン後にこれ以下なら回りすぎない
+                int target = Gear;
+
+                if (roadSpeed < 2f)
+                {
+                    if (!HoldGear) target = 1; // ほぼ止まっているなら一気に1速へ
+                }
+                else if (throttle > 0.85f && currentRpm < g.downshiftRpm + 1400f)
+                {
+                    // キックダウン: 踏み込んだら、力の出る回転域(約5000rpmまで)に入る一番低いギアへ落とす。
+                    // 高回転すぎるギアへ落とすと、急なエンジンブレーキとホイールスピンで挙動が乱れる
+                    float kickdownRpm = Mathf.Min(safeRpm, 5000f);
+                    while (target > 1 && roadRpmPerRatio * TotalRatio(target - 1) < kickdownRpm) target--;
+                }
+                else if (!HoldGear && currentRpm < g.downshiftRpm && roadRpmPerRatio * TotalRatio(Gear - 1) < safeRpm)
+                {
+                    target = Gear - 1; // 回転が落ちたら1段下げる
+                }
+
+                if (target != Gear) BeginShift(target);
+            }
+        }
+    }
+}

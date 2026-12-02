@@ -1,0 +1,513 @@
+using System;
+using Mocer.Controls;
+using Mocer.Tracks;
+using Mocer.Vehicle;
+using UnityEngine;
+
+namespace Mocer.AI
+{
+    /// <summary>AIの強さ（走り方の決まりごと）。</summary>
+    [Serializable]
+    public class AISkill
+    {
+        public string name = "普通";
+
+        [Tooltip("「このくらい曲がれるはず」という見込みの摩擦係数。大きいほどコーナーを速く回る（大きすぎるとはみ出す）")]
+        public float grip = 0.75f;
+
+        [Tooltip("ブレーキで落とす減速の見込み [G]。大きいほどブレーキを遅らせる")]
+        public float brakeG = 0.55f;
+
+        [Tooltip("きついヘアピンでサイドブレーキを使ってドリフトで向きを変えるか")]
+        public bool driftHairpins;
+
+        public AISkill Clone() => (AISkill)MemberwiseClone();
+
+        /// <summary>
+        /// 3段階の強さ。峠「霧坂」（道幅9mに広げたあと）を1台で走ったときのタイムの目安（ノーマルの車）:
+        /// ルーキー 約1分27秒 / 中級 約1分21秒 / 走り屋 約1分16秒。
+        /// 走り屋のヘアピンのドリフト（driftHairpins）は、道を広げたあとは遅くなりガードレールにこするので、いまは使っていない。
+        /// </summary>
+        public static readonly AISkill[] Levels =
+        {
+            new AISkill { name = "ルーキー", grip = 0.66f, brakeG = 0.5f },
+            new AISkill { name = "中級", grip = 0.78f, brakeG = 0.65f },
+            new AISkill { name = "走り屋", grip = 0.9f, brakeG = 0.8f, driftHairpins = false },
+        };
+
+        public static AISkill Level(int index) => Levels[Mathf.Clamp(index, 0, Levels.Length - 1)].Clone();
+    }
+
+    /// <summary>
+    /// AIドライバー。プレイヤーと同じ車の物理の上で、ハンドル・アクセル・ブレーキを操作して走る（ズルはしない）。
+    ///
+    ///  ・ハンドル: 道の真ん中の線をなぞる（Stanley法）。
+    ///    車の向きとコースの向きのずれ・中心からの横のずれを打ち消し、カーブに合わせた舵角を先に足す。
+    ///    （レコードラインも試したが、狭い峠では壁に近づきすぎてかえって遅かったので使っていない）
+    ///  ・速さ: 先のカーブを見て、曲がれる速さまでブレーキで落とす。雨やタイヤの状態で曲がれる見込みを下げる。
+    ///  ・前に車がいるとき: 追突しないよう、止まれる距離を保って速さを合わせる。
+    ///  ・止まってしまったら: しばらくしたら自分でコースに戻る。
+    /// </summary>
+    [RequireComponent(typeof(VehicleController))]
+    [DefaultExecutionOrder(-10)] // 車の物理より先に指示を出す
+    public class AIDriver : MonoBehaviour
+    {
+        public TrackRuntime track;
+        public AISkill skill = new AISkill();
+
+        [Tooltip("true の間はブレーキを踏んで止まっている（スタート前のカウントダウンなど）")]
+        public bool hold;
+
+        [Tooltip("hold の間、走っていればこの強さでブレーキをかける")]
+        public float holdBrake = 1f;
+
+        [Tooltip("true の間は、ハンドルと前の車への注意はそのままに、ゆっくり減速して止まる（ゴールしたあと）")]
+        public bool coolDown;
+
+        [Tooltip("true にすると FixedUpdate で自動計算しない（テストから Drive を呼ぶ用）")]
+        public bool externalStepping;
+
+        [Tooltip("止まってから自分でコースに戻るまでの時間 [秒]")]
+        public float recoverAfter = 3f;
+
+        public VehicleController Car { get; private set; }
+
+        /// <summary>いま目指している速さ [km/h]（表示・テスト用）。</summary>
+        public float TargetSpeedKmh { get; private set; }
+
+        /// <summary>前の車に合わせて速さを抑えているか（表示・テスト用）。</summary>
+        public bool Following { get; private set; }
+
+        /// <summary>止まっている車をよけるため、中心線から右へずらしている量 [m]（表示・テスト用）。</summary>
+        public float LaneOffset => laneOffset;
+
+        /// <summary>自分でコースに戻った回数。</summary>
+        public int Recoveries { get; private set; }
+
+        TrackPath path;
+        TrackDefinition def;
+        float distanceHint;
+        float stuckTimer;
+        float laneOffset; // 中心線から右へずらして走る量 [m]（止まっている車をよけるとき）
+        readonly System.Collections.Generic.Dictionary<VehicleController, float> slowTime = new System.Collections.Generic.Dictionary<VehicleController, float>();
+        float blockedTotal; // 止まっている車の後ろで、抜けられずに止まっている時間
+        VehicleController passTarget; // いま抜こうとしている車
+        float passLane, passTime, passCooldown;
+        readonly System.Collections.Generic.List<(float delta, float lateral)> nearby = new System.Collections.Generic.List<(float, float)>();
+        readonly System.Collections.Generic.List<float> mirrors = new System.Collections.Generic.List<float>(); // 後ろから速く来る車の横位置
+        readonly System.Collections.Generic.Dictionary<VehicleController, float> lastSpeed = new System.Collections.Generic.Dictionary<VehicleController, float>();
+        readonly System.Collections.Generic.Dictionary<VehicleController, float> otherDecel = new System.Collections.Generic.Dictionary<VehicleController, float>();
+
+        /// <summary>いま、ほかの車を抜こうとしているか（表示・テスト用）。</summary>
+        public bool Passing => passTarget != null;
+
+        /// <summary>追い抜きを始めた回数（テスト用）。</summary>
+        public int PassAttempts { get; private set; }
+        float flickLeft, sinceFlick = 99f; // ヘアピンでのサイドブレーキ（ドリフトのきっかけ）
+        float flickDir;                     // ドリフトする向き（右カーブなら+1）
+        float coolTarget = 999f;            // ゴール後に落としていく目標の速さ
+
+        [Tooltip("ヘアピンでドリフトしている時間 [秒]（サイドブレーキのあと、この間は角度を保つ）")]
+        public float driftHoldSeconds = 1.2f;
+
+        [Tooltip("ヘアピンでのドリフトの角度の目標 [度]")]
+        public float driftTargetAngle = 20f;
+
+        /// <summary>ヘアピンでサイドブレーキを使った回数（テスト用）。</summary>
+        public int Flicks { get; private set; }
+
+        /// <summary>サイドブレーキを使った場所（コース上の距離 [m]。テスト用）。</summary>
+        public readonly System.Collections.Generic.List<float> FlickPlaces = new System.Collections.Generic.List<float>();
+
+        void Awake()
+        {
+            Car = GetComponent<VehicleController>();
+        }
+
+        void Start() { Initialize(); }
+
+        public void Initialize()
+        {
+            if (path != null || track == null) return;
+            path = track.Path;
+            def = track.definition;
+            // AIも、車に付いている ABS と TCS（空転防止）を使う（プレイヤーもボタンで入れられる装備）
+            if (Car != null)
+            {
+                Car.aids.abs = true;
+                Car.aids.tcs = true;
+            }
+            distanceHint = path.ProjectGlobal(transform.position).distance;
+        }
+
+        /// <summary>コース上の位置の手がかりをやり直す（スタート位置へ置き直したとき）。</summary>
+        public void ResetProgress(float trackDistance)
+        {
+            distanceHint = trackDistance;
+            stuckTimer = 0f;
+            laneOffset = 0f;
+            passTarget = null;
+            slowTime.Clear();
+            lastSpeed.Clear();
+            otherDecel.Clear();
+            blockedTotal = 0f;
+        }
+
+        void FixedUpdate()
+        {
+            if (!externalStepping) Car.command = Drive(Time.fixedDeltaTime);
+        }
+
+        /// <summary>1ステップぶんの操作を決める。</summary>
+        public DriverCommand Drive(float dt)
+        {
+            Initialize();
+            if (path == null || Car == null || !Car.IsReady) return default;
+            if (hold)
+            {
+                stuckTimer = 0f;
+                return DriverCommand.Stop(Car.ForwardSpeed, holdBrake);
+            }
+
+            Vector3 velocity = Car.Body.linearVelocity;
+            float v = velocity.magnitude;
+
+            float wheelbase = Car.spec.body.wheelbase;
+            Vector3 front = Car.transform.position + Car.transform.forward * (wheelbase * 0.5f);
+            TrackProjection p = path.Project(front, distanceHint, 40f);
+            if (p.sqrDistance > 30f * 30f) p = path.ProjectGlobal(front);
+            distanceHint = p.distance;
+
+
+            // ---- ハンドル ----
+            float lookAhead = Mathf.Clamp(v * 0.25f, 0f, 8f);
+            TrackFrame ahead = path.Evaluate(p.distance + lookAhead);
+            float headingError = Vector3.SignedAngle(Flat(Car.transform.forward), Flat(ahead.forward), Vector3.up);
+            float crossTrack = Mathf.Atan2(-1.2f * (p.lateral - laneOffset), v + 2f) * Mathf.Rad2Deg;
+            float feedForward = Mathf.Atan(wheelbase * ahead.curvature) * Mathf.Rad2Deg;
+            float steerDeg = headingError + crossTrack + feedForward;
+
+            // ---- 速さ ----
+            // 雨・タイヤの摩耗や熱でグリップが落ちていれば、そのぶん曲がれる見込みを下げる
+            float grip = skill.grip * Mathf.Clamp(DriveAssist.RearGripRatio(Car), 0.3f, 1.1f);
+            float target = PlanSpeed(p.distance, v, grip, laneOffset);
+
+            // ---- まわりの車 ----
+            //  ・前の車: 追突しないよう、相手の速さまで止まれる距離を保つ。遅い車には横から並びかけて抜く
+            //  ・止まっている車: 横をゆっくり抜ける（抜けなければ、プレイヤーの R と同じく先へ置き直す）
+            //  ・横に並んでいる車: そちらへ寄らない（離れる）
+            Following = false;
+            float wantedLane = 0f;
+            bool laneFromParked = false, laneFromSide = false;
+            TrackProjection self = path.Project(Car.Body.position, p.distance, 20f); // 自分の車の中心
+            float length = Car.spec.body.size.z;
+            float planned = target;                         // まわりの車がいなければ出したい速さ
+            float decel = skill.brakeG * 9.81f * 0.85f;
+            float lookFor = Mathf.Max(60f, v * v / (2f * decel) + 30f); // 速いほど遠くの車まで見る（止まるのに要る距離＋ゆとり）
+            float laneLimit = def.HalfWidth - 1.2f;         // 追い抜きで、車の中心を道の真ん中からずらせる限界
+            nearby.Clear();
+            mirrors.Clear();
+            foreach (VehicleController other in VehicleController.All)
+            {
+                if (other == Car || other.Body == null) continue;
+                TrackProjection op = path.Project(other.Body.position, self.distance, lookFor + 10f);
+                float centerDelta = path.DeltaDistance(self.distance, op.distance); // 相手の中心が、自分の中心より何m前か
+                float gap = centerDelta - length;                                  // 前の車のお尻までのすき間
+                if (gap > lookFor) continue;                                       // 遠い
+                if (centerDelta < -length - 0.5f)
+                {
+                    // 後ろの車（ミラー）: 30m 以内で、こちらより速く近づいてくる車は覚えておく（その側へ寄らないため）
+                    if (centerDelta > -30f)
+                    {
+                        float behindSpeed = Vector3.Dot(other.Body.linearVelocity, path.Evaluate(op.distance).forward);
+                        if (behindSpeed > v - 1f) mirrors.Add(op.lateral);
+                    }
+                    continue;
+                }
+                float latSep = Mathf.Abs(op.lateral - self.lateral);              // 横のずれ（車の中心どうし）
+                if (Mathf.Abs(centerDelta) < length + 3f) nearby.Add((centerDelta, op.lateral));
+                float otherSpeed = Mathf.Max(0f, Vector3.Dot(other.Body.linearVelocity, path.Evaluate(op.distance).forward));
+                // 相手がどれだけ強くブレーキをかけているか（速さの変わり方から）
+                lastSpeed.TryGetValue(other, out float previous);
+                otherDecel.TryGetValue(other, out float braking);
+                braking = Mathf.Lerp(braking, Mathf.Max(0f, (previous - otherSpeed) / Mathf.Max(dt, 1e-4f)), 1f - Mathf.Exp(-dt / 0.1f));
+                lastSpeed[other] = otherSpeed;
+                otherDecel[other] = braking;
+                // 2秒以上ほとんど動いていない車を「止まっている」とみなす（スタート直後の相手は除く）
+                slowTime.TryGetValue(other, out float slow);
+                slow = otherSpeed < 3f ? slow + dt : 0f;
+                slowTime[other] = slow;
+                bool parked = slow > 2f && gap < 40f;
+                // 道の外（エスケープゾーンなど）で横に大きく離れて止まっている車は、気にしない
+                if (parked && Mathf.Abs(op.lateral) > def.HalfWidth + 1f && latSep > 3f) continue;
+                if (parked)
+                {
+                    // 止まっている車: 横を通れる側（いまいる側を優先）へ寄せながら、ゆっくり近づいて抜ける
+                    float limit = Mathf.Min(def.WallDistance - 1.3f, def.HalfWidth + 0.5f); // 車の中心が寄れる限界
+                    float right = op.lateral + 2.4f, left = op.lateral - 2.4f;
+                    bool rightOk = right <= limit, leftOk = left >= -limit;
+                    float lane = rightOk && leftOk ? (Mathf.Abs(right - self.lateral) < Mathf.Abs(left - self.lateral) ? right : left)
+                               : rightOk ? right : left;
+                    wantedLane = Mathf.Clamp(lane, -limit, limit);
+                    laneFromParked = true;
+                    target = Mathf.Min(target, 30f / 3.6f);
+                    if (latSep > 2.4f) { blockedTotal = 0f; continue; } // もう横にずれていれば当たらない（車幅1.7m＋ゆとり）
+                    // まだ横にずれきっていない: すき間が2.5mあるうちは這うように進み（進まないと横へ動けない）、
+                    // それより近ければ止まる。近すぎて動けないまま4秒たったら、プレイヤーの R と同じく先へ置き直す
+                    float creep = gap > 2.5f ? 10f / 3.6f : 0f;
+                    if (creep < target) { target = creep; Following = true; }
+                    blockedTotal = creep <= 0f && v < 0.5f ? blockedTotal + dt : 0f;
+                    if (blockedTotal > 4f)
+                    {
+                        // どうしても抜けられない: コースに置き直す（止まっている車の先の、ほかの車がいない所）
+                        float at = FreeDistance(op.distance + length + 12f);
+                        TrackFrame f = path.Evaluate(at);
+                        Car.Teleport(f.position + f.up * 0.3f, f.Rotation);
+                        ResetProgress(at);
+                        Recoveries++;
+                        return new DriverCommand();
+                    }
+                    continue;
+                }
+
+                // 横に並んでいる車: そちらへ寄らず、離れる側へ
+                if (Mathf.Abs(centerDelta) < length + 1.5f && latSep < 2.6f && !laneFromParked)
+                {
+                    float away = self.lateral >= op.lateral ? 1f : -1f;
+                    wantedLane = Mathf.Clamp(op.lateral + away * 2.9f, -laneLimit, laneLimit);
+                    laneFromSide = true;
+                }
+                if (centerDelta < 0f) continue;          // 横か後ろにいる（前ではない）
+
+                // 遅い車に追いついた: 空いている側（次のコーナーの内側を優先）へ出て、並びかける
+                // （2台が横に並べる広い道だけ。峠のような狭い道では抜きにいかず、後ろに付いていく）
+                if (passTarget == null && passCooldown <= 0f && gap < 30f && latSep < 2.4f && planned > otherSpeed + 1f && laneLimit >= 3.5f)
+                {
+                    float inside = Mathf.Sign(path.Evaluate(self.distance + 80f).curvature);
+                    float best = float.NaN;
+                    foreach (float side in new[] { inside == 0f ? 1f : inside, inside == 0f ? -1f : -inside })
+                    {
+                        float lane = op.lateral + side * 3.0f;
+                        if (Mathf.Abs(lane) > laneLimit || !LaneFree(lane, self.distance, other)) continue;
+                        best = lane;
+                        break;
+                    }
+                    if (!float.IsNaN(best))
+                    {
+                        PassAttempts++;
+                        passTarget = other;
+                        passLane = best;
+                        passTime = 0f;
+                    }
+                }
+
+                if (latSep > 2.4f && gap > 0f) continue; // 横にずれていれば当たらない
+                // 相手がいまのブレーキで止まるまでに進む距離＋すき間のうちに、こちらも止まれる速さを保つ
+                // （相手がブレーキをかけていなければ、相手の速さまで落とせればよい。急ブレーキならそのぶん早めに落とす）。
+                // 実際のブレーキはもっと強くかけられるので、余裕がある。
+                // 相手が止まりそうなときは 8m 手前で止まる（近すぎると、よけるためにハンドルを切っても横へ動けない）
+                float minGap = Mathf.Lerp(8f, 3f, Mathf.InverseLerp(3f, 10f, otherSpeed));
+                float room = Mathf.Max(0f, gap - minGap - v * 0.15f);
+                float otherStop = otherSpeed * otherSpeed / (2f * Mathf.Max(decel, braking * 1.2f));
+                float safe = Mathf.Sqrt(2f * decel * (room + otherStop));
+                if (safe < target)
+                {
+                    target = safe;
+                    Following = true;
+                }
+            }
+
+            // 追い抜きの途中: 抜き終わる（相手の5m先へ出る）か、あきらめる（10秒たつ・離される）まで、横のレーンを走る
+            if (passTarget != null)
+            {
+                passTime += dt;
+                TrackProjection tp = path.Project(passTarget.Body.position, self.distance, 80f);
+                float d = path.DeltaDistance(self.distance, tp.distance);
+                bool done = d < -length - 5f;
+                bool giveUp = passTime > 10f || d > 50f || !passTarget.isActiveAndEnabled;
+                if (done || giveUp)
+                {
+                    passTarget = null;
+                    if (giveUp) passCooldown = 4f; // あきらめたら、しばらくは抜きにいかない（レーンを行ったり来たりしない）
+                }
+                else if (!laneFromParked && !laneFromSide) wantedLane = passLane;
+            }
+            passCooldown = Mathf.Max(0f, passCooldown - dt);
+
+            // 横へ動くのは、動く先が空いているときだけ（横に並んでいる車がその側にいれば、いまの位置で待つ）
+            if (!laneFromSide && Mathf.Abs(wantedLane - self.lateral) > 0.3f)
+            {
+                float dir = Mathf.Sign(wantedLane - self.lateral);
+                float reach = Mathf.Abs(wantedLane - self.lateral) + 2.0f; // 動く幅＋車の幅ぶん
+                bool blocked = false;
+                foreach (var n in nearby)
+                {
+                    if (Mathf.Abs(n.delta) > length + 2f) continue;           // 前後に十分離れている
+                    float toward = (n.lateral - self.lateral) * dir;           // 動く側に、どれだけ離れているか
+                    if (toward > 0.3f && toward < reach) { blocked = true; break; }
+                }
+                // 後ろから速い車が来ている側へは、大きく寄らない（真後ろの車は除く。横へ1m以上動くときだけ）
+                if (Mathf.Abs(wantedLane - self.lateral) > 1f)
+                    foreach (float lateral in mirrors)
+                    {
+                        float toward = (lateral - self.lateral) * dir;
+                        if (toward > 0.8f && toward < reach) { blocked = true; break; }
+                    }
+                if (blocked) wantedLane = laneOffset; // いまのレーンのまま待つ
+            }
+            laneOffset = Mathf.MoveTowards(laneOffset, wantedLane, 1.5f * dt);
+            // ゴールしたあと: 0.35G くらいでゆっくり速さを落とす（急に止まると、すぐ後ろの車が追突するため）
+            if (coolDown)
+            {
+                coolTarget = Mathf.Max(0f, Mathf.Min(coolTarget, v) - 0.35f * 9.81f * dt);
+                target = Mathf.Min(target, coolTarget);
+            }
+            else coolTarget = 999f;
+            TargetSpeedKmh = target * 3.6f;
+
+            // 止まっている車をよけるとき（低速）: 抜けたい横位置へ向けて大きく切る（ふつうの追従では横へ動くのが遅すぎるため）
+            if (Mathf.Abs(wantedLane) > 0.01f && v < 15f / 3.6f && Mathf.Abs(wantedLane - self.lateral) > 0.3f)
+            {
+                float relHeading = Vector3.SignedAngle(Flat(path.Evaluate(self.distance).forward), Flat(Car.transform.forward), Vector3.up);
+                float desiredHeading = Mathf.Clamp((wantedLane - self.lateral) * 20f, -40f, 40f);
+                steerDeg = (desiredHeading - relHeading) * 1.5f;
+            }
+            var cmd = new DriverCommand { steer = Mathf.Clamp(steerDeg / Car.spec.steering.maxAngleDeg, -1f, 1f) };
+            if (v < target) cmd.throttle = Mathf.Clamp01((target - v) * 0.35f + 0.15f);
+            else cmd.brake = Mathf.Clamp01((v - target) * 0.25f);
+            // ほぼ止まったら、ブレーキではなくサイドブレーキで止めておく（ブレーキを踏み続けるとATがバックに入るため）
+            if (target < 0.5f && Mathf.Abs(Car.ForwardSpeed) < 1.5f) cmd = DriverCommand.Stop(Car.ForwardSpeed);
+
+            // ---- ヘアピンのドリフト（走り屋）: 入り口でサイドブレーキを一瞬引いて向きを変え、角度を保って回る ----
+            sinceFlick += dt;
+            bool goodGrip = DriveAssist.RearGripRatio(Car) > 0.85f; // 雨・すり減ったタイヤ・熱ダレでは使わない
+            // （同じヘアピンで2回引かないよう、前に引いてから6秒は間をあける）
+            if (skill.driftHairpins && goodGrip && !Following && flickLeft <= 0f && sinceFlick > 6f && v > 40f / 3.6f && v < 75f / 3.6f)
+            {
+                float here = Mathf.Abs(path.Evaluate(p.distance).curvature);
+                float soon = MaxCurvature(path, p.distance + v * 0.5f);
+                if (soon > 1f / 22f && here < soon * 0.7f && Mathf.Abs(Car.BodySlipAngleDeg) < 5f) // ヘアピン（半径22m未満）だけ
+                {
+                    flickLeft = 0.3f;
+                    sinceFlick = 0f;
+                    flickDir = Mathf.Sign(path.Evaluate(p.distance + v * 0.5f).curvature);
+                    Flicks++;
+                    FlickPlaces.Add(p.distance);
+                }
+            }
+            bool drifting = sinceFlick < driftHoldSeconds && goodGrip;
+            // ドリフトの角度（曲がる向きへ回っている角度。右カーブで右へ回っていれば+）
+            float driftAngle = -Car.BodySlipAngleDeg * flickDir;
+            if (flickLeft > 0f)
+            {
+                flickLeft -= dt;
+                cmd.handbrake = 1f;
+                cmd.brake = 0f;
+                cmd.throttle = 0.3f; // 引いている間はアクセルを控えめに（離した瞬間に後輪が空転しすぎないよう）
+            }
+            else if (drifting)
+            {
+                // 前輪を進む向きにそろえ（カウンター）、角度が足りなければ切り込み、多すぎればカウンターを足す。
+                // アクセルで後輪を空転させ続ける。道の真ん中からずれすぎたら、少しだけ戻す
+                float err = driftTargetAngle - driftAngle;
+                float steer = Car.FrontAxleSlipAngleDeg + flickDir * Mathf.Clamp(err * 0.6f, -15f, 15f)
+                              + Mathf.Clamp(-2f * (self.lateral - laneOffset), -10f, 10f);
+                cmd.steer = Mathf.Clamp(steer / Car.spec.steering.maxAngleDeg, -1f, 1f);
+                cmd.brake = 0f;
+                cmd.throttle = Mathf.Clamp(0.55f + 0.02f * err, 0.2f, 1f);
+                if (driftAngle > 50f) cmd.throttle = 0f; // 回りすぎ: アクセルを戻して立て直す
+            }
+
+            // お尻が流れ始めたら、アクセルを戻して立て直す（人がやるのと同じ）。ヘアピンでドリフトしている間は除く
+            float slide = Mathf.Abs(Car.BodySlipAngleDeg);
+            if (!drifting && v > 5f && slide > 5f) cmd.throttle *= Mathf.Clamp01(1f - (slide - 5f) / 12f);
+            // 曲がりながらのブレーキでお尻が出始めたら、ブレーキをゆるめる（踏んだままだと回ってしまう）
+            // （ヘアピンのドリフトから立ち直る間は、ブレーキで速さを落とす必要があるので除く）
+            // 雨やすり減ったタイヤのときも除く（グリップが低いと、ブレーキで速さを落とさないとはみ出すため）
+            // ドリフトで回るヘアピンの手前も除く（しっかり速さを落としてから、サイドブレーキで向きを変えるため）
+            bool recovering = sinceFlick < driftHoldSeconds + 1.2f;
+            bool hairpinAhead = skill.driftHairpins && MaxCurvature(path, p.distance + v * 1.5f) > 1f / 22f;
+            if (!recovering && !hairpinAhead && goodGrip && v > 5f && slide > 4f) cmd.brake *= Mathf.Clamp01(1f - (slide - 4f) / 6f);
+
+            // ---- 止まってしまったら、自分でコースに戻る ----
+            Vector3 local = Car.transform.InverseTransformDirection(velocity);
+            bool backwards = Mathf.Abs(Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg) > 100f && v > 2f;
+            // ゴール後にわざと止まっているときは「止まってしまった」に数えない
+            stuckTimer = !coolDown && ((v < 1f && !Following) || backwards) ? stuckTimer + dt : 0f;
+            if (stuckTimer > recoverAfter)
+            {
+                Car.ResetInPlace();
+                stuckTimer = 0f;
+                Recoveries++;
+            }
+            return cmd;
+        }
+
+        /// <summary>
+        /// 出してよい速さ [m/s]。先のカーブ（180m先まで）それぞれについて、
+        /// 「そのカーブを曲がれる速さ」と「そこまでのブレーキで落とせる速さ」の小さいほうを取る。
+        /// </summary>
+        float PlanSpeed(float distance, float v, float grip, float lane)
+        {
+            float target = 70f;
+            float horizon = Mathf.Max(180f, v * v / (2f * skill.brakeG * 9.81f) + 40f); // 速いほど先まで見る
+            for (float s = 0f; s <= horizon; s += 3f)
+            {
+                float k = MaxCurvature(path, distance + s);
+                // 道の真ん中からずれて走っているとき（追い抜き中など）、カーブの内側なら半径が小さくなる
+                if (Mathf.Abs(lane) > 0.1f && s < 80f)
+                {
+                    float c = path.Evaluate(distance + s).curvature;
+                    k /= Mathf.Max(0.3f, 1f - c * lane);
+                }
+                float corner = Mathf.Sqrt(grip * 9.81f / Mathf.Max(k, 1e-4f));
+                float allowed = Mathf.Sqrt(corner * corner + 2f * skill.brakeG * 9.81f * Mathf.Max(0f, s - v * 0.3f));
+                target = Mathf.Min(target, allowed);
+            }
+            return target;
+        }
+
+        /// <summary>
+        /// コース上の位置 distance の近く（8m先〜40m手前）にほかの車がいれば、いなくなるまで10mずつ先へずらす。
+        /// 手前を広く見るのは、置き直した直後（止まっている）に、後ろから来た車に追突されないため。
+        /// </summary>
+        float FreeDistance(float distance)
+        {
+            for (int tries = 0; tries < 12; tries++)
+            {
+                bool clear = true;
+                foreach (VehicleController other in VehicleController.All)
+                {
+                    if (other == Car || other.Body == null) continue;
+                    TrackProjection op = path.Project(other.Body.position, distance, 60f);
+                    float d = path.DeltaDistance(distance, op.distance); // 相手が置き場所より何m先か
+                    if (d > -40f && d < 8f) { clear = false; break; }
+                }
+                if (clear) break;
+                distance += 10f;
+            }
+            return distance;
+        }
+
+        /// <summary>横の位置 lane に、まわり（前後12m）の車がいないか（抜こうとしている相手は除く）。</summary>
+        bool LaneFree(float lane, float distance, VehicleController ignore)
+        {
+            foreach (VehicleController other in VehicleController.All)
+            {
+                if (other == Car || other == ignore || other.Body == null) continue;
+                TrackProjection op = path.Project(other.Body.position, distance, 40f);
+                if (Mathf.Abs(path.DeltaDistance(distance, op.distance)) < 12f && Mathf.Abs(op.lateral - lane) < 2.4f) return false;
+            }
+            return true;
+        }
+
+        static float MaxCurvature(TrackPath path, float at)
+        {
+            float k = 0f;
+            for (float w = -4f; w <= 4f; w += 2f) k = Mathf.Max(k, Mathf.Abs(path.Evaluate(at + w).curvature));
+            return k;
+        }
+
+        static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z).normalized;
+    }
+}

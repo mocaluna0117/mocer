@@ -1,0 +1,335 @@
+using UnityEngine;
+
+namespace Mocer.Vehicle
+{
+    /// <summary>
+    /// 車の性能データ（CarSpec）の初期値をコードで作る。
+    /// エディタのセットアップメニューとテストの両方から使うため、ここに1か所にまとめている。
+    /// </summary>
+    public static class CarSpecFactory
+    {
+        /// <summary>
+        /// 1台目: 架空のFRターボクーペ「Kaze 200T」。
+        /// 2.0Lターボ・約250馬力・後輪駆動という、90年代の国産ドリフト車によくある構成を想定した数値。
+        /// </summary>
+        public static CarSpec CreateFRTurboCoupe()
+        {
+            var spec = ScriptableObject.CreateInstance<CarSpec>();
+            spec.name = "Kaze200T";
+            spec.displayName = "Kaze 200T";
+
+            // ---- 車体 ----
+            spec.body = new BodySpec
+            {
+                mass = 1310f,
+                wheelbase = 2.475f,
+                frontWeightRatio = 0.54f,
+                comHeight = 0.47f,
+                inertia = new Vector3(1750f, 1900f, 480f),
+                size = new Vector3(1.70f, 1.10f, 4.45f),
+                groundClearance = 0.14f
+            };
+
+            // ---- 前輪 ----
+            spec.front = new AxleSpec
+            {
+                track = 1.47f,
+                springRate = 38000f,
+                damperBump = 2600f,
+                damperRebound = 4600f,
+                antiRollBar = 14000f,
+                bumpTravel = 0.09f,
+                droopTravel = 0.10f,
+                bumpStopRate = 250000f,
+                wheelRadius = 0.316f,
+                wheelWidth = 0.215f,
+                wheelInertia = 1.1f,
+                camberDeg = -1.5f,
+                camberGainDegPerM = 12f,
+                // 前輪はグリップ重視（カウンターステアがしっかり効くように）
+                tire = new TireParams { peakFrictionLat = 1.08f, peakFrictionLong = 1.10f }
+            };
+
+            // ---- 後輪 ----
+            spec.rear = new AxleSpec
+            {
+                track = 1.46f,
+                springRate = 32000f,
+                damperBump = 2300f,
+                damperRebound = 4000f,
+                antiRollBar = 6000f,
+                bumpTravel = 0.09f,
+                droopTravel = 0.10f,
+                bumpStopRate = 250000f,
+                wheelRadius = 0.316f,
+                wheelWidth = 0.225f,
+                wheelInertia = 1.2f,
+                camberDeg = -1.0f,
+                camberGainDegPerM = 10f,
+                // 後輪は前より少しグリップを落とし、滑ってからも粘る性格にする（ドリフト車の定番）
+                tire = new TireParams { peakFrictionLat = 1.00f, peakFrictionLong = 1.05f, slideGripRatio = 0.86f }
+            };
+
+            // ---- エンジン（2.0Lターボ。最大トルク約280N·m、最高出力約250馬力/6400rpm） ----
+            spec.engine = new EngineSpec
+            {
+                torqueCurve = LinearCurve(
+                    500f, 90f,
+                    1000f, 125f,
+                    2000f, 175f,
+                    3000f, 240f,
+                    3600f, 272f,
+                    4800f, 280f,
+                    6000f, 278f,
+                    6400f, 270f,
+                    7000f, 238f,
+                    7600f, 190f),
+                idleRpm = 900f,
+                redlineRpm = 7200f,
+                inertia = 0.20f,
+                frictionBase = 15f,
+                frictionPerKrpm = 9f,
+                turbo = true,
+                boostGain = 0.7f,
+                spoolStartRpm = 1800f,
+                fullBoostRpm = 3400f,
+                turboLag = 0.4f
+            };
+
+            // ---- 変速機（5速） ----
+            spec.gearbox = new GearboxSpec
+            {
+                ratios = new[] { 3.321f, 1.902f, 1.308f, 1.000f, 0.759f },
+                reverseRatio = 3.382f,
+                finalDrive = 4.083f,
+                shiftTime = 0.22f,
+                clutchMaxTorque = 480f,
+                launchRpmStart = 1200f,
+                launchRpmFull = 4000f,
+                upshiftRpm = 6900f,
+                downshiftRpm = 2600f
+            };
+
+            // ---- デフ（2way寄りのLSD） ----
+            spec.differential = new DifferentialSpec
+            {
+                type = DifferentialType.LimitedSlip,
+                preloadTorque = 80f,
+                lockPower = 0.55f,
+                lockCoast = 0.40f
+            };
+
+            spec.brakes = new BrakeSpec { maxTorque = 5500f, frontBias = 0.64f, handbrakeTorque = 2600f };
+            spec.steering = new SteeringSpec { maxAngleDeg = 40f };
+            // 市販車＋小さなリアウイング程度の、ひかえめなダウンフォース
+            spec.aero = new AeroSpec { dragArea = 0.57f, downforceFront = 0.05f, downforceRear = 0.12f };
+            return spec;
+        }
+
+        // ---- 2台目以降（M9） -------------------------------------------------------------
+        // どれも実在しない架空の車。数値は、同じくらいの大きさ・排気量の国産車によくある値を想定している。
+
+        /// <summary>車体の大きさと重さから、回りにくさ（慣性モーメント）をおおよそ求める（Kaze 200T と同じ割合）。</summary>
+        static Vector3 InertiaFor(float mass, Vector3 size, float yawScale = 1f)
+        {
+            float yaw = 0.77f * mass * (size.z * size.z + size.x * size.x) / 12f * yawScale;
+            float roll = 1.07f * mass * (size.x * size.x + size.y * size.y) / 12f;
+            return new Vector3(yaw * 0.92f, yaw, roll);
+        }
+
+        static AxleSpec Axle(float track, float spring, float damperBump, float damperRebound, float antiRoll,
+                             float radius, float width, float inertia, float camber, TireParams tire)
+        {
+            return new AxleSpec
+            {
+                track = track, springRate = spring, damperBump = damperBump, damperRebound = damperRebound,
+                antiRollBar = antiRoll, bumpTravel = 0.09f, droopTravel = 0.10f, bumpStopRate = 250000f,
+                wheelRadius = radius, wheelWidth = width, wheelInertia = inertia, camberDeg = camber,
+                camberGainDegPerM = 11f, tire = tire
+            };
+        }
+
+        /// <summary>FFのホットハッチ「Tsumuji 16V」。1.6L・高回転型・約167馬力・1060kg。安定していて扱いやすい。</summary>
+        public static CarSpec CreateFFHatch()
+        {
+            var spec = ScriptableObject.CreateInstance<CarSpec>();
+            spec.name = "Tsumuji16V";
+            spec.displayName = "Tsumuji 16V";
+            var size = new Vector3(1.69f, 1.36f, 3.95f);
+            spec.body = new BodySpec { mass = 1060f, wheelbase = 2.45f, frontWeightRatio = 0.62f, comHeight = 0.48f,
+                                       inertia = InertiaFor(1060f, size), size = size, groundClearance = 0.14f, style = BodyStyle.Hatchback };
+            spec.front = Axle(1.47f, 32000f, 2300f, 4000f, 9000f, 0.30f, 0.195f, 0.9f, -1.5f,
+                              new TireParams { peakFrictionLat = 1.05f, peakFrictionLong = 1.08f });
+            // 後ろのスタビを強めにして、アクセルを戻したときに少しお尻が回る（FFでも曲がりやすく）
+            spec.rear = Axle(1.45f, 26000f, 2000f, 3600f, 12000f, 0.30f, 0.195f, 0.9f, -1.0f,
+                             new TireParams { peakFrictionLat = 1.02f, peakFrictionLong = 1.05f, slideGripRatio = 0.86f });
+            spec.engine = new EngineSpec
+            {
+                torqueCurve = LinearCurve(500f, 70f, 1000f, 90f, 2000f, 115f, 3000f, 130f, 4000f, 140f, 5000f, 148f,
+                                          6000f, 157f, 7000f, 160f, 7600f, 155f, 8200f, 140f, 8600f, 120f),
+                idleRpm = 900f, redlineRpm = 8200f, inertia = 0.13f, frictionBase = 12f, frictionPerKrpm = 7f, turbo = false, boostGain = 0f
+            };
+            spec.gearbox = new GearboxSpec { ratios = new[] { 3.23f, 2.10f, 1.46f, 1.11f, 0.87f }, reverseRatio = 3.15f, finalDrive = 4.40f,
+                                             shiftTime = 0.2f, clutchMaxTorque = 270f, launchRpmStart = 1200f, launchRpmFull = 4200f,
+                                             upshiftRpm = 7900f, downshiftRpm = 3000f };
+            spec.drivetrain = new DrivetrainSpec
+            {
+                layout = DriveLayout.FrontWheelDrive,
+                // 前輪には、ゆるく効くLSD（ヘリカル式を想定）
+                frontDifferential = new DifferentialSpec { type = DifferentialType.LimitedSlip, preloadTorque = 30f, lockPower = 0.25f, lockCoast = 0.05f }
+            };
+            spec.differential = new DifferentialSpec { type = DifferentialType.Open, preloadTorque = 0f, lockPower = 0f, lockCoast = 0f };
+            spec.brakes = new BrakeSpec { maxTorque = 4300f, frontBias = 0.66f, handbrakeTorque = 2000f };
+            spec.steering = new SteeringSpec { maxAngleDeg = 38f };
+            spec.aero = new AeroSpec { dragArea = 0.62f, downforceFront = 0.02f, downforceRear = 0.04f };
+            return spec;
+        }
+
+        /// <summary>FRの軽いオープンカー「Kogarashi S」。1.8L・約150馬力・1020kg。軽くて素直で、ドリフトの練習向き。</summary>
+        public static CarSpec CreateFRRoadster()
+        {
+            var spec = ScriptableObject.CreateInstance<CarSpec>();
+            spec.name = "KogarashiS";
+            spec.displayName = "Kogarashi S";
+            var size = new Vector3(1.68f, 1.23f, 3.95f);
+            spec.body = new BodySpec { mass = 1020f, wheelbase = 2.27f, frontWeightRatio = 0.51f, comHeight = 0.44f,
+                                       inertia = InertiaFor(1020f, size), size = size, groundClearance = 0.13f, style = BodyStyle.Roadster };
+            spec.front = Axle(1.42f, 30000f, 2200f, 3900f, 11000f, 0.30f, 0.205f, 0.95f, -1.5f,
+                              new TireParams { peakFrictionLat = 1.06f, peakFrictionLong = 1.08f });
+            spec.rear = Axle(1.43f, 26000f, 2000f, 3500f, 5000f, 0.30f, 0.205f, 1.0f, -1.0f,
+                             new TireParams { peakFrictionLat = 1.00f, peakFrictionLong = 1.04f, slideGripRatio = 0.87f });
+            spec.engine = new EngineSpec
+            {
+                torqueCurve = LinearCurve(500f, 80f, 1000f, 100f, 2000f, 130f, 3000f, 150f, 4000f, 162f, 5000f, 170f,
+                                          5500f, 172f, 6500f, 165f, 7000f, 155f, 7400f, 140f, 7800f, 120f),
+                idleRpm = 850f, redlineRpm = 7200f, inertia = 0.14f, frictionBase = 12f, frictionPerKrpm = 7f, turbo = false, boostGain = 0f
+            };
+            spec.gearbox = new GearboxSpec { ratios = new[] { 3.76f, 2.27f, 1.65f, 1.26f, 1.00f, 0.84f }, reverseRatio = 3.76f, finalDrive = 4.10f,
+                                             shiftTime = 0.2f, clutchMaxTorque = 300f, launchRpmStart = 1200f, launchRpmFull = 4000f,
+                                             upshiftRpm = 6900f, downshiftRpm = 2600f };
+            spec.differential = new DifferentialSpec { type = DifferentialType.LimitedSlip, preloadTorque = 60f, lockPower = 0.5f, lockCoast = 0.3f };
+            // 軽くて短い車は回りやすいので、サイドブレーキは控えめ（強いと一瞬で回りすぎる）
+            spec.brakes = new BrakeSpec { maxTorque = 4200f, frontBias = 0.62f, handbrakeTorque = 1500f };
+            // 回りやすい車なので、カウンターを当てる余裕を少し大きく
+            spec.steering = new SteeringSpec { maxAngleDeg = 43f };
+            spec.aero = new AeroSpec { dragArea = 0.55f, downforceFront = 0.03f, downforceRear = 0.05f };
+            return spec;
+        }
+
+        /// <summary>MRの軽いスポーツカー「Hibari MR」。1.8L・高回転型・約190馬力・1000kg。よく曲がるが、限界を超えると急に回る。</summary>
+        public static CarSpec CreateMRSports()
+        {
+            var spec = ScriptableObject.CreateInstance<CarSpec>();
+            spec.name = "HibariMR";
+            spec.displayName = "Hibari MR";
+            var size = new Vector3(1.70f, 1.20f, 3.90f);
+            // エンジンが真ん中にあり、重さが後ろ寄り（後輪がよく踏ん張るぶん、限界を超えると急に回る）
+            spec.body = new BodySpec { mass = 1000f, wheelbase = 2.40f, frontWeightRatio = 0.42f, comHeight = 0.45f,
+                                       inertia = InertiaFor(1000f, size), size = size, groundClearance = 0.13f, style = BodyStyle.Midship };
+            spec.front = Axle(1.45f, 30000f, 2200f, 3900f, 9000f, 0.30f, 0.195f, 0.9f, -1.5f,
+                              new TireParams { peakFrictionLat = 1.04f, peakFrictionLong = 1.06f });
+            spec.rear = Axle(1.45f, 38000f, 2600f, 4400f, 7000f, 0.31f, 0.225f, 1.1f, -1.2f,
+                             new TireParams { peakFrictionLat = 1.06f, peakFrictionLong = 1.10f, slideGripRatio = 0.84f });
+            spec.engine = new EngineSpec
+            {
+                torqueCurve = LinearCurve(500f, 80f, 1000f, 100f, 2000f, 125f, 3000f, 145f, 4000f, 160f, 5000f, 170f,
+                                          6000f, 180f, 7000f, 185f, 7600f, 180f, 8000f, 168f, 8400f, 150f),
+                idleRpm = 900f, redlineRpm = 8000f, inertia = 0.13f, frictionBase = 12f, frictionPerKrpm = 7f, turbo = false, boostGain = 0f
+            };
+            spec.gearbox = new GearboxSpec { ratios = new[] { 3.17f, 2.05f, 1.48f, 1.16f, 0.94f, 0.79f }, reverseRatio = 3.17f, finalDrive = 4.31f,
+                                             shiftTime = 0.2f, clutchMaxTorque = 320f, launchRpmStart = 1200f, launchRpmFull = 4200f,
+                                             upshiftRpm = 7700f, downshiftRpm = 3000f };
+            spec.drivetrain = new DrivetrainSpec { layout = DriveLayout.RearWheelDrive, engine = EnginePosition.Mid };
+            spec.differential = new DifferentialSpec { type = DifferentialType.LimitedSlip, preloadTorque = 60f, lockPower = 0.5f, lockCoast = 0.3f };
+            spec.brakes = new BrakeSpec { maxTorque = 4400f, frontBias = 0.58f, handbrakeTorque = 1400f };
+            spec.steering = new SteeringSpec { maxAngleDeg = 42f };
+            spec.aero = new AeroSpec { dragArea = 0.58f, downforceFront = 0.04f, downforceRear = 0.08f };
+            return spec;
+        }
+
+        /// <summary>4WDのターボセダン「Ikazuchi 4WD」。2.0Lターボ・約290馬力・1420kg。前35:後65で力を配る（後ろ寄りなのでドリフトもできる）。</summary>
+        public static CarSpec CreateAWDSedan()
+        {
+            var spec = ScriptableObject.CreateInstance<CarSpec>();
+            spec.name = "Ikazuchi4WD";
+            spec.displayName = "Ikazuchi 4WD";
+            var size = new Vector3(1.74f, 1.44f, 4.45f);
+            spec.body = new BodySpec { mass = 1420f, wheelbase = 2.62f, frontWeightRatio = 0.58f, comHeight = 0.50f,
+                                       inertia = InertiaFor(1420f, size), size = size, groundClearance = 0.15f, style = BodyStyle.Sedan };
+            spec.front = Axle(1.51f, 40000f, 2700f, 4800f, 13000f, 0.32f, 0.225f, 1.2f, -1.5f,
+                              new TireParams { peakFrictionLat = 1.06f, peakFrictionLong = 1.08f });
+            spec.rear = Axle(1.51f, 36000f, 2500f, 4400f, 9000f, 0.32f, 0.225f, 1.2f, -1.0f,
+                             new TireParams { peakFrictionLat = 1.03f, peakFrictionLong = 1.07f, slideGripRatio = 0.85f });
+            spec.engine = new EngineSpec
+            {
+                torqueCurve = LinearCurve(500f, 100f, 1000f, 140f, 2000f, 210f, 3000f, 320f, 3600f, 370f, 4400f, 380f,
+                                          5600f, 360f, 6400f, 330f, 7000f, 290f, 7400f, 250f),
+                idleRpm = 900f, redlineRpm = 7000f, inertia = 0.22f, frictionBase = 16f, frictionPerKrpm = 10f,
+                turbo = true, boostGain = 0.8f, spoolStartRpm = 2200f, fullBoostRpm = 3600f, turboLag = 0.45f
+            };
+            spec.gearbox = new GearboxSpec { ratios = new[] { 3.64f, 2.38f, 1.76f, 1.35f, 1.06f, 0.84f }, reverseRatio = 3.55f, finalDrive = 3.90f,
+                                             shiftTime = 0.22f, clutchMaxTorque = 600f, launchRpmStart = 1400f, launchRpmFull = 4200f,
+                                             upshiftRpm = 6700f, downshiftRpm = 2800f };
+            spec.drivetrain = new DrivetrainSpec
+            {
+                layout = DriveLayout.AllWheelDrive, frontTorqueShare = 0.35f, centerLock = 0.35f, centerPreload = 80f,
+                frontDifferential = new DifferentialSpec { type = DifferentialType.Open, preloadTorque = 0f, lockPower = 0f, lockCoast = 0f }
+            };
+            spec.differential = new DifferentialSpec { type = DifferentialType.LimitedSlip, preloadTorque = 80f, lockPower = 0.5f, lockCoast = 0.35f };
+            spec.brakes = new BrakeSpec { maxTorque = 6200f, frontBias = 0.62f, handbrakeTorque = 2800f };
+            spec.steering = new SteeringSpec { maxAngleDeg = 38f };
+            spec.aero = new AeroSpec { dragArea = 0.62f, downforceFront = 0.06f, downforceRear = 0.12f };
+            return spec;
+        }
+
+        /// <summary>FRのツインターボGT「Oboro GT」。約320馬力・1480kg。いちばん速いが重い。</summary>
+        public static CarSpec CreateFRGT()
+        {
+            var spec = ScriptableObject.CreateInstance<CarSpec>();
+            spec.name = "OboroGT";
+            spec.displayName = "Oboro GT";
+            var size = new Vector3(1.78f, 1.30f, 4.60f);
+            spec.body = new BodySpec { mass = 1480f, wheelbase = 2.65f, frontWeightRatio = 0.53f, comHeight = 0.48f,
+                                       inertia = InertiaFor(1480f, size), size = size, groundClearance = 0.13f, style = BodyStyle.GT };
+            spec.front = Axle(1.52f, 42000f, 2800f, 5000f, 15000f, 0.33f, 0.235f, 1.3f, -1.5f,
+                              new TireParams { peakFrictionLat = 1.10f, peakFrictionLong = 1.12f });
+            spec.rear = Axle(1.53f, 38000f, 2600f, 4600f, 7000f, 0.33f, 0.255f, 1.4f, -1.0f,
+                             new TireParams { peakFrictionLat = 1.04f, peakFrictionLong = 1.08f, slideGripRatio = 0.86f });
+            spec.engine = new EngineSpec
+            {
+                torqueCurve = LinearCurve(500f, 110f, 1000f, 160f, 2000f, 260f, 3000f, 380f, 3600f, 410f, 4400f, 420f,
+                                          5600f, 405f, 6400f, 375f, 7000f, 330f, 7400f, 285f),
+                idleRpm = 850f, redlineRpm = 7000f, inertia = 0.24f, frictionBase = 18f, frictionPerKrpm = 11f,
+                turbo = true, boostGain = 0.75f, spoolStartRpm = 2400f, fullBoostRpm = 3800f, turboLag = 0.5f
+            };
+            spec.gearbox = new GearboxSpec { ratios = new[] { 3.31f, 2.13f, 1.55f, 1.18f, 1.00f, 0.79f }, reverseRatio = 3.38f, finalDrive = 3.69f,
+                                             shiftTime = 0.22f, clutchMaxTorque = 680f, launchRpmStart = 1300f, launchRpmFull = 4000f,
+                                             upshiftRpm = 6700f, downshiftRpm = 2700f };
+            spec.differential = new DifferentialSpec { type = DifferentialType.LimitedSlip, preloadTorque = 100f, lockPower = 0.55f, lockCoast = 0.4f };
+            spec.brakes = new BrakeSpec { maxTorque = 6800f, frontBias = 0.63f, handbrakeTorque = 3000f };
+            spec.steering = new SteeringSpec { maxAngleDeg = 40f };
+            spec.aero = new AeroSpec { dragArea = 0.62f, downforceFront = 0.08f, downforceRear = 0.16f };
+            return spec;
+        }
+
+        /// <summary>
+        /// (rpm, トルク) の組を順に並べて、点と点を直線でつないだカーブを作る。
+        /// </summary>
+        public static AnimationCurve LinearCurve(params float[] rpmAndTorque)
+        {
+            var keys = new Keyframe[rpmAndTorque.Length / 2];
+            for (int i = 0; i < keys.Length; i++)
+                keys[i] = new Keyframe(rpmAndTorque[i * 2], rpmAndTorque[i * 2 + 1]);
+
+            // 隣の点への傾きを接線に設定して、折れ線にする
+            for (int i = 0; i < keys.Length; i++)
+            {
+                if (i > 0)
+                    keys[i].inTangent = (keys[i].value - keys[i - 1].value) / (keys[i].time - keys[i - 1].time);
+                if (i < keys.Length - 1)
+                    keys[i].outTangent = (keys[i + 1].value - keys[i].value) / (keys[i + 1].time - keys[i].time);
+            }
+            return new AnimationCurve(keys);
+        }
+    }
+}

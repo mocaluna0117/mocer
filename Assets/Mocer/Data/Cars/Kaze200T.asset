@@ -1,0 +1,236 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8f87ec8d3c03948079eaee9dbe2ad772, type: 3}
+  m_Name: Kaze200T
+  m_EditorClassIdentifier: RaceGame.Runtime::RaceGame.Vehicle.CarSpec
+  displayName: Kaze 200T
+  body:
+    mass: 1310
+    wheelbase: 2.475
+    frontWeightRatio: 0.54
+    comHeight: 0.47
+    inertia: {x: 1750, y: 1900, z: 480}
+    size: {x: 1.7, y: 1.1, z: 4.45}
+    groundClearance: 0.14
+  front:
+    track: 1.47
+    springRate: 38000
+    damperBump: 2600
+    damperRebound: 4600
+    antiRollBar: 14000
+    bumpTravel: 0.09
+    droopTravel: 0.1
+    bumpStopRate: 250000
+    camberDeg: -1.5
+    camberGainDegPerM: 12
+    wheelRadius: 0.316
+    wheelWidth: 0.215
+    wheelInertia: 1.1
+    tire:
+      peakFrictionLat: 1.08
+      peakFrictionLong: 1.1
+      peakSlipAngleDeg: 8
+      peakSlipRatio: 0.1
+      slideGripRatio: 0.82
+      referenceLoad: 3500
+      loadSensitivity: 0.12
+      rollingResistance: 0.015
+      relaxationLength: 0.35
+      camberThrust: 0.1
+      camberGripGain: 0.012
+      camberGripLoss: 0.002
+      wetGripFactor: 0.72
+      hydroplaningSpeedKmh: 105
+      optimalTemperature: 75
+      temperatureWindow: 55
+      coldTemperatureWindow: 90
+      heatCapacity: 6000
+      slipHeatFraction: 0.28
+      coolingBase: 30
+      coolingPerSpeed: 5
+      wearEnergy: 14000000
+      wornGripFactor: 0.65
+  rear:
+    track: 1.46
+    springRate: 32000
+    damperBump: 2300
+    damperRebound: 4000
+    antiRollBar: 6000
+    bumpTravel: 0.09
+    droopTravel: 0.1
+    bumpStopRate: 250000
+    camberDeg: -1
+    camberGainDegPerM: 10
+    wheelRadius: 0.316
+    wheelWidth: 0.225
+    wheelInertia: 1.2
+    tire:
+      peakFrictionLat: 1
+      peakFrictionLong: 1.05
+      peakSlipAngleDeg: 8
+      peakSlipRatio: 0.1
+      slideGripRatio: 0.86
+      referenceLoad: 3500
+      loadSensitivity: 0.12
+      rollingResistance: 0.015
+      relaxationLength: 0.35
+      camberThrust: 0.1
+      camberGripGain: 0.012
+      camberGripLoss: 0.002
+      wetGripFactor: 0.72
+      hydroplaningSpeedKmh: 105
+      optimalTemperature: 75
+      temperatureWindow: 55
+      coldTemperatureWindow: 90
+      heatCapacity: 6000
+      slipHeatFraction: 0.28
+      coolingBase: 30
+      coolingPerSpeed: 5
+      wearEnergy: 14000000
+      wornGripFactor: 0.65
+  engine:
+    torqueCurve:
+      serializedVersion: 2
+      m_Curve:
+      - serializedVersion: 3
+        time: 500
+        value: 90
+        inSlope: 0
+        outSlope: 0.07
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 1000
+        value: 125
+        inSlope: 0.07
+        outSlope: 0.05
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 2000
+        value: 175
+        inSlope: 0.05
+        outSlope: 0.065
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 3000
+        value: 240
+        inSlope: 0.065
+        outSlope: 0.053333335
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 3600
+        value: 272
+        inSlope: 0.053333335
+        outSlope: 0.006666667
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 4800
+        value: 280
+        inSlope: 0.006666667
+        outSlope: -0.0016666667
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 6000
+        value: 278
+        inSlope: -0.0016666667
+        outSlope: -0.02
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 6400
+        value: 270
+        inSlope: -0.02
+        outSlope: -0.053333335
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 7000
+        value: 238
+        inSlope: -0.053333335
+        outSlope: -0.08
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      - serializedVersion: 3
+        time: 7600
+        value: 190
+        inSlope: -0.08
+        outSlope: 0
+        tangentMode: 0
+        weightedMode: 0
+        inWeight: 0
+        outWeight: 0
+      m_PreInfinity: 2
+      m_PostInfinity: 2
+      m_RotationOrder: 4
+    idleRpm: 900
+    redlineRpm: 7200
+    inertia: 0.2
+    frictionBase: 15
+    frictionPerKrpm: 9
+    turbo: 1
+    boostGain: 0.7
+    spoolStartRpm: 1800
+    fullBoostRpm: 3400
+    turboLag: 0.4
+  gearbox:
+    ratios:
+    - 3.321
+    - 1.902
+    - 1.308
+    - 1
+    - 0.759
+    reverseRatio: 3.382
+    finalDrive: 4.083
+    shiftTime: 0.22
+    clutchMaxTorque: 480
+    launchRpmStart: 1200
+    launchRpmFull: 4000
+    upshiftRpm: 6900
+    downshiftRpm: 2600
+  differential:
+    type: 1
+    preloadTorque: 80
+    lockPower: 0.55
+    lockCoast: 0.4
+  brakes:
+    maxTorque: 5500
+    frontBias: 0.64
+    handbrakeTorque: 2600
+  steering:
+    maxAngleDeg: 40
+  aero:
+    dragArea: 0.57
+    downforceFront: 0.05
+    downforceRear: 0.12

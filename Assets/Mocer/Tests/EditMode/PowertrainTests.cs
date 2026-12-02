@@ -1,0 +1,306 @@
+using NUnit.Framework;
+using Mocer.Vehicle;
+using UnityEngine;
+
+namespace Mocer.Tests
+{
+    /// <summary>
+    /// 駆動系（エンジン・クラッチ・デフ・ブレーキ）の計算テスト。
+    /// 車体は使わず、車輪4つに荷重と路面速度を直接与えて確かめる。
+    /// </summary>
+    public class PowertrainTests
+    {
+        const float Dt = 0.01f;
+        const int Substeps = 8;
+
+        CarSpec spec;
+        Powertrain powertrain;
+        WheelState[] wheels;
+
+        [SetUp]
+        public void SetUp()
+        {
+            spec = CarSpecFactory.CreateFRTurboCoupe();
+            powertrain = new Powertrain(spec) { AutoShift = false };
+            wheels = new WheelState[4];
+            for (int i = 0; i < 4; i++)
+            {
+                AxleSpec axle = i < 2 ? spec.front : spec.rear;
+                wheels[i] = new WheelState
+                {
+                    radius = axle.wheelRadius,
+                    inertia = axle.wheelInertia,
+                    tire = axle.tire,
+                    driven = i >= 2,
+                    steered = i < 2,
+                    conditions = TireConditions.Ideal(axle.tire),
+                    grounded = false,
+                    load = 0f
+                };
+            }
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            Object.DestroyImmediate(spec);
+        }
+
+        void Run(float seconds, float throttle, float clutch = 0f, float handbrake = 0f)
+        {
+            int steps = Mathf.RoundToInt(seconds / Dt);
+            for (int i = 0; i < steps; i++)
+                powertrain.Simulate(wheels, throttle, clutch, handbrake, Dt, Substeps);
+        }
+
+        void GroundRear(float load, float groundSpeed)
+        {
+            for (int i = 2; i < 4; i++)
+            {
+                wheels[i].grounded = true;
+                wheels[i].load = load;
+                wheels[i].vLong = groundSpeed;
+                wheels[i].vLat = 0f;
+            }
+        }
+
+        [Test]
+        public void ニュートラルでアクセルを離すとアイドリングで安定する()
+        {
+            powertrain.SetGearImmediate(0);
+            Run(3f, 0f);
+            Assert.That(powertrain.EngineRpm, Is.InRange(spec.engine.idleRpm - 150f, spec.engine.idleRpm + 100f));
+        }
+
+        [Test]
+        public void 空ぶかししてもレブリミットを大きく超えない()
+        {
+            powertrain.SetGearImmediate(0);
+            float max = 0f;
+            for (int i = 0; i < 300; i++)
+            {
+                powertrain.Simulate(wheels, 1f, 0f, 0f, Dt, Substeps);
+                max = Mathf.Max(max, powertrain.EngineRpm);
+            }
+            Assert.Less(max, spec.engine.redlineRpm + 250f);
+            Assert.Greater(powertrain.EngineRpm, spec.engine.redlineRpm - 600f, "リミット付近を維持する");
+        }
+
+        [Test]
+        public void クラッチがつながるとエンジンと駆動輪の回転が一致する()
+        {
+            // 後輪を浮かせた状態（ジャッキアップ）で1速全開
+            powertrain.SetGearImmediate(1);
+            Run(2f, 1f);
+            float ratio = powertrain.TotalRatio(1);
+            float carrier = 0.5f * (wheels[2].omega + wheels[3].omega);
+            Assert.AreEqual(powertrain.EngineOmega, carrier * ratio, powertrain.EngineOmega * 0.01f);
+            Assert.Greater(carrier, 10f, "車輪が回っている");
+        }
+
+        [Test]
+        public void クラッチを切ると駆動輪に力が伝わらない()
+        {
+            powertrain.SetGearImmediate(1);
+            Run(1f, 1f, clutch: 1f);
+            Assert.AreEqual(0f, wheels[2].omega, 0.01f);
+            Assert.AreEqual(0f, wheels[3].omega, 0.01f);
+        }
+
+        [Test]
+        public void オープンデフは片輪が浮くとそちらだけ空転する()
+        {
+            spec.differential.type = DifferentialType.Open;
+            powertrain.SetGearImmediate(1);
+            // 左後輪だけ接地して止まっている。右後輪は浮いている
+            wheels[2].grounded = true; wheels[2].load = 3000f; wheels[2].vLong = 0f;
+            Run(1.5f, 0.5f);
+            Assert.Greater(wheels[3].omega, wheels[2].omega + 5f);
+        }
+
+        [Test]
+        public void 直結デフは左右が同じ速さで回る()
+        {
+            spec.differential.type = DifferentialType.Locked;
+            powertrain.SetGearImmediate(1);
+            wheels[2].grounded = true; wheels[2].load = 3000f; wheels[2].vLong = 0f;
+            Run(1.5f, 0.5f);
+            Assert.AreEqual(wheels[2].omega, wheels[3].omega, 0.05f);
+        }
+
+        [Test]
+        public void LSDはオープンデフより接地している側に力を伝える()
+        {
+            wheels[2].grounded = true; wheels[2].load = 3000f; wheels[2].vLong = 0f;
+
+            spec.differential.type = DifferentialType.Open;
+            powertrain.SetGearImmediate(1);
+            Run(1f, 0.6f);
+            float openForce = wheels[2].fx;
+
+            SetUp();
+            wheels[2].grounded = true; wheels[2].load = 3000f; wheels[2].vLong = 0f;
+            spec.differential.type = DifferentialType.LimitedSlip;
+            powertrain.SetGearImmediate(1);
+            Run(1f, 0.6f);
+            float lsdForce = wheels[2].fx;
+
+            Assert.Greater(lsdForce, openForce + 100f);
+        }
+
+        [Test]
+        public void ブレーキは回転を止めるが逆回転はさせない()
+        {
+            powertrain.SetGearImmediate(0);
+            wheels[0].omega = 80f; // 浮いた前輪を回しておく
+            wheels[0].brakeTorque = 1500f;
+            Run(0.5f, 0f);
+            Assert.AreEqual(0f, wheels[0].omega, 1e-3f);
+        }
+
+        [Test]
+        public void 発進時の駆動力はタイヤの限界を超えない()
+        {
+            powertrain.SetGearImmediate(1);
+            float load = 3200f;
+            GroundRear(load, 0f);
+            float maxForce = 0f;
+            for (int i = 0; i < 200; i++)
+            {
+                powertrain.Simulate(wheels, 1f, 0f, 0f, Dt, Substeps);
+                maxForce = Mathf.Max(maxForce, wheels[2].fx);
+            }
+            float limit = spec.rear.tire.peakFrictionLong * load * 1.16f; // 荷重感度による上振れを含めた上限
+            Assert.Greater(maxForce, load * 0.5f, "しっかり駆動力が出ている");
+            Assert.Less(maxForce, limit);
+        }
+
+        [Test]
+        public void 止まっている路面で全開にするとホイールスピンする()
+        {
+            powertrain.SetGearImmediate(1);
+            GroundRear(3200f, 0f);
+            Run(2f, 1f);
+            Assert.Greater(wheels[2].slipRatio, 0.5f);
+            Assert.Greater(powertrain.EngineRpm, 3000f);
+        }
+
+        [Test]
+        public void 走行中にブレーキを強く踏むとロックする()
+        {
+            powertrain.SetGearImmediate(0);
+            for (int i = 0; i < 4; i++)
+            {
+                wheels[i].grounded = true;
+                wheels[i].load = 3300f;
+                wheels[i].vLong = 30f;
+                wheels[i].omega = 30f / wheels[i].radius; // 路面と同じ速さで転がっている
+                wheels[i].brakeTorque = 2500f;            // タイヤの限界(約1150N·m)を大きく超えるブレーキ
+            }
+            Run(0.5f, 0f);
+            Assert.AreEqual(0f, wheels[0].omega, 0.5f, "ロックして回転が止まる");
+            Assert.Less(wheels[0].fx, -2500f, "滑りながらも減速する力は出ている");
+        }
+
+        [Test]
+        public void 弱いブレーキならロックせず_ブレーキトルクに見合った力が出る()
+        {
+            powertrain.SetGearImmediate(0);
+            const float torque = 600f;
+            for (int i = 0; i < 4; i++)
+            {
+                wheels[i].grounded = true;
+                wheels[i].load = 3300f;
+                wheels[i].vLong = 30f;
+                wheels[i].omega = 30f / wheels[i].radius;
+                wheels[i].brakeTorque = torque;
+            }
+            Run(0.5f, 0f);
+            Assert.Greater(wheels[0].omega, 80f, "回り続けている");
+            float rolling = wheels[0].tire.rollingResistance * wheels[0].load;
+            float expected = -(torque / wheels[0].radius + rolling);
+            Assert.AreEqual(expected, wheels[0].fx, Mathf.Abs(expected) * 0.03f);
+        }
+
+        [Test]
+        public void ターボは踏んでから遅れて効き_かかりきるとトルクカーブどおりになる()
+        {
+            const float rpm = 4000f;
+            float omega = rpm * Mathf.PI * 2f / 60f;
+            float curve = spec.engine.torqueCurve.Evaluate(rpm);
+
+            powertrain.SetEngineRpm(rpm);
+            powertrain.SetBoost(0f);
+            float offBoost = powertrain.ComputeEngineTorque(omega, 1f);
+            Assert.Less(offBoost, curve * 0.75f, "ブーストがかかる前はトルクが小さい");
+
+            // 回転数を保ったままアクセルを踏み続ける
+            float timeTo90 = -1f;
+            for (int i = 0; i < 300; i++)
+            {
+                powertrain.UpdateBoost(1f, Dt);
+                if (timeTo90 < 0f && powertrain.Boost >= 0.9f) timeTo90 = (i + 1) * Dt;
+            }
+            Assert.That(timeTo90, Is.InRange(0.4f, 1.6f), "9割までかかる時間（ターボラグ）");
+            Assert.AreEqual(curve, powertrain.ComputeEngineTorque(omega, 1f), curve * 0.02f, "かかりきったらカーブどおり");
+
+            // アクセルを戻すとブーストは抜ける
+            for (int i = 0; i < 300; i++) powertrain.UpdateBoost(0f, Dt);
+            Assert.Less(powertrain.Boost, 0.05f);
+        }
+
+        [Test]
+        public void ターボ無しのエンジンは遅れなくトルクが出る()
+        {
+            spec.engine.turbo = false;
+            const float rpm = 4000f;
+            float omega = rpm * Mathf.PI * 2f / 60f;
+            powertrain.SetEngineRpm(rpm);
+            float torque = powertrain.ComputeEngineTorque(omega, 1f);
+            Assert.AreEqual(spec.engine.torqueCurve.Evaluate(rpm), torque, 1f);
+        }
+
+        [Test]
+        public void 横力は緩和長ぶん転がるまで遅れて立ち上がる()
+        {
+            WheelState w = wheels[0];
+            w.grounded = true; w.load = 3500f; w.vLong = 20f; w.vLat = 1f;
+            w.omega = w.vLong / w.radius;
+            float target = w.vLat / w.vLong;
+
+            w.UpdateLateralLag(Dt);
+            Assert.Less(w.lagTanAlpha, target * 0.6f, "1ステップ(0.2m)では追いつかない");
+            for (int i = 0; i < 20; i++) w.UpdateLateralLag(Dt);
+            Assert.AreEqual(target, w.lagTanAlpha, target * 0.02f, "4m転がれば追いつく");
+
+            // 同じ距離なら、速度が違っても同じだけ追いつく（時間ではなく距離で決まる）
+            var fast = new WheelState { grounded = true, load = 3500f, vLong = 40f, vLat = 2f, tire = w.tire, radius = w.radius };
+            var slow = new WheelState { grounded = true, load = 3500f, vLong = 20f, vLat = 1f, tire = w.tire, radius = w.radius };
+            fast.UpdateLateralLag(Dt);                         // 0.4m
+            slow.UpdateLateralLag(Dt); slow.UpdateLateralLag(Dt); // 0.2m × 2
+            Assert.AreEqual(slow.lagTanAlpha, fast.lagTanAlpha, 0.002f);
+        }
+
+        [Test]
+        public void ATモードは回転が上がるとシフトアップする()
+        {
+            powertrain.AutoShift = true;
+            powertrain.SetGearImmediate(1);
+            // 後輪が路面と同じ速さで転がっている状態を作り、路面を加速させていく
+            float speed = 5f;
+            for (int i = 0; i < 600; i++)
+            {
+                speed += 0.08f;
+                for (int w = 2; w < 4; w++)
+                {
+                    wheels[w].grounded = true;
+                    wheels[w].load = 3200f;
+                    wheels[w].vLong = speed;
+                    wheels[w].omega = speed / wheels[w].radius;
+                }
+                powertrain.Simulate(wheels, 0.5f, 0f, 0f, Dt, Substeps);
+            }
+            Assert.GreaterOrEqual(powertrain.Gear, 3, $"53m/s(約190km/h)なら3速以上のはず");
+        }
+    }
+}

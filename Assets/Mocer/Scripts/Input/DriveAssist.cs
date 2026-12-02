@@ -1,0 +1,272 @@
+using System;
+using Mocer.Vehicle;
+using UnityEngine;
+
+namespace Mocer.Controls
+{
+    /// <summary>補正をかける前の「生の入力」。</summary>
+    public struct RawInput
+    {
+        public float steer;      // -1〜1
+        public float throttle;   // 0〜1
+        public float brake;      // 0〜1
+        public float handbrake;  // 0〜1
+        public float clutch;     // 0〜1
+    }
+
+    /// <summary>
+    /// 入力デバイスごとの補正の設定。
+    /// ゲームパッドは細かく加減できるので補正は弱め、キーボードは押す/離すしか無いので補正を強めにする。
+    /// </summary>
+    [Serializable]
+    public class ControlProfile
+    {
+        /// <summary>設定の版。補正の初期値を見直したら上げる（古いシーンに保存された設定を、新しい初期値に置き換えるため）。</summary>
+        public const int CurrentVersion = 2;
+
+        [Tooltip("設定の版（自動で管理。古い版の設定は、ゲーム開始時に新しい初期値へ置き換わる）")]
+        public int version;
+
+        public SteeringFilter steering = new SteeringFilter();
+
+        [Header("スピン抑制")]
+        [Tooltip("ドリフト角が大きくなりすぎたとき、自動でアクセルを戻す強さ。0=なし 〜 1=強い")]
+        [Range(0f, 1f)] public float spinGuard = 0.6f;
+
+        [Tooltip("アクセルを戻し始めるドリフト角 [度]")]
+        public float spinGuardStartDeg = 28f;
+
+        [Tooltip("ここまで角度が増えるとアクセルを完全に戻す、その幅 [度]")]
+        public float spinGuardRangeDeg = 22f;
+
+        [Header("滑りやすい路面への対応")]
+        [Tooltip("雨・すり減ったタイヤ・熱ダレなどで後輪のグリップが落ちているとき、スピン抑制を早め・強めに効かせる。\n乾いた路面・新品タイヤでは何も変わらない")]
+        public bool adaptToGrip = true;
+
+        [Header("発進・低速の空転抑制")]
+        [Tooltip("低速で駆動輪が空転しすぎたとき、自動でアクセルを戻す強さ。0=なし 〜 1=強い。\n速度が上がると効かなくなるので、ドリフト中のホイールスピンは妨げない")]
+        [Range(0f, 1f)] public float launchTraction = 0.5f;
+
+        [Header("ペダルのなめらか化（キーボード用）")]
+        [Tooltip("アクセル/ブレーキが踏み込まれる速さ [1/秒]。0なら入力そのまま")]
+        public float pedalRise = 0f;
+
+        [Tooltip("アクセル/ブレーキが戻る速さ [1/秒]。0なら入力そのまま")]
+        public float pedalFall = 0f;
+
+        [Tooltip("ブレーキの上限。ABSを切って走るとき、キーボードでロックしにくくしたい場合に下げる")]
+        [Range(0.3f, 1f)] public float maxBrake = 1f;
+
+        [Tooltip("ドリフト中（ドリフト角が大きいとき）にアクセルが戻る速さ [1/秒]。0なら pedalFall のまま。\n" +
+                 "キーボードで↑を一瞬離しただけでドリフトが終わらないよう、ゆっくり戻す")]
+        public float driftPedalFall = 0f;
+
+        [Header("ドリフトのきっかけ補助")]
+        [Tooltip("コーナーで曲がる向きのキーと↑を押し続けたとき、自動でサイドブレーキを一瞬引いてお尻を出す。\n" +
+                 "実際のドリフトでも使う方法（サイドブレーキで後輪を一瞬止め、離した瞬間にクラッチがつながる勢いで後輪を空転させる）")]
+        public bool driftStart = false;
+
+        [Tooltip("自動で引くサイドブレーキの長さ [秒]")]
+        public float driftStartPulse = 0.2f;
+        /// <summary>ゲームパッド向けの初期設定。</summary>
+        public static ControlProfile Gamepad()
+        {
+            return new ControlProfile
+            {
+                version = CurrentVersion,
+                steering = new SteeringFilter(), // SteeringFilter の初期値がゲームパッド向け
+                spinGuard = 0.6f,
+                spinGuardStartDeg = 32f
+            };
+        }
+
+        /// <summary>キーボード向けの初期設定。</summary>
+        public static ControlProfile Keyboard()
+        {
+            return new ControlProfile
+            {
+                version = CurrentVersion,
+                steering = new SteeringFilter
+                {
+                    deadzone = 0f,
+                    curve = 1f,
+                    inputRise = 4f,
+                    inputFall = 9f,
+                    steerSpeedDeg = 160f,
+                    counterSteerAssist = 0.9f, // 前輪はほぼ進行方向を基準にする（1にすると完全に自動）
+                    catchGain = 0.12f,
+                    slipAllowanceDeg = 7f,     // タイヤが一番グリップする滑り角(約8度)の手前まで
+                    powerAllowanceDeg = 4f,
+                    gripFadeStartDeg = 7f,     // アクセルを離している間は、後輪が滑ったら早めに切り込みを止める
+                    gripFadeEndDeg = 14f,
+                    driftFadeStartDeg = 28f,   // アクセルを踏んでいる間は、ドリフト角28〜45度まで許す
+                    driftFadeEndDeg = 45f,
+                    driftHoldInput = 0.5f,     // ドリフト中に←→を離しても、ドリフトを保つ
+                    handbrakeRelease = 0.7f,   // サイドブレーキ中は前輪を自動で逆に向けすぎない
+                    unwindSpeedScale = 2f      // グリップが戻ったら、カウンターを素早く戻す（振り返し防止）
+                },
+                spinGuard = 0.8f,
+                spinGuardStartDeg = 31f,
+                launchTraction = 0.8f,
+                pedalRise = 3.5f,
+                pedalFall = 9f,
+                driftPedalFall = 1.5f,
+                driftStart = true,
+                maxBrake = 1f
+            };
+        }
+    }
+
+    /// <summary>
+    /// 生の入力に補正をかけて、車への指示（DriverCommand）を作る。
+    /// MonoBehaviour ではないので、テストからも同じ処理を使える。
+    /// </summary>
+    public class DriveAssist
+    {
+        float steerAngleDeg;
+        float throttle, brake;
+        float lastDrift, driftRate;
+        float intentTime, pulseLeft, startCooldown, sinceDrift = 99f;
+
+        /// <summary>ドリフトのきっかけ補助がサイドブレーキを引いているか（表示用）。</summary>
+        public bool DriftStartActive => pulseLeft > 0f;
+
+        /// <summary>ドリフトのきっかけ補助が最後にサイドブレーキを引いてからの時間 [秒]（調査・テスト用）。</summary>
+        public float SinceDriftStart { get; private set; } = 99f;
+
+        /// <summary>スピン抑制がアクセルを絞っている割合 0〜1（表示用）。</summary>
+        public float SpinGuardCut { get; private set; }
+
+        /// <summary>発進時の空転抑制がアクセルを絞っている割合 0〜1（表示用）。</summary>
+        public float TractionCut { get; private set; }
+
+        /// <summary>後輪のグリップの落ち具合 0=いつもどおり 〜 1=大きく落ちている（表示用）。</summary>
+        public float LowGrip { get; private set; }
+
+        public void Reset()
+        {
+            steerAngleDeg = 0f;
+            throttle = brake = 0f;
+            lastDrift = driftRate = 0f;
+            intentTime = pulseLeft = startCooldown = 0f;
+            sinceDrift = 99f;
+            SpinGuardCut = 0f;
+            TractionCut = 0f;
+        }
+
+        public DriverCommand Process(ControlProfile profile, RawInput raw, VehicleController vehicle, float dt)
+        {
+            // 車の速さ。横を向いて滑っているときも正しく測れるよう、前方向の成分ではなく速さそのものを使う
+            float speed = vehicle.SpeedKmh / 3.6f;
+
+            // ---- ペダル（キーボードはじわっと変化させる） ----
+            // ドリフト中は、アクセルを一瞬離しただけで終わらないよう、ゆっくり戻す（ブレーキを踏んだらすぐ戻す）
+            bool drifting = speed > 6f && Mathf.Abs(vehicle.BodySlipAngleDeg) > 12f && raw.brake < 0.1f;
+            float throttleFall = drifting && profile.driftPedalFall > 0f ? profile.driftPedalFall : profile.pedalFall;
+            throttle = Smooth(throttle, Mathf.Clamp01(raw.throttle), profile.pedalRise, throttleFall, dt);
+            brake = Smooth(brake, Mathf.Clamp01(raw.brake) * profile.maxBrake, profile.pedalRise, profile.pedalFall, dt);
+
+            // 後輪のグリップの落ち具合（雨・摩耗・熱など）。スピン抑制ときっかけ補助で使う
+            LowGrip = profile.adaptToGrip ? Mathf.Clamp01((0.95f - RearGripRatio(vehicle)) / 0.25f) : 0f;
+
+            // ---- ドリフトのきっかけ補助 ----
+            // すでにコーナーを曲がっている最中（横Gが出ている）に、曲がる向きのキーと↑を押し続けたら、
+            // 「ドリフトしたい」とみなして、サイドブレーキを一瞬だけ自動で引く
+            float handbrake = Mathf.Clamp01(raw.handbrake);
+            startCooldown = Mathf.Max(0f, startCooldown - dt);
+            pulseLeft = Mathf.Max(0f, pulseLeft - dt);
+            float lateralG = vehicle.LocalAccelG.x; // 右へ曲がっているときは+
+            // ドリフトが終わった直後（同じコーナーの中）にもう一度引くと、回りすぎて壁に当たりやすいので、少し間をあける
+            sinceDrift = Mathf.Abs(vehicle.BodySlipAngleDeg) > 12f && speed > 5f ? 0f : sinceDrift + dt;
+            bool wantsDrift = profile.driftStart && Mathf.Abs(raw.steer) > 0.9f && raw.throttle > 0.9f && raw.brake < 0.1f
+                              && speed > 45f / 3.6f && speed < 110f / 3.6f // 遅いと（きついヘアピンなど）引かなくても回るので、回りすぎを防ぐ
+                              && sinceDrift > 1.5f
+                              && LowGrip < 0.2f   // 雨・すり減ったタイヤ・熱ダレのときは使わない（立て直せずスピンしやすいため）
+                              && lateralG * Mathf.Sign(raw.steer) > 0.45f;
+            intentTime = wantsDrift ? intentTime + dt : 0f;
+            SinceDriftStart += dt;
+            if (intentTime > 0.15f && startCooldown <= 0f)
+            {
+                SinceDriftStart = 0f;
+                pulseLeft = profile.driftStartPulse;
+                startCooldown = 2f;
+                intentTime = 0f;
+            }
+            if (pulseLeft > 0f)
+            {
+                handbrake = 1f;
+                // 引いている間はアクセルを控えめにする。全開のままだとエンジンが吹け上がり、
+                // 離した瞬間のクラッチの衝撃が強すぎて（特にパワーのある車で）スピンするため
+                throttle = Mathf.Min(throttle, 0.4f);
+            }
+
+            // ---- ステアリング ----
+            profile.steering.SetAngle(steerAngleDeg);
+            float steer = profile.steering.Update(raw.steer, speed, vehicle.FrontAxleSlipAngleDeg, vehicle.RearAxleSlipAngleDeg,
+                                                  vehicle.spec.steering.maxAngleDeg, dt, vehicle.spec.body.wheelbase, throttle,
+                                                  handbrake);
+            steerAngleDeg = profile.steering.AngleDeg;
+
+            // ---- スピン抑制 ----
+            // ドリフト角が大きい、または急に増えているとき、アクセルを自動で戻して後輪のグリップを回復させる。
+            float drift = speed > 2.5f ? Mathf.Abs(vehicle.BodySlipAngleDeg) : 0f;
+            float blend = 1f - Mathf.Exp(-dt / 0.1f);
+            driftRate = Mathf.Lerp(driftRate, (drift - lastDrift) / Mathf.Max(dt, 1e-4f), blend);
+            lastDrift = drift;
+
+            // グリップが落ちているほど（雨など）、車が回り始めるのが速く、立て直せる余裕も小さい。
+            // そこで、効き始める角度を早め、角度の増える速さにも敏感にし、最大でアクセルを全部戻せるようにする
+            float rearSlip = 0f;
+            foreach (WheelState w in vehicle.Wheels)
+                if (w.driven) rearSlip = Mathf.Max(rearSlip, w.slipRatio);
+
+            float start = profile.spinGuardStartDeg - 12f * LowGrip;
+            float rateScale = Mathf.Lerp(150f, 70f, LowGrip);
+            float over = (drift - start) / Mathf.Max(profile.spinGuardRangeDeg, 1f) + Mathf.Max(0f, driftRate) / rateScale;
+            float strength = profile.spinGuard > 0f ? Mathf.Lerp(profile.spinGuard, 1f, LowGrip) : 0f;
+            // 滑りやすい路面では、後輪の空転そのものも抑える（空転すると横に踏ん張れなくなるため）
+            float wheelspin = profile.spinGuard > 0f ? LowGrip * Mathf.Clamp01((rearSlip - 0.35f) / 0.4f) : 0f;
+            SpinGuardCut = Mathf.Max(strength * Mathf.Clamp01(over), wheelspin);
+
+            // ---- 発進・低速の空転抑制 ----
+            // 止まった状態からアクセル全開にすると後輪が激しく空転し、少しでもハンドルを切っているとその場で回ってしまう。
+            // 低速のあいだだけ、空転しすぎたらアクセルを戻す。速度が出たら効かせない（ドリフトの邪魔をしないため）。
+            float lowSpeed = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(6f, 14f, speed));
+            float targetCut = profile.launchTraction * lowSpeed * Mathf.Clamp01((rearSlip - 0.2f) / 0.4f);
+            // 急に戻すとガクガクするので、戻すのは速く・踏み直すのはゆっくり
+            TractionCut = Mathf.MoveTowards(TractionCut, targetCut, (targetCut > TractionCut ? 12f : 4f) * dt);
+
+            return new DriverCommand
+            {
+                steer = steer,
+                throttle = throttle * (1f - Mathf.Max(SpinGuardCut, TractionCut)),
+                brake = brake,
+                handbrake = handbrake,
+                clutch = Mathf.Clamp01(raw.clutch)
+            };
+        }
+
+        /// <summary>
+        /// 駆動輪（後輪）のグリップが、乾いた路面・新品・適温のときの何倍か。
+        /// 雨・摩耗・温度・ハイドロプレーニング・路面の種類（芝など）をまとめて反映する。
+        /// </summary>
+        public static float RearGripRatio(VehicleController vehicle)
+        {
+            float sum = 0f;
+            int count = 0;
+            foreach (WheelState w in vehicle.Wheels)
+            {
+                if (!w.driven || w.tire == null) continue;
+                sum += TireModel.GripMultiplier(w.tire, w.tire.referenceLoad, w.conditions);
+                count++;
+            }
+            return count > 0 ? sum / count : 1f;
+        }
+
+        static float Smooth(float current, float target, float rise, float fall, float dt)
+        {
+            float rate = target > current ? rise : fall;
+            return rate > 0f ? Mathf.MoveTowards(current, target, rate * dt) : target;
+        }
+    }
+}

@@ -1,0 +1,46 @@
+# Unity が自動生成するフォルダ（消しても再生成される）
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# IDE・ビルド生成物
+.vs/
+.vscode/
+.idea/
+*.csproj
+*.sln
+*.slnx
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# OS
+.DS_Store
+Thumbs.db
+
+# ビルド成果物
+*.apk
+*.aab
+*.unitypackage
+*.app
+crashlytics-build.properties
+
+# 配布用に作ったアプリ（大きいので git には入れない）
+/[Bb]uilds/
+
+# Assets の中の .pdb（ひな形の部品のデバッグ情報）は入れる。
+# 入れないと .meta だけが残り、取り出したときに Unity がその .meta を消してしまう
+!/[Aa]ssets/**/*.pdb

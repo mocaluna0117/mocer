@@ -1,0 +1,1452 @@
+using System.Text;
+using NUnit.Framework;
+using Mocer.Controls;
+using Mocer.Race;
+using Mocer.Vehicle;
+using UnityEngine;
+
+namespace Mocer.Tests
+{
+    /// <summary>
+    /// 車を実際に物理エンジン上で走らせて、数値が現実的かを確かめるテスト。
+    ///
+    /// 画面は出さず、物理を手動で1ステップずつ進める（Physics.Simulate）ので、
+    /// 数十秒ぶんの走行が一瞬で終わる。結果の数値は "[SCENARIO]" を付けてログに出す。
+    /// Test Runner の PlayMode タブから実行できる。
+    /// </summary>
+    public class VehicleScenarioTests
+    {
+        const float Dt = 0.01f;
+
+        SimulationMode previousMode;
+        GameObject ground;
+        CarSpec spec;
+        VehicleController car;
+        float time;
+
+        [SetUp]
+        public void SetUp()
+        {
+            previousMode = Physics.simulationMode;
+            Physics.simulationMode = SimulationMode.Script; // 物理を自動で進めず、テストから手動で進める
+
+            // 他のテストが残した物（車やコーン）があると結果が変わるので、最初に片付ける
+            foreach (GameObject root in UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects())
+                Object.DestroyImmediate(root);
+
+            ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            ground.name = "TestGround";
+            ground.transform.position = new Vector3(0f, -0.5f, 0f);
+            ground.transform.localScale = new Vector3(4000f, 1f, 4000f);
+
+            spec = CarSpecFactory.CreateFRTurboCoupe();
+            car = CarFactory.Create(spec, withVisuals: false);
+            car.externalStepping = true;
+            // 基本性能のテストは「新品・適温」で固定して比べる。消耗のテストだけ個別にオンにする
+            car.simulateTires = false;
+            car.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            Physics.SyncTransforms();
+            time = 0f;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (car != null) Object.DestroyImmediate(car.gameObject);
+            if (ground != null) Object.DestroyImmediate(ground);
+            if (spec != null) Object.DestroyImmediate(spec);
+            Physics.simulationMode = previousMode;
+        }
+
+        // ---- 小道具 ---------------------------------------------------------
+
+        void Step(DriverCommand command)
+        {
+            car.command = command;
+            car.Step(Dt);
+            Physics.Simulate(Dt);
+            time += Dt;
+        }
+
+        void Settle(float seconds = 1f)
+        {
+            for (int i = 0; i < Mathf.RoundToInt(seconds / Dt); i++) Step(default);
+        }
+
+        /// <summary>車をいきなり指定の速度で走っている状態にする（助走を省くため）。</summary>
+        void LaunchAt(float speedKmh, int gear, bool autoShift)
+        {
+            Settle(1f);
+            float v = speedKmh / 3.6f;
+            car.Body.linearVelocity = car.transform.forward * v;
+            foreach (WheelState w in car.Wheels) w.omega = v / w.radius;
+            car.Powertrain.AutoShift = autoShift;
+            car.Powertrain.SetGearImmediate(gear);
+            // エンジンも、その速度・ギアで走っているときの回転数に合わせておく
+            float wheelRpm = v / car.Wheels[2].radius * 60f / (2f * Mathf.PI);
+            car.Powertrain.SetEngineRpm(Mathf.Abs(wheelRpm * car.Powertrain.TotalRatio(gear)));
+        }
+
+        /// <summary>
+        /// ドリフト角 [度]。車の向きと進行方向のズレを -180〜180 で返す。
+        /// 右コーナーで車の鼻先が内側（右）を向いていると+。90を超えたらスピン。
+        /// </summary>
+        float DriftAngle()
+        {
+            Vector3 local = car.transform.InverseTransformDirection(car.Body.linearVelocity);
+            if (new Vector2(local.x, local.z).magnitude < 1f) return 0f;
+            return Mathf.Atan2(-local.x, local.z) * Mathf.Rad2Deg;
+        }
+
+        float YawDeg => car.transform.eulerAngles.y > 180f ? car.transform.eulerAngles.y - 360f : car.transform.eulerAngles.y;
+
+        static void Report(string text) { Debug.Log("[SCENARIO] " + text); }
+
+        // ---- テスト ---------------------------------------------------------
+
+        [Test]
+        public void 静止状態で安定し_荷重配分が設定どおりになる()
+        {
+            Settle(3f);
+
+            float front = car.Wheels[0].load + car.Wheels[1].load;
+            float rear = car.Wheels[2].load + car.Wheels[3].load;
+            float total = front + rear;
+            float weight = spec.body.mass * 9.81f;
+            Vector3 p = car.transform.position;
+            Report($"静止: 速度={car.Body.linearVelocity.magnitude:0.0000}m/s 位置=({p.x:0.000},{p.y:0.000},{p.z:0.000}) " +
+                   $"荷重合計={total:0}N(車重{weight:0}N) 前輪配分={front / total:0.000}");
+
+            Assert.Less(car.Body.linearVelocity.magnitude, 0.02f, "勝手に動かない");
+            Assert.Less(new Vector2(p.x, p.z).magnitude, 0.05f, "位置がずれない");
+            Assert.AreEqual(0f, p.y, 0.005f, "設計した車高で止まる");
+            Assert.AreEqual(weight, total, weight * 0.01f, "4輪の荷重の合計は車重と等しい");
+            Assert.AreEqual(spec.body.frontWeightRatio, front / total, 0.01f, "前後の荷重配分");
+        }
+
+        [Test]
+        public void ゼロ発進の加速が現実的な範囲に収まる()
+        {
+            Settle(1f);
+            car.Powertrain.AutoShift = true;
+            float t0 = time, t100 = -1f, t400m = -1f, maxSlip = 0f;
+            var log = new StringBuilder();
+
+            while (time - t0 < 25f && (t100 < 0f || t400m < 0f))
+            {
+                Step(new DriverCommand { throttle = 1f });
+                maxSlip = Mathf.Max(maxSlip, car.Wheels[2].slipRatio);
+                if (t100 < 0f && car.SpeedKmh >= 100f) t100 = time - t0;
+                if (t400m < 0f && car.transform.position.z >= 400f) t400m = time - t0;
+                if (Mathf.RoundToInt((time - t0) * 100f) % 100 == 0)
+                    log.Append($" {time - t0:0}s:{car.SpeedKmh:0}km/h/{car.Powertrain.Gear}速/{car.Powertrain.EngineRpm:0}rpm");
+            }
+            Report($"加速: 0-100km/h={t100:0.00}s 0-400m={t400m:0.00}s(到達速度{car.SpeedKmh:0}km/h) 最大スリップ率={maxSlip:0.00} 横ずれ={car.transform.position.x:0.00}m");
+            Report("加速の経過:" + log);
+
+            // 250馬力・1310kgのFR車なら、実車で6秒前後・ゼロヨン14秒台が目安
+            Assert.That(t100, Is.InRange(5.0f, 7.5f), "0-100km/h");
+            Assert.That(t400m, Is.InRange(13.3f, 15.8f), "0-400m");
+            Assert.Less(Mathf.Abs(car.transform.position.x), 1.0f, "まっすぐ進む");
+        }
+
+        [Test]
+        public void ABS無しのフルブレーキは現実的な距離で止まる()
+        {
+            car.aids.abs = false; // ABS無し（タイヤをロックさせたまま止まる）場合の距離を見る
+            LaunchAt(100f, 3, autoShift: false);
+            Settle(0.3f);
+            float z0 = car.transform.position.z, t0 = time, v0 = car.SpeedKmh;
+            float peakDecel = 0f;
+            while (car.SpeedKmh > 1f && time - t0 < 10f)
+            {
+                Step(new DriverCommand { brake = 1f });
+                peakDecel = Mathf.Max(peakDecel, -car.LocalAccelG.z);
+            }
+            float distance = car.transform.position.z - z0;
+            Report($"制動: {v0:0}km/h→停止 距離={distance:0.0}m 時間={time - t0:0.00}s 最大減速={peakDecel:0.00}G 向きのずれ={YawDeg:0.0}°");
+
+            // 理想は v²/(2μg)≒36m。ABS無しでロックさせると滑り摩擦になり40m台になる
+            Assert.That(distance, Is.InRange(34f, 52f));
+            Assert.Less(Mathf.Abs(YawDeg), 8f, "まっすぐ止まる");
+        }
+
+        /// <summary>100km/hからフルブレーキ。止まるまでの距離と、その間に横へ動いた量を返す。</summary>
+        void BrakeFrom100(bool abs, float steer, out float distance, out float sideways, out float lockedTime)
+        {
+            BrakeFrom100(abs, steer, out distance, out sideways, out lockedTime, out _);
+        }
+
+        void BrakeFrom100(bool abs, float steer, out float distance, out float sideways, out float lockedTime, out float maxDrift)
+        {
+            maxDrift = 0f;
+            car.aids.abs = abs;
+            LaunchAt(100f, 3, autoShift: false);
+            Settle(0.3f);
+            Vector3 start = car.transform.position;
+            float t0 = time;
+            lockedTime = 0f;
+            while (car.SpeedKmh > 1f && time - t0 < 10f)
+            {
+                Step(new DriverCommand { brake = 1f, steer = steer });
+                // 走っているのに前輪が止まっている時間を数える
+                if (car.SpeedKmh > 15f && Mathf.Abs(car.Wheels[0].omega) < 1f) lockedTime += Dt;
+                if (car.SpeedKmh > 15f) maxDrift = Mathf.Max(maxDrift, Mathf.Abs(DriftAngle()));
+            }
+            distance = Vector3.Distance(start, car.transform.position);
+            sideways = car.transform.position.x - start.x;
+        }
+
+        [Test]
+        public void ABSがあるとロックせず_短い距離で止まれる()
+        {
+            BrakeFrom100(false, 0f, out float without, out _, out float lockedWithout);
+            TearDown(); SetUp();
+            BrakeFrom100(true, 0f, out float with, out _, out float lockedWith);
+            Report($"ABS: 制動距離 ABS無し={without:0.0}m(前輪ロック{lockedWithout:0.00}s) ABS有り={with:0.0}m(前輪ロック{lockedWith:0.00}s)");
+
+            Assert.Less(with, without, "ABS有りのほうが短い");
+            Assert.Less(with, 39f, "理想(約36m)に近い距離で止まる");
+            Assert.Less(lockedWith, 0.15f, "ABS有りではほとんどロックしない");
+            Assert.Greater(lockedWithout, 1f, "ABS無しではロックする");
+        }
+
+        [Test]
+        public void ABSがあるとブレーキを踏んだまま曲がれる()
+        {
+            BrakeFrom100(false, 0.25f, out _, out float sideWithout, out _);
+            TearDown(); SetUp();
+            BrakeFrom100(true, 0.25f, out _, out float sideWith, out _, out float maxDrift);
+            Report($"ABS: フルブレーキ中に右へ切ったときの横移動 ABS無し={sideWithout:0.0}m ABS有り={sideWith:0.0}m（ABS有りの最大ドリフト角{maxDrift:0}°）");
+            Assert.Less(maxDrift, 25f, "曲がれるが、スピンはしない");
+
+            Assert.Greater(sideWith, 2f, "ABS有りなら曲がれる");
+            Assert.Greater(sideWith, sideWithout * 2f, "ABS無し（ロック）ではほとんど曲がれない");
+        }
+
+        [Test]
+        public void TCSを入れると発進時の空転が抑えられる()
+        {
+            // 0-100km/hのタイムと、60km/hまでの平均スリップ率（どれだけ空転していたか）を測る
+            float Launch(bool tcs, out float meanSlip, out float maxSlip)
+            {
+                TearDown(); SetUp();
+                car.aids.tcs = tcs;
+                Settle(1f);
+                float t0 = time, t100 = -1f, slipSum = 0f;
+                int count = 0;
+                maxSlip = 0f;
+                while (time - t0 < 15f && t100 < 0f)
+                {
+                    Step(new DriverCommand { throttle = 1f });
+                    float slip = Mathf.Max(car.Wheels[2].slipRatio, car.Wheels[3].slipRatio);
+                    maxSlip = Mathf.Max(maxSlip, slip);
+                    if (car.SpeedKmh < 60f) { slipSum += slip; count++; }
+                    if (car.SpeedKmh >= 100f) t100 = time - t0;
+                }
+                meanSlip = slipSum / Mathf.Max(count, 1);
+                return t100;
+            }
+            float off = Launch(false, out float meanOff, out float maxOff);
+            float on = Launch(true, out float meanOn, out float maxOn);
+            Report($"TCS: 0-100km/h TCS切={off:0.00}s(スリップ率 平均{meanOff:0.00} 最大{maxOff:0.00}) TCS入={on:0.00}s(スリップ率 平均{meanOn:0.00} 最大{maxOn:0.00})");
+
+            Assert.Less(meanOn, meanOff * 0.7f, "TCS有りでは空転が減る");
+            Assert.Less(meanOn, 0.25f, "TCS有りでは、ほぼグリップしたまま加速する");
+            Assert.Less(on, off + 0.45f, "TCS有りでも加速は大きくは遅くならない");
+        }
+
+        /// <summary>70km/hを保ちながらゆっくり切り足していき、出せた最大の横Gを返す。</summary>
+        float MeasureMaxLateralG()
+        {
+            const float targetKmh = 70f;
+            LaunchAt(targetKmh, 3, autoShift: false);
+            float maxG = 0f, smoothedG = 0f;
+            for (int i = 0; i < 2500; i++)
+            {
+                float steer = Mathf.Min(0.45f, i * Dt * 0.02f);
+                float throttle = Mathf.Clamp01(0.3f + (targetKmh - car.SpeedKmh) * 0.15f);
+                Step(new DriverCommand { steer = steer, throttle = throttle });
+                smoothedG = Mathf.Lerp(smoothedG, car.LocalAccelG.x, 0.05f);
+                maxG = Mathf.Max(maxG, smoothedG);
+            }
+            return maxG;
+        }
+
+        [Test]
+        public void ネガティブキャンバーのほうがコーナリングで踏ん張れる()
+        {
+            // 前後とも、タイヤの上側を内側へ3度倒した場合（ネガティブ）と、外側へ3度倒した場合（ポジティブ）を比べる
+            spec.front.camberDeg = spec.rear.camberDeg = -3f;
+            float negative = MeasureMaxLateralG();
+            TearDown(); SetUp();
+            spec.front.camberDeg = spec.rear.camberDeg = 3f;
+            float positive = MeasureMaxLateralG();
+            TearDown(); SetUp();
+            spec.front.camberDeg = spec.rear.camberDeg = 0f;
+            float zero = MeasureMaxLateralG();
+            Report($"キャンバー: 最大横G ネガティブ3°={negative:0.000} ゼロ={zero:0.000} ポジティブ3°={positive:0.000}");
+
+            Assert.Greater(negative, zero, "ネガティブキャンバーは、まっすぐ立てたタイヤより踏ん張る");
+            Assert.Greater(zero, positive, "ポジティブキャンバーは踏ん張りが落ちる");
+        }
+
+        [Test]
+        public void ダウンフォースは速度の2乗に比例してタイヤの荷重を増やす()
+        {
+            // 分かりやすいよう、大きめのウイングを付けたことにする
+            spec.aero.downforceFront = 0.6f;
+            spec.aero.downforceRear = 1.0f;
+            float weight = spec.body.mass * 9.81f;
+
+            float LoadAt(float kmh)
+            {
+                LaunchAt(kmh, 4, autoShift: false);
+                // 速度を保ったまま2秒走らせて車体の揺れを落ち着かせる
+                for (int i = 0; i < 200; i++)
+                    Step(new DriverCommand { throttle = Mathf.Clamp01(0.3f + (kmh - car.SpeedKmh) * 0.2f) });
+                float total = 0f;
+                foreach (WheelState w in car.Wheels) total += w.load;
+                return total;
+            }
+            float at100 = LoadAt(100f) - weight;
+            float at200 = LoadAt(200f) - weight;
+            float expected200 = 0.5f * 1.2f * (200f / 3.6f) * (200f / 3.6f) * 1.6f;
+            Report($"ダウンフォース: 100km/hで+{at100:0}N 200km/hで+{at200:0}N（計算値 +{expected200:0}N）");
+
+            Assert.AreEqual(expected200, at200, expected200 * 0.1f, "計算どおりの力が荷重に加わる");
+            Assert.AreEqual(4f, at200 / at100, 0.5f, "速度が2倍なら力は4倍");
+        }
+
+        [Test]
+        public void 右に切ると右に曲がる()
+        {
+            LaunchAt(60f, 2, autoShift: false);
+            for (int i = 0; i < 150; i++) Step(new DriverCommand { steer = 0.1f, throttle = 0.2f });
+            Report($"旋回方向: ヨー角={YawDeg:0.0}° 横G={car.LocalAccelG.x:0.00} x={car.transform.position.x:0.0}m");
+            Assert.Greater(YawDeg, 5f, "車の向きが右へ回る");
+            Assert.Greater(car.transform.position.x, 1f, "右へ移動する");
+            Assert.Greater(car.LocalAccelG.x, 0.1f, "右向きの横Gが出る");
+        }
+
+        [Test]
+        public void 定常旋回の最大横Gがタイヤの摩擦係数に見合う()
+        {
+            const float targetKmh = 70f;
+            LaunchAt(targetKmh, 3, autoShift: false);
+
+            float maxG = 0f, smoothedG = 0f, steerAtMax = 0f;
+            float frontSlipAtMax = 0f, rearSlipAtMax = 0f;
+            for (int i = 0; i < 2500; i++)
+            {
+                float steer = Mathf.Min(0.45f, i * Dt * 0.02f); // 25秒かけてゆっくり切り足す
+                float throttle = Mathf.Clamp01(0.3f + (targetKmh - car.SpeedKmh) * 0.15f); // 速度を保つ
+                Step(new DriverCommand { steer = steer, throttle = throttle });
+                smoothedG = Mathf.Lerp(smoothedG, car.LocalAccelG.x, 0.05f);
+                if (smoothedG > maxG)
+                {
+                    maxG = smoothedG;
+                    steerAtMax = car.SteerAngleDeg;
+                    frontSlipAtMax = car.Wheels[1].slipAngleRad * Mathf.Rad2Deg;
+                    rearSlipAtMax = car.Wheels[3].slipAngleRad * Mathf.Rad2Deg;
+                }
+            }
+            Report($"定常旋回: 最大横G={maxG:0.00} そのときの舵角={steerAtMax:0.0}° 前輪スリップ角={frontSlipAtMax:0.0}° 後輪スリップ角={rearSlipAtMax:0.0}° 終了時速度={car.SpeedKmh:0}km/h");
+
+            // 摩擦係数1.05のタイヤなら、荷重移動のロスを含めて0.9〜1.05G程度になるはず
+            Assert.That(maxG, Is.InRange(0.85f, 1.08f));
+        }
+
+        [Test]
+        public void ATモードでもサイドブレーキやロック中に勝手に変速しない()
+        {
+            car.aids.abs = false; // フットブレーキでも後輪をロックさせて確かめるため、ABSは切る
+            // 80km/h・2速・ATで直進中にサイドブレーキを0.6秒引く
+            LaunchAt(80f, 2, autoShift: true);
+            float redline = spec.engine.redlineRpm, maxRpm = 0f;
+            var gears = new StringBuilder();
+            for (int i = 0; i < 60; i++)
+            {
+                Step(new DriverCommand { handbrake = 1f });
+                Assert.AreEqual(2, car.Powertrain.Gear, "サイドブレーキ中はギアを保つ");
+                Assert.IsFalse(car.Powertrain.IsShifting, "サイドブレーキ中は変速を始めない");
+            }
+            // 離してアクセルを踏む: 2速のまま加速でき、エンジンが回りすぎない
+            for (int i = 0; i < 100; i++)
+            {
+                Step(new DriverCommand { throttle = 0.5f });
+                maxRpm = Mathf.Max(maxRpm, car.Powertrain.EngineRpm);
+            }
+            gears.Append($"サイド後={car.Powertrain.Gear}速/{car.SpeedKmh:0}km/h");
+            Assert.AreEqual(2, car.Powertrain.Gear, "離した直後も2速のまま");
+
+            // 150km/h・4速からフルブレーキ（後輪がロックする）→ 途中で離す → 止まるまでブレーキ
+            LaunchAt(150f, 4, autoShift: true);
+            for (int i = 0; i < 150; i++)
+            {
+                Step(new DriverCommand { brake = 1f });
+                maxRpm = Mathf.Max(maxRpm, car.Powertrain.EngineRpm);
+            }
+            gears.Append($" ロック中={car.Powertrain.Gear}速/{car.SpeedKmh:0}km/h");
+            for (int i = 0; i < 100; i++)
+            {
+                Step(new DriverCommand());
+                maxRpm = Mathf.Max(maxRpm, car.Powertrain.EngineRpm);
+            }
+            gears.Append($" 離した後={car.Powertrain.Gear}速/{car.SpeedKmh:0}km/h/{car.Powertrain.EngineRpm:0}rpm");
+            for (int i = 0; i < 600 && car.SpeedKmh > 0.5f; i++)
+            {
+                Step(new DriverCommand { brake = 0.5f });
+                maxRpm = Mathf.Max(maxRpm, car.Powertrain.EngineRpm);
+            }
+            for (int i = 0; i < 100; i++) Step(new DriverCommand());
+            gears.Append($" 停止後={car.Powertrain.Gear}速");
+            Report($"AT変速: {gears} 最高回転={maxRpm:0}rpm(レブリミット{redline:0})");
+
+            Assert.Less(maxRpm, redline + 300f, "シフトダウンでエンジンが回りすぎない");
+            Assert.AreEqual(1, car.Powertrain.Gear, "止まったら1速に戻る");
+        }
+
+        // ---- 本番と同じ入力補正（DriveAssist）を通した確認 ----------------------
+
+        struct DriftResult
+        {
+            public float longest, maxAngle, minSpeed;
+            public float totalYaw; // 車の向きが変わった量の合計 [度]（その場で回り続けていないかの確認用）
+            public float meanAngle, meanSpeed, minAngleLate, maxAngleLate; // 後半の平均など
+            public bool spun;
+            public string log;
+        }
+
+        /// <summary>
+        /// 入力を与えて走らせる。補正は本番と同じ DriveAssist を通す。ATモード（初期設定と同じ）。
+        /// inputs には (経過時間, 0.15秒前に見えたドリフト角) → そのときの入力 を返す関数を渡す。
+        /// 0.15秒前の値を渡すのは、人間の反応の遅れを再現するため。
+        /// </summary>
+        int driveLogEvery = 50; // Drive のログを何ステップごとに出すか
+
+        DriftResult Drive(ControlProfile profile, float entryKmh, int gear, float seconds, System.Func<float, float, RawInput> inputs)
+        {
+            // 本番と同じく、タイヤの温度と摩耗も計算する（UseRearTires で状態を決めたテストはそのまま使う）
+            if (!car.simulateTires) { car.simulateTires = true; car.FitNewTires(); }
+            if (entryKmh > 1f) LaunchAt(entryKmh, gear, autoShift: true);
+            else { Settle(1f); car.Powertrain.AutoShift = true; } // 止まった状態から始める
+            var assist = new DriveAssist();
+            float t0 = time, driftTime = 0f, angleSum = 0f;
+            int count = 0;
+            var r = new DriftResult { minSpeed = 999f, minAngleLate = 999f, maxAngleLate = -999f };
+            var log = new StringBuilder();
+            var seenBuffer = new float[15];
+            int index = 0;
+
+            while (time - t0 < seconds)
+            {
+                float t = time - t0;
+                float drift = DriftAngle();
+                float seen = seenBuffer[index];
+                seenBuffer[index] = drift;
+                index = (index + 1) % seenBuffer.Length;
+
+                RawInput raw = inputs(t, seen);
+                DriverCommand cmd = assist.Process(profile, raw, car, Dt);
+                Step(cmd);
+
+                r.maxAngle = Mathf.Max(r.maxAngle, Mathf.Abs(drift));
+                r.minSpeed = Mathf.Min(r.minSpeed, car.SpeedKmh);
+                if (drift > 15f && drift < 70f) { driftTime += Dt; r.longest = Mathf.Max(r.longest, driftTime); }
+                else driftTime = 0f;
+                r.totalYaw += Mathf.Abs(car.Body.angularVelocity.y) * Mathf.Rad2Deg * Dt;
+                if (t > seconds * 0.4f) { angleSum += drift; r.meanSpeed += car.SpeedKmh; count++; r.minAngleLate = Mathf.Min(r.minAngleLate, drift); r.maxAngleLate = Mathf.Max(r.maxAngleLate, drift); }
+                if (Mathf.RoundToInt(t * 100f) % driveLogEvery == 0)
+                    log.Append($"\n  t={t:0.00}s 速度={car.SpeedKmh:0}km/h {car.Powertrain.Gear}速 後輪滑り角={car.RearAxleSlipAngleDeg:0}° 前輪滑り角={car.FrontAxleSlipAngleDeg:0}° ドリフト角={drift:0}° 舵角={car.SteerAngleDeg:0}° 入力(左右={raw.steer:0.0} アクセル={raw.throttle:0.0}) 実アクセル={cmd.throttle:0.00} ブレーキ={cmd.brake:0.0}{(car.AbsActive ? "(ABS)" : "")} 抑制={assist.SpinGuardCut:0.00} {car.Powertrain.EngineRpm:0}rpm 後輪スリップ率={car.Wheels[3].slipRatio:0.00} 横G={car.LocalAccelG.x:0.00}");
+                if (Mathf.Abs(drift) > 110f) { r.spun = true; break; }
+                // 止まったあともブレーキを押し続けると、ATはバックに入る（仕様）。
+                // 後ろ向きに走るとスピンと見分けがつかないので、バックに入ったらそこで計測を終える
+                if (car.Powertrain.Gear < 0) break;
+            }
+            if (count > 0) { r.meanAngle = angleSum / count; r.meanSpeed /= count; }
+            r.log = log.ToString();
+            return r;
+        }
+
+        static string Summary(DriftResult r)
+        {
+            return $"最大角={r.maxAngle:0}° ドリフト最長={r.longest:0.0}s 後半[角 平均{r.meanAngle:0}° 範囲{r.minAngleLate:0}〜{r.maxAngleLate:0}° 速度{r.meanSpeed:0}km/h] 最低速度={r.minSpeed:0}km/h {(r.spun ? "スピン" : "")}";
+        }
+
+        [Test]
+        public void キーボード_高速でキーを押しっぱなしにしてもスピンしない()
+        {
+            // 100km/hで右キーを4秒押し続ける（アクセルは離す）
+            DriftResult r = Drive(ControlProfile.Keyboard(), 100f, 3, 4f, (t, seen) => new RawInput { steer = 1f });
+            Report("キーボード 100km/hで右キー押しっぱなし: " + Summary(r) + r.log);
+            Assert.IsFalse(r.spun);
+            Assert.Less(r.maxAngle, 20f, "大きく滑らない");
+        }
+
+        [Test]
+        public void キーボード_曲がりながらアクセル全開にしてもスピンしない()
+        {
+            // 50km/hで右キーとアクセルを押しっぱなしにする（一番スピンしやすい操作）
+            DriftResult r = Drive(ControlProfile.Keyboard(), 50f, 2, 10f, (t, seen) => new RawInput { steer = 1f, throttle = 1f });
+            Report("キーボード 50km/hで右キー+アクセル押しっぱなし: " + Summary(r) + r.log);
+            Assert.IsFalse(r.spun);
+            Assert.Less(r.maxAngle, 75f);
+        }
+
+        [Test]
+        public void キーボード_サイドブレーキで振り出して押しっぱなしでもスピンしない()
+        {
+            // 80km/hで右キー → サイドブレーキ0.4秒 → 右キーとアクセルを押しっぱなし
+            DriftResult r = Drive(ControlProfile.Keyboard(), 80f, 2, 10f, (t, seen) => new RawInput
+            {
+                steer = 1f,
+                handbrake = t > 0.25f && t < 0.65f ? 1f : 0f,
+                throttle = t >= 0.65f ? 1f : 0f
+            });
+            Report("キーボード サイドブレーキ0.4秒→押しっぱなし: " + Summary(r) + r.log);
+            Assert.IsFalse(r.spun);
+            Assert.Less(r.maxAngle, 75f);
+            Assert.Greater(r.longest, 6f, "ドリフトが6秒以上続く");
+            Assert.That(r.meanAngle, Is.InRange(20f, 45f), "ドリフト角");
+        }
+
+        [Test]
+        public void キーボード_キーを左右に押し分けてもスピンしない()
+        {
+            // サイドブレーキで振り出したあと、アクセルは押しっぱなし。
+            // 角度が浅ければ曲がる側のキー、深ければ逆のキー、ちょうどよければ離す。
+            DriftResult r = Drive(ControlProfile.Keyboard(), 80f, 2, 12f, (t, seen) =>
+            {
+                if (t < 0.5f) return new RawInput { steer = 1f, handbrake = t > 0.25f ? 1f : 0f };
+                float steer = seen < 20f ? 1f : seen > 40f ? -1f : 0f;
+                return new RawInput { steer = steer, throttle = 1f };
+            });
+            Report("キーボード 左右の押し分け: " + Summary(r) + r.log);
+            Assert.IsFalse(r.spun);
+            Assert.Less(r.maxAngle, 60f);
+        }
+
+        [Test]
+        public void キーボード_停止からアクセルとハンドルを同時に押してもその場で回らない()
+        {
+            // 一番最初にやりそうな操作: 止まった状態で ↑ と → を押しっぱなし
+            DriftResult r = Drive(ControlProfile.Keyboard(), 0f, 1, 8f, (t, seen) => new RawInput { steer = 1f, throttle = 1f });
+            Report($"キーボード 停止から右キー+アクセル: 向きの変化の合計={r.totalYaw:0}° " + Summary(r) + r.log);
+            Assert.IsFalse(r.spun);
+            Assert.Less(r.maxAngle, 75f);
+        }
+
+        [Test]
+        public void キーボード_発進してすぐハンドルを切ってもスピンしない()
+        {
+            // ↑ を1秒押してから → も押す（1速で加速中に曲がる）
+            DriftResult r = Drive(ControlProfile.Keyboard(), 0f, 1, 8f, (t, seen) => new RawInput { steer = t > 1f ? 1f : 0f, throttle = 1f });
+            Report("キーボード 発進1秒後に右キー: " + Summary(r) + r.log);
+            Assert.IsFalse(r.spun);
+            Assert.Less(r.maxAngle, 75f);
+        }
+
+        [Test]
+        public void キーボード_低速で曲がりながらアクセル全開にしてもスピンしない()
+        {
+            DriftResult r = Drive(ControlProfile.Keyboard(), 25f, 1, 8f, (t, seen) => new RawInput { steer = 1f, throttle = 1f });
+            Report("キーボード 25km/hで右キー+アクセル: " + Summary(r) + r.log);
+            Assert.IsFalse(r.spun);
+            Assert.Less(r.maxAngle, 75f);
+        }
+
+        [Test]
+        public void キーボード_まっすぐ発進は空転を抑えて加速できる()
+        {
+            DriftResult r = Drive(ControlProfile.Keyboard(), 0f, 1, 7f, (t, seen) => new RawInput { throttle = 1f });
+            Report($"キーボード 直線発進: 7秒後の速度={car.SpeedKmh:0}km/h 横ずれ={car.transform.position.x:0.00}m " + Summary(r) + r.log);
+            Assert.Greater(car.SpeedKmh, 90f, "補助が効いていても十分に加速する");
+            Assert.Less(Mathf.Abs(car.transform.position.x), 1f, "まっすぐ進む");
+        }
+
+        [Test]
+        public void キーボード_ブレーキと曲がるキーを同時に押し続けてもスピンしない()
+        {
+            // 120km/hで ↓ と → を止まるまで押しっぱなし（ABSが効くので曲がりながら減速する）
+            DriftResult r = Drive(ControlProfile.Keyboard(), 120f, 4, 7f, (t, seen) => new RawInput { steer = 1f, brake = 1f });
+            Report("キーボード 120km/hでブレーキ+右キー押しっぱなし: " + Summary(r) + r.log);
+            Assert.IsFalse(r.spun);
+            Assert.Less(r.maxAngle, 30f, "大きく滑らない");
+        }
+
+        [Test]
+        public void キーボード_曲がっている途中でブレーキを踏んでもスピンしない()
+        {
+            // 100km/hで → を押し、1.5秒後から ↓ も押す（コーナーの途中でのブレーキ）
+            DriftResult r = Drive(ControlProfile.Keyboard(), 100f, 3, 7f, (t, seen) => new RawInput { steer = 1f, brake = t > 1.5f ? 1f : 0f });
+            Report("キーボード 旋回中にブレーキ: " + Summary(r) + r.log);
+            Assert.IsFalse(r.spun);
+            Assert.Less(r.maxAngle, 30f, "大きく滑らない");
+        }
+
+        [Test]
+        public void キーボード_ブレーキを踏んでから曲がってもスピンしない()
+        {
+            // 120km/hで ↓ を1秒、そのあと ↓ と → を押しっぱなし
+            DriftResult r = Drive(ControlProfile.Keyboard(), 120f, 4, 7f, (t, seen) => new RawInput { steer = t > 1f ? 1f : 0f, brake = 1f });
+            Report("キーボード ブレーキしてから右キー: " + Summary(r) + r.log);
+            Assert.IsFalse(r.spun);
+            Assert.Less(r.maxAngle, 30f, "大きく滑らない");
+        }
+
+        // ---- タイヤの消耗 -------------------------------------------------------
+
+        string TireSummary()
+        {
+            TireState[] t = car.tires;
+            return $"摩耗[前 {t[0].wear * 100f:0}% {t[1].wear * 100f:0}% / 後 {t[2].wear * 100f:0}% {t[3].wear * 100f:0}%] " +
+                   $"温度[前 {t[0].temperature:0}℃ {t[1].temperature:0}℃ / 後 {t[2].temperature:0}℃ {t[3].temperature:0}℃]";
+        }
+
+        [Test]
+        public void 消耗_ドリフトを続けると後輪が先に熱くなり早く減る()
+        {
+            car.simulateTires = true;
+            var log = new StringBuilder();
+            // キーボードで右キー+アクセルを押しっぱなしにして90秒ドリフトする
+            DriftResult r = default;
+            float nextLog = 0f;
+            r = Drive(ControlProfile.Keyboard(), 80f, 2, 90f, (t, seen) =>
+            {
+                if (t >= nextLog) { log.Append($"\n  {t:0}s: {TireSummary()} 速度{car.SpeedKmh:0}km/h ドリフト角{seen:0}°"); nextLog += 15f; }
+                return new RawInput { steer = 1f, handbrake = t > 0.25f && t < 0.65f ? 1f : 0f, throttle = t >= 0.65f ? 1f : 0f };
+            });
+            TireState[] tires = car.tires;
+            float front = 0.5f * (tires[0].wear + tires[1].wear), rear = 0.5f * (tires[2].wear + tires[3].wear);
+            float frontTemp = 0.5f * (tires[0].temperature + tires[1].temperature), rearTemp = 0.5f * (tires[2].temperature + tires[3].temperature);
+            Report($"消耗 90秒ドリフト: {TireSummary()} 最大角={r.maxAngle:0}° {(r.spun ? "スピン" : "")}" + log);
+
+            Assert.IsFalse(r.spun, "タイヤが熱くなり減ってきてもスピンしない");
+            Assert.Greater(rear, front * 2f, "後輪のほうがずっと早く減る");
+            Assert.Greater(rearTemp, frontTemp + 15f, "後輪のほうが熱くなる");
+            Assert.That(rear, Is.InRange(0.15f, 0.7f), "90秒のドリフトで後輪が15〜70%減る");
+            Assert.Greater(rearTemp, 90f, "後輪は適温を超えて熱くなる");
+            Assert.Less(Mathf.Max(tires[2].temperature, tires[3].temperature), 132f, "ドリフトを続けても、熱ダレでスピンするほど（約140℃）は熱くならない");
+
+            // そのあと、滑らせずに普通に走ると冷えていく（摩耗は戻らない）
+            float hottest = Mathf.Max(tires[2].temperature, tires[3].temperature);
+            float wornBefore = tires[2].wear;
+            var assist = new DriveAssist();
+            for (int i = 0; i < 3000; i++)
+            {
+                float throttle = Mathf.Clamp01(0.3f + (80f - car.SpeedKmh) * 0.1f);
+                Step(assist.Process(ControlProfile.Keyboard(), new RawInput { throttle = throttle > 0.5f ? 1f : 0f }, car, Dt));
+            }
+            float cooled = Mathf.Max(car.tires[2].temperature, car.tires[3].temperature);
+            Report($"消耗 ドリフト後に30秒ふつうに走行: 後輪の最高温度 {hottest:0}℃ → {cooled:0}℃ 摩耗 {wornBefore * 100f:0}% → {car.tires[2].wear * 100f:0}%");
+            Assert.Less(cooled, hottest - 25f, "30秒ふつうに走れば25℃以上冷える");
+            Assert.Less(car.tires[2].wear - wornBefore, 0.02f, "ふつうに走る間はほとんど減らない");
+        }
+
+        [Test]
+        public void 消耗_普通に走るだけならほとんど減らない()
+        {
+            car.simulateTires = true;
+            // 90km/hを保って、半径約180mの大きな円を2分走る（滑らせない走り方。横Gは約0.35G）
+            // ※まっすぐ2分走るとテスト用の地面（4km四方）からはみ出してしまうため、円を描く
+            LaunchAt(90f, 3, autoShift: true);
+            float maxDistance = 0f, maxDrift = 0f;
+            for (int i = 0; i < 12000; i++)
+            {
+                float throttle = Mathf.Clamp01(0.3f + (90f - car.SpeedKmh) * 0.1f);
+                Step(new DriverCommand { steer = 0.02f, throttle = throttle });
+                maxDistance = Mathf.Max(maxDistance, new Vector2(car.transform.position.x, car.transform.position.z).magnitude);
+                maxDrift = Mathf.Max(maxDrift, Mathf.Abs(DriftAngle()));
+            }
+            Report($"消耗 2分の普通の走行: {TireSummary()} 速度{car.SpeedKmh:0}km/h 横G{car.LocalAccelG.x:0.00} 最大ドリフト角{maxDrift:0.0}° 原点からの最大距離{maxDistance:0}m");
+            Assert.Less(maxDistance, 1500f, "テスト用の地面の上を走っている");
+            Assert.That(car.SpeedKmh, Is.InRange(80f, 100f), "90km/h前後を保っている");
+            foreach (TireState t in car.tires)
+            {
+                Assert.Less(t.wear, 0.03f, "2分で3%も減らない");
+                Assert.That(t.temperature, Is.InRange(30f, 75f), "ほどほどの温度で落ち着く");
+            }
+        }
+
+        [Test]
+        public void 消耗_すり減ったタイヤはコーナリングとブレーキの性能が落ちる()
+        {
+            car.simulateTires = true;
+            car.tireWearScale = 0f; // 計測中に摩耗が進まないよう固定する
+
+            float MaxG(float wear)
+            {
+                TearDown(); SetUp();
+                car.simulateTires = true;
+                car.tireWearScale = 0f;
+                for (int i = 0; i < 4; i++) car.tires[i] = new TireState { wear = wear, temperature = spec.front.tire.optimalTemperature };
+                return MeasureMaxLateralG();
+            }
+            float Braking(float wear)
+            {
+                TearDown(); SetUp();
+                car.simulateTires = true;
+                car.tireWearScale = 0f;
+                LaunchAt(100f, 3, autoShift: false);
+                for (int i = 0; i < 4; i++) car.tires[i] = new TireState { wear = wear, temperature = spec.front.tire.optimalTemperature };
+                Settle(0.3f); // 速度の表示値などを最新にしてから測り始める
+                Vector3 start = car.transform.position;
+                float t0 = time;
+                while (car.SpeedKmh > 1f && time - t0 < 12f) Step(new DriverCommand { brake = 1f });
+                return Vector3.Distance(start, car.transform.position);
+            }
+
+            float gNew = MaxG(0f), gHalf = MaxG(0.5f), gWorn = MaxG(0.95f);
+            float bNew = Braking(0f), bWorn = Braking(0.95f);
+            Report($"消耗 すり減りの影響: 最大横G 新品={gNew:0.00} 半分={gHalf:0.00} 95%摩耗={gWorn:0.00} / 100km/hからの制動距離 新品={bNew:0.0}m 95%摩耗={bWorn:0.0}m");
+
+            Assert.Less(gHalf, gNew, "半分減ると少し落ちる");
+            Assert.Less(gWorn, gNew * 0.8f, "ほぼ使い切ると2割以上落ちる");
+            Assert.Greater(bWorn, bNew * 1.2f, "制動距離が2割以上伸びる");
+        }
+
+        [Test]
+        public void 消耗_後輪だけすり減るとお尻が流れやすくなる()
+        {
+            // 同じ速度・同じ舵角で曲がったとき、後輪が減っていると車体が大きく横を向く（オーバーステア）
+            float SlideAngle(float rearWear)
+            {
+                TearDown(); SetUp();
+                car.simulateTires = true;
+                car.tireWearScale = 0f;
+                LaunchAt(80f, 3, autoShift: false);
+                float opt = spec.front.tire.optimalTemperature;
+                car.tires[0] = car.tires[1] = new TireState { wear = 0f, temperature = opt };
+                car.tires[2] = car.tires[3] = new TireState { wear = rearWear, temperature = opt };
+                float maxAngle = 0f;
+                for (int i = 0; i < 400; i++)
+                {
+                    float throttle = Mathf.Clamp01(0.3f + (80f - car.SpeedKmh) * 0.15f);
+                    Step(new DriverCommand { steer = Mathf.Min(0.12f, i * Dt * 0.1f), throttle = throttle });
+                    maxAngle = Mathf.Max(maxAngle, Mathf.Abs(DriftAngle()));
+                }
+                return maxAngle;
+            }
+            float fresh = SlideAngle(0f), worn = SlideAngle(0.95f);
+            Report($"消耗 後輪だけ摩耗: 同じ舵角での最大ドリフト角 新品={fresh:0.0}° 後輪95%摩耗={worn:0.0}°");
+            Assert.Greater(worn, fresh + 3f, "後輪が減っていると、同じ操作でも大きく滑る");
+        }
+
+        /// <summary>前輪はほぼ新品、後輪は指定の摩耗で熱くなった状態（ドリフトを続けたあとを想定）にする。</summary>
+        void UseRearTires(float wear, float temperature = 115f)
+        {
+            car.simulateTires = true;
+            car.tireWearScale = 0f; // 計測中に摩耗が進まないよう固定する
+            car.tires[0] = car.tires[1] = new TireState { wear = 0.03f, temperature = 45f };
+            car.tires[2] = car.tires[3] = new TireState { wear = wear, temperature = temperature };
+        }
+
+        /// <summary>キーボードで 50km/hから → と ↑ を押しっぱなし（一番雑な操作）にした結果。</summary>
+        DriftResult LazyKeyboardDrift(float rearWear, float rearTemperature)
+        {
+            TearDown(); SetUp(); UseRearTires(rearWear, rearTemperature);
+            return Drive(ControlProfile.Keyboard(), 50f, 2, 10f, (t, seen) => new RawInput { steer = 1f, throttle = 1f });
+        }
+
+        /// <summary>キーボードで 50km/hから → を押しっぱなし、↑ はドリフト角が深くなったら離す（加減する操作）。</summary>
+        DriftResult CarefulKeyboardDrift(float rearWear, float rearTemperature)
+        {
+            TearDown(); SetUp(); UseRearTires(rearWear, rearTemperature);
+            return Drive(ControlProfile.Keyboard(), 50f, 2, 10f, (t, seen) => new RawInput { steer = 1f, throttle = seen < 25f ? 1f : 0f });
+        }
+
+        static string Outcome(DriftResult r) => r.spun ? "スピン" : $"最大{r.maxAngle:0}° 後半平均{r.meanAngle:0}°";
+
+        [Test]
+        public void 消耗_摩耗と熱で後輪が滑りやすくなる度合い()
+        {
+            float opt = spec.rear.tire.optimalTemperature;
+            var log = new StringBuilder();
+            var lazyWear = new System.Collections.Generic.Dictionary<float, DriftResult>();
+            foreach (float wear in new[] { 0f, 0.2f, 0.4f, 0.6f, 0.8f })
+            {
+                lazyWear[wear] = LazyKeyboardDrift(wear, opt);
+                DriftResult careful = CarefulKeyboardDrift(wear, opt);
+                log.Append($"\n  摩耗{wear * 100f:0}%・適温{opt:0}℃: 押しっぱなし→{Outcome(lazyWear[wear])} / 加減→{Outcome(careful)}");
+            }
+            var lazyHeat = new System.Collections.Generic.Dictionary<float, DriftResult>();
+            foreach (float temp in new[] { 100f, 120f, 140f })
+            {
+                lazyHeat[temp] = LazyKeyboardDrift(0f, temp);
+                DriftResult careful = CarefulKeyboardDrift(0f, temp);
+                log.Append($"\n  新品・{temp:0}℃: 押しっぱなし→{Outcome(lazyHeat[temp])} / 加減→{Outcome(careful)}");
+            }
+            foreach (float wear in new[] { 0.4f, 0.6f })
+            {
+                DriftResult lazy = LazyKeyboardDrift(wear, 120f);
+                DriftResult careful = CarefulKeyboardDrift(wear, 120f);
+                log.Append($"\n  摩耗{wear * 100f:0}%・120℃: 押しっぱなし→{Outcome(lazy)} / 加減→{Outcome(careful)}");
+            }
+            Report("消耗 後輪の状態とキーボード操作(50km/hから→+↑):" + log);
+
+            Assert.IsFalse(lazyWear[0f].spun, "新品・適温ならスピンしない");
+            Assert.IsFalse(lazyWear[0.2f].spun, "2割減ったくらいではまだ押しっぱなしで走れる（いきなり難しくならない）");
+            Assert.IsFalse(lazyWear[0.4f].spun, "4割減っても適温なら押しっぱなしで走れる");
+            Assert.IsFalse(lazyWear[0.6f].spun, "6割減っても適温なら押しっぱなしで走れる");
+            Assert.IsTrue(lazyWear[0.8f].spun || lazyWear[0.8f].maxAngle > lazyWear[0f].maxAngle + 15f,
+                          "8割を超えると急に難しくなる（交換どき）");
+            Assert.IsFalse(lazyHeat[120f].spun, "120℃（ドリフトを続けたときの温度）なら押しっぱなしで走れる");
+        }
+
+        /// <summary>キーボードで右ドリフトを続ける操作（サイドブレーキで振り出して → と ↑ を押しっぱなし）。</summary>
+        static RawInput HeldDriftRight(float t) => new RawInput
+        {
+            steer = 1f,
+            handbrake = t > 0.25f && t < 0.65f ? 1f : 0f,
+            throttle = t >= 0.65f ? 1f : 0f
+        };
+
+        /// <summary>キーボードで速度を保ちながら、まっすぐ走る操作。</summary>
+        RawInput Cruise(float targetKmh) => new RawInput { throttle = car.SpeedKmh < targetKmh ? 1f : 0f };
+
+        /// <summary>
+        /// 実際の遊び方を再現する: 右ドリフトを driftSeconds 秒続け（後輪は左右で摩耗と温度が違う状態になる）、
+        /// 4秒まっすぐ走ってから、reentrySteer の方向へ → (or ←) と ↑ を押しっぱなしで曲がり直す。
+        /// </summary>
+        void SessionReentry(float driftSeconds, float reentrySteer, out bool spunInDrift, out bool spunOnReentry, out float reentryMaxAngle, out string tireState)
+        {
+            float straightEnd = driftSeconds + 4f, end = straightEnd + 6f;
+            float maxAngle = 0f;
+            string state = "";
+            DriftResult r = Drive(ControlProfile.Keyboard(), 80f, 2, end, (t, seen) =>
+            {
+                if (t < driftSeconds) return HeldDriftRight(t);
+                if (t < straightEnd) return Cruise(60f);
+                if (state == "") state = TireSummary();
+                maxAngle = Mathf.Max(maxAngle, Mathf.Abs(DriftAngle()));
+                return new RawInput { steer = reentrySteer, throttle = 1f };
+            });
+            spunInDrift = r.spun && state == "";
+            spunOnReentry = r.spun && state != "";
+            reentryMaxAngle = maxAngle;
+            tireState = state;
+        }
+
+        [Test]
+        public void 消耗_ドリフトを続けたあと_まっすぐ走ってから曲がり直してもスピンしない()
+        {
+            var log = new StringBuilder();
+            var spun = new System.Collections.Generic.List<string>();
+            foreach (float seconds in new[] { 60f, 90f })
+            foreach (float dir in new[] { 1f, -1f })
+            {
+                TearDown(); SetUp();
+                SessionReentry(seconds, dir, out bool inDrift, out bool onReentry, out float maxAngle, out string tires);
+                string name = $"{seconds:0}秒ドリフト後に{(dir > 0 ? "右" : "左")}へ";
+                log.Append($"\n  {name}: {(inDrift ? "ドリフト中にスピン" : onReentry ? "曲がり直しでスピン" : $"スピンせず 最大{maxAngle:0}°")}  曲がり直す直前の{tires}");
+                if (inDrift || onReentry) spun.Add(name);
+            }
+            Report("消耗 ドリフトを続けたあと、まっすぐ4秒→押しっぱなしで曲がり直す:" + log);
+            Assert.IsEmpty(spun, "スピンした条件: " + string.Join(", ", spun));
+        }
+
+        [Test]
+        public void 消耗_ドリフトを続けたあとでも_まっすぐ加速と急ブレーキで車が振られない()
+        {
+            const float drift = 90f;
+            float straightEnd = drift + 4f, accelEnd = straightEnd + 3f;
+            float accelMax = 0f, brakeMax = 0f, headingAtAccel = 0f, headingTurnAccel = 0f, headingTurnBrake = 0f;
+            float brakeStart = 0f, brakeDistance = 0f;
+            Vector3 brakeFrom = Vector3.zero;
+            string tires = "";
+            bool braking = false;
+            DriftResult r = Drive(ControlProfile.Keyboard(), 80f, 2, accelEnd + 8f, (t, seen) =>
+            {
+                if (t < drift) return HeldDriftRight(t);
+                if (t < straightEnd) return Cruise(50f);
+                if (t < accelEnd)
+                {
+                    if (tires == "") { tires = TireSummary(); headingAtAccel = YawDeg; }
+                    accelMax = Mathf.Max(accelMax, Mathf.Abs(DriftAngle()));
+                    headingTurnAccel = Mathf.Max(headingTurnAccel, Mathf.Abs(Mathf.DeltaAngle(headingAtAccel, YawDeg)));
+                    return new RawInput { throttle = 1f };
+                }
+                if (!braking) { braking = true; brakeStart = YawDeg; brakeFrom = car.transform.position; }
+                if (car.SpeedKmh > 10f) brakeMax = Mathf.Max(brakeMax, Mathf.Abs(DriftAngle()));
+                headingTurnBrake = Mathf.Max(headingTurnBrake, Mathf.Abs(Mathf.DeltaAngle(brakeStart, YawDeg)));
+                brakeDistance = Vector3.Distance(brakeFrom, car.transform.position);
+                return new RawInput { brake = 1f };
+            });
+            Report($"消耗 90秒ドリフト後の直線: 全開加速中 最大ドリフト角{accelMax:0.0}° 向きの変化{headingTurnAccel:0.0}° / 急ブレーキ中 最大ドリフト角{brakeMax:0.0}° 向きの変化{headingTurnBrake:0.0}° 制動距離{brakeDistance:0.0}m  {tires}");
+
+            Assert.IsFalse(r.spun);
+            Assert.Less(accelMax, 12f, "左右の後輪の減り方が違っても、まっすぐ加速できる");
+            Assert.Less(brakeMax, 8f, "左右の後輪の減り方が違っても、まっすぐ止まれる");
+        }
+
+        [Test]
+        public void 消耗_ドリフトを4分続けたときのタイヤの寿命()
+        {
+            var log = new StringBuilder();
+            float nextLog = 0f, reach50 = -1f, reach80 = -1f;
+            DriftResult r = Drive(ControlProfile.Keyboard(), 80f, 2, 240f, (t, seen) =>
+            {
+                float outer = Mathf.Max(car.tires[2].wear, car.tires[3].wear);
+                if (reach50 < 0f && outer >= 0.5f) reach50 = t;
+                if (reach80 < 0f && outer >= 0.8f) reach80 = t;
+                if (t >= nextLog) { log.Append($"\n  {t:0}s: {TireSummary()} 速度{car.SpeedKmh:0}km/h ドリフト角{seen:0}°"); nextLog += 30f; }
+                return HeldDriftRight(t);
+            });
+            string end = r.spun ? $"{time:0}秒付近でスピン" : "最後までスピンせず";
+            Report($"消耗 ドリフト4分: 外側の後輪が50%減るまで{(reach50 < 0f ? "-" : reach50.ToString("0") + "秒")} 80%減るまで{(reach80 < 0f ? "-" : reach80.ToString("0") + "秒")} {end}" + log);
+
+            Assert.That(reach50, Is.GreaterThan(60f).Or.EqualTo(-1f), "1分のドリフトでは半分も減らない");
+        }
+
+        // ---- 雨 ---------------------------------------------------------------
+
+        /// <summary>路面を濡らす（waterDepth は水の深さ [mm]）。</summary>
+        void WetRoad(float waterDepthMm)
+        {
+            car.trackWetness = 1f;
+            car.waterDepthMm = waterDepthMm;
+        }
+
+        [Test]
+        public void 雨_濡れた路面では止まるまでの距離が伸び_曲がれる限界も下がる()
+        {
+            BrakeFrom100(true, 0f, out float dryBrake, out _, out _);
+            float dryG = MeasureMaxLateralGAfterReset();
+            TearDown(); SetUp(); WetRoad(0f);
+            BrakeFrom100(true, 0f, out float wetBrake, out _, out _);
+            TearDown(); SetUp(); WetRoad(0f);
+            float wetG = MeasureMaxLateralG();
+            Report($"雨: 100km/hからの制動距離(ABS) 乾燥={dryBrake:0.0}m 濡れ={wetBrake:0.0}m / 最大横G 乾燥={dryG:0.00} 濡れ={wetG:0.00}");
+
+            Assert.That(wetBrake, Is.InRange(dryBrake * 1.25f, dryBrake * 1.6f), "濡れると制動距離が3〜6割伸びる");
+            Assert.That(wetG, Is.InRange(dryG * 0.65f, dryG * 0.8f), "曲がれる限界は2〜3割下がる");
+        }
+
+        float MeasureMaxLateralGAfterReset()
+        {
+            TearDown(); SetUp();
+            return MeasureMaxLateralG();
+        }
+
+        [Test]
+        public void 雨_水たまりを高速で走るとハイドロプレーニングでハンドルが効かなくなる()
+        {
+            // 130km/hで少しハンドルを切ったとき、1.5秒で車の向きがどれだけ変わるか
+            float Turn(float waterDepth, out float hydro)
+            {
+                TearDown(); SetUp(); WetRoad(waterDepth);
+                LaunchAt(130f, 4, autoShift: false);
+                float start = YawDeg;
+                hydro = 0f;
+                for (int i = 0; i < 150; i++)
+                {
+                    Step(new DriverCommand { steer = 0.06f, throttle = 0.4f });
+                    hydro = Mathf.Max(hydro, car.MaxHydroplaning);
+                }
+                return Mathf.Abs(Mathf.DeltaAngle(start, YawDeg));
+            }
+            float wetOnly = Turn(0f, out float h0);
+            float puddles = Turn(4f, out float h4);
+            float slowTurn;
+            {
+                TearDown(); SetUp(); WetRoad(4f);
+                LaunchAt(60f, 2, autoShift: false);
+                float start = YawDeg;
+                for (int i = 0; i < 150; i++) Step(new DriverCommand { steer = 0.06f, throttle = 0.2f });
+                slowTurn = Mathf.Abs(Mathf.DeltaAngle(start, YawDeg));
+            }
+            Report($"雨: 130km/hで少し切ったときの向きの変化 濡れただけ={wetOnly:0.0}°(浮き{h0 * 100f:0}%) 水深4mm={puddles:0.0}°(浮き{h4 * 100f:0}%) / 水深4mmを60km/h={slowTurn:0.0}°");
+
+            Assert.Greater(h4, 0.8f, "水深4mmを130km/hで走るとタイヤが浮く");
+            Assert.Less(puddles, wetOnly * 0.5f, "ハイドロプレーニング中は曲がらない");
+            Assert.Greater(slowTurn, 5f, "同じ水たまりでも、速度を落とせば曲がれる");
+        }
+
+        [Test]
+        public void 雨_水の中を走ると水の抵抗で減速する()
+        {
+            float Coast(float depth)
+            {
+                TearDown(); SetUp(); WetRoad(depth);
+                LaunchAt(100f, 4, autoShift: false);
+                for (int i = 0; i < 300; i++) Step(new DriverCommand());
+                return car.SpeedKmh;
+            }
+            float noWater = Coast(0f), water = Coast(3f);
+            Report($"雨: 100km/hからアクセルを離して3秒後の速度 水なし={noWater:0.0}km/h 水深3mm={water:0.0}km/h");
+            Assert.Less(water, noWater - 2f);
+        }
+
+        [Test]
+        public void 雨_キーボード操作でもスピンしない()
+        {
+            var log = new StringBuilder();
+            var spun = new System.Collections.Generic.List<string>();
+            void Check(string name, float depth, float kmh, int gear, float seconds, System.Func<float, float, RawInput> inputs)
+            {
+                TearDown(); SetUp(); WetRoad(depth);
+                DriftResult r = Drive(ControlProfile.Keyboard(), kmh, gear, seconds, inputs);
+                log.Append($"\n  {name}: {(r.spun ? "スピン" : $"最大{r.maxAngle:0}° 後半平均{r.meanAngle:0}° 速度{r.meanSpeed:0}km/h")}");
+                if (r.spun) { spun.Add(name); log.Append(r.log.Replace("\n", "\n    ")); }
+            }
+            foreach (float depth in new[] { 0f, 3f })
+            {
+                string road = depth > 0f ? "大雨(水深3mm)" : "濡れた路面";
+                Check($"{road} 停止から→+↑", depth, 0f, 1, 8f, (t, seen) => new RawInput { steer = 1f, throttle = 1f });
+                Check($"{road} 50km/hで→+↑", depth, 50f, 2, 10f, (t, seen) => new RawInput { steer = 1f, throttle = 1f });
+                Check($"{road} 100km/hで→のみ", depth, 100f, 3, 5f, (t, seen) => new RawInput { steer = 1f });
+                Check($"{road} 120km/hでブレーキ後に→", depth, 120f, 4, 7f, (t, seen) => new RawInput { steer = t > 1f ? 1f : 0f, brake = 1f });
+                Check($"{road} サイドブレーキ→押しっぱなし", depth, 80f, 2, 10f, (t, seen) => HeldDriftRight(t));
+                Check($"{road} 50km/hで→、↑は角度25°超で離す", depth, 50f, 2, 10f, (t, seen) => new RawInput { steer = 1f, throttle = seen < 25f ? 1f : 0f });
+                Check($"{road} サイドブレーキ→、↑は角度25°超で離す", depth, 80f, 2, 10f, (t, seen) =>
+                {
+                    RawInput input = HeldDriftRight(t);
+                    if (t >= 0.65f) input.throttle = seen < 25f ? 1f : 0f;
+                    return input;
+                });
+            }
+            Report("雨 キーボード操作:" + log);
+            Assert.IsEmpty(spun, "スピンした条件: " + string.Join(", ", spun));
+        }
+
+        [Test]
+        public void 雨_同じ時間ドリフトしても_雨の中ではタイヤが温まりにくい()
+        {
+            // 乾燥と雨で、同じ10秒のドリフト（どちらもドリフトし続けていることを確認）を比べる
+            car.simulateTires = true;
+            DriftResult dry = Drive(ControlProfile.Keyboard(), 80f, 2, 10f, (t, seen) => HeldDriftRight(t));
+            float dryTemp = Mathf.Max(car.tires[2].temperature, car.tires[3].temperature);
+            string dryTires = TireSummary();
+            TearDown(); SetUp(); WetRoad(0f);
+            car.simulateTires = true;
+            DriftResult wet = Drive(ControlProfile.Keyboard(), 80f, 2, 10f, (t, seen) => HeldDriftRight(t));
+            float wetTemp = Mathf.Max(car.tires[2].temperature, car.tires[3].temperature);
+            Report($"雨: 10秒ドリフト 乾燥 {dryTires}（ドリフト{dry.longest:0.0}s）/ 濡れ {TireSummary()}（ドリフト{wet.longest:0.0}s）");
+
+            Assert.Greater(dry.longest, 8f, "乾燥: 10秒のほとんどでドリフトしている");
+            Assert.Greater(wet.longest, 8f, "雨: 10秒のほとんどでドリフトしている");
+            Assert.Less(wetTemp, dryTemp - 5f, "同じ時間ドリフトしても、雨だとタイヤが温まりにくい");
+        }
+
+        [Test]
+        public void 雨_水たまりでハイドロプレーニングしているときのキーボード操作()
+        {
+            // 水深3mmの路面を130km/hで走り、タイヤが浮いている状態でいろいろな操作をする
+            var log = new StringBuilder();
+            var spun = new System.Collections.Generic.List<string>();
+            void Check(string name, System.Func<float, float, RawInput> inputs)
+            {
+                TearDown(); SetUp(); WetRoad(3f);
+                float maxRpm = 0f, maxHydro = 0f;
+                DriftResult r = Drive(ControlProfile.Keyboard(), 130f, 4, 7f, (t, seen) =>
+                {
+                    maxRpm = Mathf.Max(maxRpm, car.Powertrain.EngineRpm);
+                    maxHydro = Mathf.Max(maxHydro, car.MaxHydroplaning);
+                    return inputs(t, seen);
+                });
+                log.Append($"\n  {name}: {(r.spun ? "スピン" : $"最大{r.maxAngle:0}°")} 浮き最大{maxHydro * 100f:0}% 最高{maxRpm:0}rpm 終了時{car.Powertrain.Gear}速 {car.SpeedKmh:0}km/h");
+                if (r.spun) { spun.Add(name); log.Append(r.log.Replace("\n", "\n    ")); }
+            }
+            Check("↑押しっぱなし→3秒で離す", (t, seen) => new RawInput { throttle = t < 3f ? 1f : 0f });
+            Check("→を3秒押して離す", (t, seen) => new RawInput { steer = t < 3f ? 1f : 0f });
+            Check("→と↑を押しっぱなし", (t, seen) => new RawInput { steer = 1f, throttle = 1f });
+            Check("→を押しながら↓", (t, seen) => new RawInput { steer = 1f, brake = t > 1f ? 1f : 0f });
+            Check("↓だけ", (t, seen) => new RawInput { brake = 1f });
+            Report("雨 ハイドロプレーニング中のキーボード操作(水深3mm・130km/hから):" + log);
+            Assert.IsEmpty(spun, "スピンした操作: " + string.Join(", ", spun));
+        }
+
+        [Test]
+        public void 雨_ドリフト中に雨が降り出してもスピンしない()
+        {
+            // 晴れの路面でドリフトを20秒続け、そこで天気を大雨に切り替える（数字キー6と同じ: 6秒かけて移り変わる）
+            var weather = new Mocer.Environment.WeatherSimulation(
+                Mocer.Environment.WeatherPresets.CreateDefaults(), null, new Mocer.Environment.TrackWaterParams());
+            weather.SetWeatherInstant(Mocer.Environment.WeatherPresets.Sunny, true);
+            bool switched = false;
+            float wetAtEnd = 0f;
+            DriftResult r = Drive(ControlProfile.Keyboard(), 80f, 2, 50f, (t, seen) =>
+            {
+                if (!switched && t >= 20f) { weather.SetWeather(Mocer.Environment.WeatherPresets.HeavyRain, 6f); switched = true; }
+                weather.Step(Dt);
+                car.trackWetness = weather.Surface.wetness;
+                car.waterDepthMm = weather.Surface.waterDepthMm;
+                car.ambientTemperature = weather.Current.ambientTemperature;
+                wetAtEnd = weather.Surface.wetness;
+                return HeldDriftRight(t);
+            });
+            Report($"雨 ドリフト中に大雨: {Summary(r)} 終了時の路面 濡れ{wetAtEnd * 100f:0}% 水深{weather.Surface.waterDepthMm:0.0}mm" + r.log);
+            Assert.IsFalse(r.spun);
+            Assert.Greater(wetAtEnd, 0.95f, "最後には路面が濡れている");
+        }
+
+        // ---- ガレージでチューンした車 -----------------------------------------------
+
+        /// <summary>車を、指定のパーツとタイヤを付けた性能で作り直す。</summary>
+        void RebuildCar(string tireId, params string[] partIds)
+        {
+            var parts = new System.Collections.Generic.List<Mocer.Garage.PartDefinition>();
+            foreach (string id in partIds) parts.Add(Mocer.Garage.PartCatalog.Find(id));
+            CarSpec built = Mocer.Garage.CarBuild.Build(spec, parts, Mocer.Garage.PartCatalog.FindTire(tireId), new Mocer.Garage.TuningSetup());
+            Object.DestroyImmediate(car.gameObject);
+            Object.DestroyImmediate(spec);
+            spec = built;
+            car = CarFactory.Create(spec, withVisuals: false);
+            car.externalStepping = true;
+            car.simulateTires = false;
+            car.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            Physics.SyncTransforms();
+        }
+
+        float ZeroTo100()
+        {
+            Settle(1f);
+            car.Powertrain.AutoShift = true;
+            float t0 = time;
+            while (time - t0 < 20f && car.SpeedKmh < 100f) Step(new DriverCommand { throttle = 1f });
+            return time - t0;
+        }
+
+        [Test]
+        public void チューン_パーツを付けるほど速く_よく曲がり_よく止まる()
+        {
+            float stockAccel = ZeroTo100();
+            TearDown(); SetUp();
+            float stockG = MeasureMaxLateralG();
+            TearDown(); SetUp();
+            BrakeFrom100(true, 0f, out float stockBrake, out _, out _);
+
+            string[] full = { "engine3", "turbo3", "weight3", "susp2", "brake2", "aero2", "lsd1" };
+            TearDown(); SetUp(); RebuildCar("semislick", full);
+            float fullAccel = ZeroTo100();
+            TearDown(); SetUp(); RebuildCar("semislick", full);
+            float fullG = MeasureMaxLateralG();
+            TearDown(); SetUp(); RebuildCar("semislick", full);
+            BrakeFrom100(true, 0f, out float fullBrake, out _, out _);
+            Report($"チューン: 0-100km/h {stockAccel:0.00}s→{fullAccel:0.00}s / 最大横G {stockG:0.00}→{fullG:0.00} / 100km/hからの制動 {stockBrake:0.0}m→{fullBrake:0.0}m");
+
+            Assert.Less(fullAccel, stockAccel - 0.8f, "加速が速くなる");
+            Assert.Greater(fullG, stockG + 0.08f, "よく曲がる");
+            Assert.Less(fullBrake, stockBrake - 3f, "よく止まる");
+        }
+
+        // ---- ドリフトのしやすさ（キーボード） ------------------------------------------
+
+        /// <summary>ドリフトのしやすさを測った結果。</summary>
+        struct FeelResult
+        {
+            public float startTime;      // ドリフト角が20度に届くまでの時間（届かなければ -1）
+            public float keptAfter;      // 操作を切り替えた（キーを離した・逆に押した）あと、同じ向きのドリフトが15度以上続いた時間
+            public float switchTime;     // 切り返しで、反対向きに15度以上になるまでの時間（-1 = できなかった）
+            public float angleAtChange;  // 操作を切り替えた瞬間のドリフト角
+            public float maxAngle, endSpeed;
+            public bool spun, changed;
+            public string log;
+        }
+
+        /// <summary>
+        /// キーボード操作でドリフトを試す。
+        /// まず first の操作をし、ドリフト角が changeAngle 度に届いてから holdAfterReach 秒たったら then の操作に切り替える
+        /// （changeAngle が負なら切り替えない）。切り替えたあと、同じ向きのドリフトが続いた時間と、反対向きになるまでの時間を測る。
+        /// </summary>
+        FeelResult TryDrift(float kmh, int gear, float seconds, System.Func<float, RawInput> first,
+                            float changeAngle = -1f, float holdAfterReach = 0f, System.Func<float, RawInput> then = null)
+        {
+            var f = new FeelResult { startTime = -1f, switchTime = -1f };
+            float reachedAt = -1f, changedAt = -1f;
+            bool keeping = true;
+            DriftResult r = Drive(ControlProfile.Keyboard(), kmh, gear, seconds, (t, seen) =>
+            {
+                float a = DriftAngle();
+                if (f.startTime < 0f && Mathf.Abs(a) >= 20f) f.startTime = t;
+                if (changeAngle > 0f && reachedAt < 0f && a >= changeAngle) reachedAt = t;
+                if (changedAt < 0f && reachedAt >= 0f && t >= reachedAt + holdAfterReach)
+                {
+                    changedAt = t;
+                    f.angleAtChange = a;
+                    f.changed = true;
+                }
+                if (changedAt >= 0f)
+                {
+                    if (keeping && a >= 15f) f.keptAfter = t - changedAt; else keeping = false;
+                    if (f.switchTime < 0f && a <= -15f) f.switchTime = t - changedAt;
+                    return then(t - changedAt);
+                }
+                return first(t);
+            });
+            f.spun = r.spun;
+            f.maxAngle = r.maxAngle;
+            f.endSpeed = car.SpeedKmh;
+            f.log = r.log;
+            return f;
+        }
+
+        static readonly RawInput RightAndThrottle = new RawInput { steer = 1f, throttle = 1f };
+
+        /// <summary>
+        /// 実際にキーボードでドリフトしようとする操作をひととおり試し、始めやすさ・続けやすさ・スピン・切り返しを測る。
+        /// prepare でタイヤの状態などを決める。
+        /// </summary>
+        string MeasureDriftFeel(System.Action prepare, out int spins, out int notStarted, out int notKept, out int notSwitched, string logRun = null)
+        {
+            var log = new StringBuilder();
+            int spinCount = 0, startFails = 0, keepFails = 0, switchFails = 0;
+            void Run(string name, float kmh, int gear, float seconds, System.Func<float, RawInput> first,
+                     float changeAngle = -1f, float hold = 0f, System.Func<float, RawInput> then = null, string kind = "start")
+            {
+                TearDown(); SetUp(); prepare?.Invoke();
+                FeelResult f = TryDrift(kmh, gear, seconds, first, changeAngle, hold, then);
+                string text;
+                if (f.spun) text = "スピン";
+                else if (kind == "start") text = f.startTime >= 0f ? $"{f.startTime:0.0}秒で20°" : $"始まらない(最大{f.maxAngle:0}°)";
+                else if (!f.changed) text = $"切り替える前に{changeAngle:0}°に届かない(最大{f.maxAngle:0}°)";
+                else if (kind == "keep") text = $"{f.angleAtChange:0}°で切り替え→ そのまま{f.keptAfter:0.0}秒続いた";
+                else text = $"{f.angleAtChange:0}°で切り替え→ " + (f.switchTime >= 0f ? $"{f.switchTime:0.0}秒で反対向き" : "反対向きにならない");
+                log.Append($"\n  {name}: {text} 終了時{f.endSpeed:0}km/h");
+                if (name == logRun) log.Append(f.log);
+                if (f.spun) { spinCount++; return; }
+                if (kind == "start" && (f.startTime < 0f || f.startTime > 1.2f)) startFails++;
+                if (kind == "keep" && (!f.changed || f.keptAfter < 2f)) keepFails++;
+                if (kind == "switch" && (!f.changed || f.switchTime < 0f || f.switchTime > 1.2f)) switchFails++;
+            }
+            // 始める: アクセルだけ / ブレーキで荷重を前に移してから / サイドブレーキで
+            Run("50km/h 2速 →と↑", 50f, 2, 6f, t => RightAndThrottle);
+            Run("70km/h 3速 →と↑", 70f, 3, 6f, t => RightAndThrottle);
+            Run("90km/h 3速 →と↑", 90f, 3, 6f, t => RightAndThrottle);
+            Run("70km/h 3速 ↓0.5秒→と↑", 70f, 3, 6f, t => t < 0.5f ? new RawInput { steer = 1f, brake = 1f } : RightAndThrottle);
+            Run("70km/h 3速 Shift0.4秒→と↑", 70f, 3, 6f, t => HeldDriftRight(t));
+            // 続ける: 25°まで振り出したら、→を離して↑だけ / ↑を一瞬離して踏み直す
+            Run("→と↑で25°→ ↑だけ", 70f, 3, 9f, t => RightAndThrottle, 25f, 0f, t => new RawInput { throttle = 1f }, "keep");
+            Run("→と↑で25°から1秒→ ↑を0.3秒離して踏み直す", 70f, 3, 9f, t => RightAndThrottle, 25f, 1f,
+                t => new RawInput { steer = 1f, throttle = t < 0.3f ? 0f : 1f }, "keep");
+            // 切り返し: 右ドリフトしてから ←と↑
+            Run("70km/h →と↑で25°から1秒→ ←と↑", 70f, 3, 8f, t => RightAndThrottle, 25f, 1f, t => new RawInput { steer = -1f, throttle = 1f }, "switch");
+            Run("50km/h →と↑で25°から0.5秒→ ←と↑", 50f, 2, 8f, t => RightAndThrottle, 25f, 0.5f, t => new RawInput { steer = -1f, throttle = 1f }, "switch");
+            spins = spinCount; notStarted = startFails; notKept = keepFails; notSwitched = switchFails;
+            return log.ToString();
+        }
+
+        /// <summary>プレイヤーのセーブと同じくらい使ったタイヤ（後輪2割すり減り・温まっている）。</summary>
+        void UsedTires()
+        {
+            car.simulateTires = true;
+            car.tires[0] = car.tires[1] = new TireState { wear = 0.1f, temperature = 50f };
+            car.tires[2] = car.tires[3] = new TireState { wear = 0.2f, temperature = 68f };
+        }
+
+        [Test]
+        public void ドリフトのしやすさ_キーボード()
+        {
+            string fresh = MeasureDriftFeel(null, out int s1, out int n1, out int k1, out int w1, "70km/h 3速 Shift0.4秒→と↑");
+            Report($"ドリフトのしやすさ（新品タイヤ）: スピン{s1} 始まらない{n1} 続かない{k1} 切り返せない{w1}{fresh}");
+            string used = MeasureDriftFeel(UsedTires, out int s2, out int n2, out int k2, out int w2);
+            Report($"ドリフトのしやすさ（後輪2割すり減り）: スピン{s2} 始まらない{n2} 続かない{k2} 切り返せない{w2}{used}");
+            // 1分ほどドリフトを続けたあとの後輪（熱い・3割近く減っている）。グリップが落ちているので、きっかけ補助は控えめになる
+            string hot = MeasureDriftFeel(() =>
+            {
+                car.simulateTires = true;
+                car.tires[0] = car.tires[1] = new TireState { wear = 0.02f, temperature = 45f };
+                car.tires[2] = car.tires[3] = new TireState { wear = 0.27f, temperature = 115f };
+            }, out int s3, out int n3, out int k3, out int w3);
+            Report($"ドリフトのしやすさ（ドリフトを続けたあと 後輪115℃・27%）: スピン{s3} 始まらない{n3} 続かない{k3} 切り返せない{w3}{hot}");
+
+            // どの操作でもスピンせず、ドリフトが始まり（20°まで1.2秒以内）、2秒以上続き、1.2秒以内に切り返せる
+            Assert.AreEqual(0, s1 + s2, "スピンしない");
+            Assert.AreEqual(0, n1 + n2, "ドリフトが始まる");
+            Assert.AreEqual(0, k1 + k2, "←→を離したり↑を一瞬離したりしても、ドリフトが続く");
+            Assert.AreEqual(0, w1 + w2, "切り返せる");
+        }
+
+        // ---- 車種（M9） ---------------------------------------------------------------
+
+        /// <summary>車をほかの車種に取り替える（素の性能）。</summary>
+        void UseCar(System.Func<CarSpec> create)
+        {
+            Object.DestroyImmediate(car.gameObject);
+            Object.DestroyImmediate(spec);
+            spec = create();
+            car = CarFactory.Create(spec, withVisuals: false);
+            car.externalStepping = true;
+            car.simulateTires = false;
+            car.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            Physics.SyncTransforms();
+        }
+
+        /// <summary>
+        /// 車種ごとの基本の確かめ: 加速・ブレーキ・曲がる力と、キーボード操作でスピンしないか。
+        /// 全部のテストを車種の数だけ回すと時間がかかりすぎるので、要点だけ。
+        /// </summary>
+        string CarBattery(CarModel model, out bool spun, out float accel, out float braking, out float lateralG)
+        {
+            var log = new StringBuilder();
+            TearDown(); SetUp(); UseCar(model.create);
+            float power = Mocer.Garage.CarStats.PeakPower(spec, out float atRpm);
+            accel = ZeroTo100();
+            TearDown(); SetUp(); UseCar(model.create);
+            BrakeFrom100(true, 0f, out braking, out _, out _);
+            TearDown(); SetUp(); UseCar(model.create);
+            lateralG = MeasureMaxLateralG();
+            log.Append($"{model.name}（{spec.drivetrain.LayoutName}・{power:0}PS/{atRpm:0}rpm・{spec.body.mass:0}kg）: 0-100 {accel:0.00}s 制動 {braking:0.0}m 横G {lateralG:0.00}");
+
+            bool anySpin = false;
+            void Check(string name, float kmh, int gear, float seconds, System.Func<float, float, RawInput> inputs)
+            {
+                TearDown(); SetUp(); UseCar(model.create);
+                DriftResult r = Drive(ControlProfile.Keyboard(), kmh, gear, seconds, inputs);
+                log.Append($"\n    {name}: {(r.spun ? "スピン" : $"最大{r.maxAngle:0}° 後半平均{r.meanAngle:0}°")}");
+                if (r.spun) { anySpin = true; log.Append(r.log.Replace("\n", "\n      ")); }
+            }
+            Check("50km/hで→+↑", 50f, 2, 10f, (t, seen) => new RawInput { steer = 1f, throttle = 1f });
+            Check("サイドブレーキ→押しっぱなし", 80f, 2, 10f, (t, seen) => HeldDriftRight(t));
+            Check("停止から→+↑", 0f, 1, 8f, (t, seen) => new RawInput { steer = 1f, throttle = 1f });
+            Check("120km/hでブレーキ後に→", 120f, 4, 7f, (t, seen) => new RawInput { steer = t > 1f ? 1f : 0f, brake = 1f });
+            Check("100km/hで→のみ", 100f, 3, 5f, (t, seen) => new RawInput { steer = 1f });
+            Check("曲がっている途中でブレーキ", 80f, 3, 6f, (t, seen) => new RawInput { steer = 1f, throttle = t < 2f ? 1f : 0f, brake = t >= 2f ? 1f : 0f });
+            spun = anySpin;
+            return log.ToString();
+        }
+
+        [Test]
+        public void 車種_どの車も現実的な性能で_キーボード操作でスピンしない()
+        {
+            var log = new StringBuilder("車種ごとの性能とキーボード操作:");
+            var failures = new System.Collections.Generic.List<string>();
+            foreach (CarModel model in CarCatalog.Models)
+            {
+                if (model.id == CarCatalog.StarterId) continue; // Kaze 200T はほかのテストで確かめている
+                log.Append("\n  " + CarBattery(model, out bool spun, out float accel, out float braking, out float g));
+                if (spun) failures.Add(model.name + " スピン");
+                if (accel < 4f || accel > 11f) failures.Add($"{model.name} 0-100 {accel:0.0}s");
+                if (braking < 28f || braking > 45f) failures.Add($"{model.name} 制動 {braking:0.0}m");
+                if (g < 0.8f || g > 1.15f) failures.Add($"{model.name} 横G {g:0.00}");
+            }
+            Report(log.ToString());
+            Assert.IsEmpty(failures, string.Join(", ", failures));
+        }
+
+        [Test]
+        public void 車種_ドリフトのしやすさと_4WDのサイドブレーキターン()
+        {
+            var log = new StringBuilder("車種ごとのドリフトのしやすさ（キーボード）:");
+            foreach (CarModel model in CarCatalog.Models)
+            {
+                if (model.id == CarCatalog.StarterId) continue;
+                string text = MeasureDriftFeel(() => UseCar(model.create), out int s, out int n, out int k, out int w);
+                log.Append($"\n  {model.name}: スピン{s} 始まらない{n} 続かない{k} 切り返せない{w}{text.Replace("\n", "\n  ")}");
+            }
+            // 4WD: サイドブレーキで後輪を止めて向きを変えられるか（前後をつなぐカップリングが邪魔しないか）
+            TearDown(); SetUp(); UseCar(CarSpecFactory.CreateAWDSedan);
+            LaunchAt(60f, 2, autoShift: true);
+            float maxAngle = 0f;
+            for (float t = 0f; t < 2f; t += Dt)
+            {
+                Step(new DriverCommand { steer = 0.5f, handbrake = t < 0.6f ? 1f : 0f });
+                maxAngle = Mathf.Max(maxAngle, Mathf.Abs(DriftAngle()));
+            }
+            log.Append($"\n  Ikazuchi 4WD サイドブレーキターン（60km/hで0.6秒）: 最大{maxAngle:0}°");
+            Report(log.ToString());
+            Assert.Greater(maxAngle, 25f, "4WDでもサイドブレーキで向きを変えられる");
+        }
+
+        [Test]
+        public void チューン_フルパワーやドリフト仕様でもキーボード操作でスピンしない()
+        {
+            var setups = new (string name, string tire, string[] parts)[]
+            {
+                ("パワーだけ（エンジン・タービンLv3、タイヤはノーマル）", "sport", new[] { "engine3", "turbo3" }),
+                ("ドリフト仕様（パワー＋切れ角・2way・ドリフトタイヤ）", "drift", new[] { "engine3", "turbo3", "steer2", "lsd2", "weight2", "susp1" }),
+                ("グリップ仕様（フルチューン＋セミスリック）", "semislick", new[] { "engine3", "turbo3", "weight3", "susp2", "brake2", "aero2", "lsd1" })
+            };
+            var log = new StringBuilder();
+            var spun = new System.Collections.Generic.List<string>();
+            foreach (var setup in setups)
+            {
+                void Check(string name, float kmh, int gear, float seconds, System.Func<float, float, RawInput> inputs)
+                {
+                    TearDown(); SetUp(); RebuildCar(setup.tire, setup.parts);
+                    DriftResult r = Drive(ControlProfile.Keyboard(), kmh, gear, seconds, inputs);
+                    log.Append($"\n  {setup.name} {name}: {(r.spun ? "スピン" : $"最大{r.maxAngle:0}° 後半平均{r.meanAngle:0}°")}");
+                    if (r.spun) spun.Add(setup.name + " " + name);
+                }
+                Check("50km/hで→+↑", 50f, 2, 10f, (t, seen) => new RawInput { steer = 1f, throttle = 1f });
+                Check("サイドブレーキ→押しっぱなし", 80f, 2, 10f, (t, seen) => HeldDriftRight(t));
+                Check("停止から→+↑", 0f, 1, 8f, (t, seen) => new RawInput { steer = 1f, throttle = 1f });
+                Check("120km/hでブレーキ後に→", 120f, 4, 7f, (t, seen) => new RawInput { steer = t > 1f ? 1f : 0f, brake = 1f });
+            }
+            Report("チューンした車のキーボード操作:" + log);
+            Assert.IsEmpty(spun, "スピンした条件: " + string.Join(", ", spun));
+        }
+
+        [Test]
+        public void タイヤ購入_お金があれば新品になり_足りなければ買えない()
+        {
+            car.simulateTires = true;
+            for (int i = 0; i < 4; i++) car.tires[i] = new TireState { wear = 0.7f, temperature = 90f };
+            var rich = new Mocer.Save.PlayerProfile { money = 20000 };
+            Assert.IsTrue(Mocer.Save.TireShop.TryBuy(car, rich));
+            Assert.AreEqual(20000 - Mocer.Garage.PartCatalog.FindTire(rich.tireCompound).price, rich.money);
+            Assert.AreEqual(0f, car.tires[2].wear, "新品になる");
+            Assert.AreEqual(4, rich.tires.Count, "セーブデータにもタイヤの状態が書かれる");
+
+            for (int i = 0; i < 4; i++) car.tires[i] = new TireState { wear = 0.7f, temperature = 90f };
+            var poor = new Mocer.Save.PlayerProfile { money = 10000 };
+            Assert.IsFalse(Mocer.Save.TireShop.TryBuy(car, poor));
+            Assert.AreEqual(10000, poor.money, "お金は減らない");
+            Assert.AreEqual(0.7f, car.tires[2].wear, 1e-5f, "タイヤも変わらない");
+        }
+
+        [Test]
+        public void ドリフト採点_キーボードで振り出して押しっぱなしのドリフトで点が入る()
+        {
+            // サイドブレーキで振り出して→と↑を15秒押しっぱなし（テスト広場と同じ平らな地面）
+            var scorer = new DriftScorer();
+            long banked = 0;
+            DriftResult r = Drive(ControlProfile.Keyboard(), 80f, 2, 15f, (t, seen) =>
+            {
+                DriftEvent e = scorer.Update(Dt, car.BodySlipAngleDeg, car.SpeedKmh, false, false);
+                if (e == DriftEvent.ChainBanked) banked++;
+                return HeldDriftRight(t);
+            });
+            scorer.Finish();
+            Report($"ドリフト採点: 15秒の押しっぱなしドリフトで {scorer.Total:N0}点（最大の連続 {scorer.BestChain:N0}点、途中で確定{banked}回） 平均角{r.meanAngle:0}° 平均速度{r.meanSpeed:0}km/h");
+            Assert.Greater(scorer.Total, 10000, "しっかり点が入る");
+        }
+
+        [Test]
+        public void 消耗_新品に交換すると元に戻る()
+        {
+            car.simulateTires = true;
+            for (int i = 0; i < 4; i++) car.tires[i] = new TireState { wear = 0.9f, temperature = 120f };
+            car.FitNewTires();
+            foreach (TireState t in car.tires)
+            {
+                Assert.AreEqual(0f, t.wear);
+                Assert.AreEqual(car.startTireTemperature, t.temperature);
+            }
+        }
+
+        [Test]
+        public void ゲームパッド_スティックとアクセルを保ってドリフトを維持できる()
+        {
+            // サイドブレーキで振り出したあと、スティックを少し倒したまま、アクセルを8割で保つ
+            DriftResult r = Drive(ControlProfile.Gamepad(), 80f, 2, 12f, (t, seen) =>
+            {
+                if (t < 0.5f) return new RawInput { steer = 1f, handbrake = t > 0.25f ? 1f : 0f };
+                return new RawInput { steer = 0.6f, throttle = 0.8f };
+            });
+            Report("ゲームパッド スティック0.6+アクセル0.8を保持: " + Summary(r) + r.log);
+            Assert.IsFalse(r.spun);
+            Assert.Greater(r.longest, 6f, "ドリフトが6秒以上続く");
+            Assert.That(r.meanAngle, Is.InRange(20f, 45f), "ドリフト角");
+        }
+
+        [Test]
+        public void ゲームパッド_高速でスティックを倒しきってもスピンしない()
+        {
+            DriftResult r = Drive(ControlProfile.Gamepad(), 100f, 3, 4f, (t, seen) => new RawInput { steer = 1f });
+            Report("ゲームパッド 100km/hでスティック全倒し: " + Summary(r) + r.log);
+            Assert.IsFalse(r.spun);
+        }
+    }
+}
