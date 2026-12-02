@@ -40,6 +40,11 @@ namespace Mocer.Audio
         /// <summary>気筒数（爆発の回数が変わり、音の高さが変わる）。</summary>
         public int cylinders = 4;
 
+        /// <summary>スキール音の高さの倍率（1=標準。大きいほど高い音）。</summary>
+        public float squealPitch = 1f;
+        /// <summary>スキール音の中の「キュー」という鳴きの強さ（1=標準。0なら、こすれる音だけ）。</summary>
+        public float squealTone = 1f;
+
         // ---- 音の処理の中だけで使う値 ----
         float rpmS = 900f, loadS, boostS, squealS, hissS, windS, volumeS, panS;
         double phase;          // クランク1回転を 0〜1 とした位置
@@ -49,7 +54,9 @@ namespace Mocer.Audio
         volatile float impactRequest;
         float impact;          // 衝突音の残り
         float windLp, impactLp, hissLp;
-        float bp1Low, bp1Band; // スキール用の帯域フィルター
+        // スキール用: 帯域フィルター2つ、ザラつき（揺れ）、高さの揺れ、低い「ゴォー」
+        float sqLow1, sqBand1, sqLow2, sqBand2;
+        float gritLp1, gritLp2, jitterLp, roarLp1, roarLp2;
         uint noiseState = 0x9E3779B9u;
 
         /// <summary>音の処理が何サンプル作ったか（テスト用）。</summary>
@@ -93,6 +100,10 @@ namespace Mocer.Audio
             float windA = 1f - (float)Math.Exp(-dt * 2f * Math.PI * 400.0);
             float impactA = 1f - (float)Math.Exp(-dt * 2f * Math.PI * 300.0);
             float hissA = 1f - (float)Math.Exp(-dt * 2f * Math.PI * 2500.0);
+            float gritA = 1f - (float)Math.Exp(-dt * 2f * Math.PI * 38.0);    // ザラつきの揺れ（毎秒40回くらい）
+            float jitterA = 1f - (float)Math.Exp(-dt * 2f * Math.PI * 14.0);  // 鳴きの高さの細かい揺れ
+            float roarHiA = 1f - (float)Math.Exp(-dt * 2f * Math.PI * 380.0); // 「ゴォー」の上の端
+            float roarLoA = 1f - (float)Math.Exp(-dt * 2f * Math.PI * 90.0);  // 「ゴォー」の下の端
 
             for (int i = 0; i < frames; i++)
             {
@@ -142,18 +153,45 @@ namespace Mocer.Audio
                     }
                 }
 
-                // ---- スキール（ノイズを 900Hz 付近だけ通し、少し揺らした音を足す）----
+                // ---- スキール（タイヤが滑る音）----
+                // 澄んだ「ピー」という単音にすると甲高く聞こえるので、次の3つを重ねて、ザラついた「ギャー」にする。
+                //  1. ノイズを、鳴きの高さとその約2倍の高さのまわりで、やや広めに通す（こすれる音の本体）
+                //  2. 高さが細かく揺れる、少しひずんだ鳴き（「キュー」の芯。控えめ）
+                //  3. 深いドリフトで、タイヤが路面を削る低い「ゴォー」
+                // 全体を、ゴムが路面に「くっついては離れる」ことで生まれる細かい揺れで、ザラつかせる。
+                // 軽く滑るときは高め（キュー）、深いドリフトでは低め（ギャー）にする
                 if (squealS > 0.001f)
                 {
-                    float f = 2f * (float)Math.Sin(Math.PI * 900.0 / SampleRate);
-                    float q = 0.06f;
-                    bp1Low += f * bp1Band;
-                    float high = noise - bp1Low - q * bp1Band;
-                    bp1Band += f * high;
-                    squealPhase += (950.0 + 120.0 * Math.Sin(phase * 0.37)) * dt;
+                    float s = squealS;
+                    float baseHz = (700f - 270f * s) * Math.Max(0.3f, squealPitch);
+
+                    gritLp1 += (noise - gritLp1) * gritA;
+                    gritLp2 += (gritLp1 - gritLp2) * gritA;
+                    float grit = Clamp(1f + 40f * gritLp2, 0.15f, 1.9f);
+
+                    float f1 = 2f * (float)Math.Sin(Math.PI * Math.Min(baseHz, SampleRate * 0.2f) / SampleRate);
+                    sqLow1 += f1 * sqBand1;
+                    sqBand1 += f1 * (noise - sqLow1 - 0.35f * sqBand1);
+                    float f2 = 2f * (float)Math.Sin(Math.PI * Math.Min(baseHz * 2.2f, SampleRate * 0.2f) / SampleRate);
+                    sqLow2 += f2 * sqBand2;
+                    sqBand2 += f2 * (noise - sqLow2 - 0.5f * sqBand2);
+
+                    jitterLp += (noise - jitterLp) * jitterA;
+                    squealPhase += baseHz * (1f + 3f * jitterLp) * dt;
                     if (squealPhase > 1e6) squealPhase -= Math.Floor(squealPhase);
-                    float tone = (float)Math.Sin(squealPhase * 2.0 * Math.PI);
-                    sample += squealS * (0.06f * Clamp(bp1Band, -4f, 4f) + 0.12f * tone);
+                    float tone = (float)Math.Tanh(2.5 * Math.Sin(squealPhase * 2.0 * Math.PI)) * 0.8f;
+
+                    roarLp1 += (noise - roarLp1) * roarHiA;
+                    roarLp2 += (noise - roarLp2) * roarLoA;
+                    float roar = roarLp1 - roarLp2;
+
+                    // 音量は、作り直す前の音と同じくらいに合わせてある（「うるさくはない」と言われていたため）。
+                    // ノイズを絞った音は、高い音ほど通る量が増えて大きくなるので、高さの倍率の平方根で割って、
+                    // squealPitch を変えても大きさが変わらないようにする
+                    float bandGain = 1f / (float)Math.Sqrt(Math.Max(0.3f, squealPitch));
+                    float toneGain = 0.05f * Math.Max(0f, squealTone) * (1f - 0.5f * s);
+                    sample += s * grit * (bandGain * (0.32f * Clamp(sqBand1, -4f, 4f) + 0.145f * Clamp(sqBand2, -4f, 4f)) + toneGain * tone)
+                              + 0.32f * s * s * roar;
                 }
 
                 // ---- 濡れた路面のシャー音 ----

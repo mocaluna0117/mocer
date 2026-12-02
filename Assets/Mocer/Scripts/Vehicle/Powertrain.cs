@@ -44,6 +44,23 @@ namespace Mocer.Vehicle
         /// <summary>サイドブレーキを引いたとき自動でクラッチを切るか（エンスト防止の補助）。</summary>
         public bool HandbrakeCutsClutch = true;
 
+        /// <summary>
+        /// ATモードで、ブレーキを強く踏んでいる間は早めにシフトダウンして、エンジンの回転を高めに保つか。
+        /// 上手な人がブレーキしながら行う「ヒール・アンド・トウ」の代わり（スポーツ用のATも同じことをする）。
+        /// 回転が下がったまま（ターボが効かない回転のまま）コーナーに入ると、アクセルを踏んでも力が出るまで時間がかかり、
+        /// ブレーキで減速したあとのドリフト（ブレーキングドリフト）のきっかけが作れないため。
+        /// </summary>
+        public bool BrakeDownshift = true;
+
+        /// <summary>いまのブレーキの踏み具合 0〜1（車体側が毎ステップ書き込む。ブレーキ中のシフトダウンの判断に使う）。</summary>
+        public float BrakeInput;
+
+        /// <summary>
+        /// ブレーキ中のシフトダウンで、落としたあとの回転がこれ以下なら1段下げる [rpm]。
+        /// 「シフトアップする回転 − この値」を上限にする（車ごとに回せる回転が違うため）。
+        /// </summary>
+        public const float BrakeDownshiftMargin = 1000f;
+
         /// <summary>クラッチのつながり具合 0〜1（表示用）。</summary>
         public float ClutchEngagement { get; private set; }
 
@@ -65,6 +82,7 @@ namespace Mocer.Vehicle
         float shiftTimer;       // 変速の残り時間
         int pendingGear;        // 変速後に入るギア
         float shiftCooldown;    // 連続変速を防ぐ待ち時間
+        bool revMatchShift;     // いまの変速が「ブレーキ中のシフトダウン」で、回転合わせの空ぶかしをするか
 
         public Powertrain(CarSpec spec)
         {
@@ -105,6 +123,7 @@ namespace Mocer.Vehicle
             pendingGear = targetGear;
             shiftTimer = spec.gearbox.shiftTime;
             shiftCooldown = spec.gearbox.shiftTime + 0.35f;
+            revMatchShift = false; // 回転合わせは、ブレーキ中のシフトダウンのときだけ（UpdateShifting で立てる）
         }
 
         /// <summary>待ち時間なしでギアを入れる（リセット時やテスト用）。</summary>
@@ -113,6 +132,7 @@ namespace Mocer.Vehicle
             Gear = Mathf.Clamp(gear, -1, GearCount);
             pendingGear = Gear;
             shiftTimer = 0f;
+            revMatchShift = false;
         }
 
         public void ResetEngine()
@@ -227,6 +247,20 @@ namespace Mocer.Vehicle
             for (int i = 0; i < n; i++) if (wheels[i].driven) { drivenCount++; shareTotal += wheels[i].driveShare; }
             if (drivenCount > 0 && shareTotal <= 0f)
                 for (int i = 0; i < n; i++) if (wheels[i].driven) wheels[i].driveShare = 1f / drivenCount;
+
+            // ATの「ブレーキ中のシフトダウン」では、クラッチが切れている間に、新しいギアで回るはずの回転まで
+            // 自動で空ぶかしする（回転合わせ）。合わせないと、つながった瞬間に急なエンジンブレーキがかかり、後輪がロックしかける。
+            // ふつうのシフトダウン（キックダウンなど）では、これまでどおり空ぶかししない
+            // （すべてのシフトダウンでやると、車の速さの落ち方が変わり、手応えが変わってしまうため）。
+            // MTでは自分で操作する前提なので、何もしない
+            if (revMatchShift && AutoShift && IsShifting && pendingGear > 0 && Gear > 0 && pendingGear < Gear)
+            {
+                float carrier = 0f;
+                for (int i = 0; i < n; i++)
+                    if (wheels[i].driveShare > 0f) carrier += wheels[i].driveShare * wheels[i].omega;
+                float matched = Mathf.Abs(carrier * TotalRatio(pendingGear));
+                engineThrottle = Mathf.Clamp01((matched - EngineOmega) / (matched * 0.08f + 1f));
+            }
             for (int i = 0; i < n; i++)
             {
                 wheels[i].stepDt = dt;
@@ -474,6 +508,7 @@ namespace Mocer.Vehicle
             {
                 float safeRpm = g.upshiftRpm - 900f; // シフトダウン後にこれ以下なら回りすぎない
                 int target = Gear;
+                bool brakeShift = false;
 
                 if (roadSpeed < 2f)
                 {
@@ -486,12 +521,24 @@ namespace Mocer.Vehicle
                     float kickdownRpm = Mathf.Min(safeRpm, 5000f);
                     while (target > 1 && roadRpmPerRatio * TotalRatio(target - 1) < kickdownRpm) target--;
                 }
+                else if (BrakeDownshift && BrakeInput > 0.3f && throttle < 0.1f
+                         && roadRpmPerRatio * TotalRatio(Gear - 1) < g.upshiftRpm - BrakeDownshiftMargin)
+                {
+                    // ブレーキ中は、1段下げても回りすぎない速さまで落ちたら、すぐに1段下げる（回転を合わせて落とす）。
+                    // こうしておくと、コーナーの入口でアクセルを踏んだとき、すぐに力が出る
+                    target = Gear - 1;
+                    brakeShift = true;
+                }
                 else if (!HoldGear && currentRpm < g.downshiftRpm && roadRpmPerRatio * TotalRatio(Gear - 1) < safeRpm)
                 {
                     target = Gear - 1; // 回転が落ちたら1段下げる
                 }
 
-                if (target != Gear) BeginShift(target);
+                if (target != Gear)
+                {
+                    BeginShift(target);
+                    revMatchShift = brakeShift;
+                }
             }
         }
     }

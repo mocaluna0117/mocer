@@ -1258,6 +1258,119 @@ namespace Mocer.Tests
             Assert.AreEqual(0, w1 + w2, "切り返せる");
         }
 
+        // ---- ブレーキングドリフト ---------------------------------------------------------
+
+        /// <summary>ブレーキングドリフトを1回試した結果。時間は、アクセルを踏み始めた時点から数える。</summary>
+        struct BrakeDriftResult
+        {
+            public float startAfter;      // アクセルを踏んでからドリフト角が20°に届くまで [秒]（-1 = 届かない）
+            public float longest;         // 15°以上のドリフトが続いた最長の時間 [秒]
+            public float maxAngle;        // 最大のドリフト角 [度]
+            public float turned;          // ↓を離してから車の向きが変わった量 [度]（ヘアピンなら150°前後が要る）
+            public float turnedIn2s;      // ↓を離してから2秒で、車の向きが変わった量 [度]
+            public float speedAtThrottle; // アクセルを踏み始めたときの速さ [km/h]
+            public int gearAtThrottle;
+            public float rpmAtThrottle;
+            public bool spun;
+            public string log;
+        }
+
+        /// <summary>
+        /// キーボードでのブレーキングドリフトを再現する。
+        /// entryKmh で直進 → ↓ で turnKmh まで減速 → ↓ を押したまま → を trail 秒（ブレーキを残して切り込む）
+        /// → ↓ を離して → と ↑ を押し続ける。
+        /// </summary>
+        BrakeDriftResult TryBrakingDrift(float entryKmh, int gear, float turnKmh, float trail, float window = 4f)
+        {
+            var b = new BrakeDriftResult { startAfter = -1f };
+            int phase = 0;
+            float phaseAt = 0f, run = 0f, lastYaw = 0f, turned = 0f;
+            DriftResult r = Drive(ControlProfile.Keyboard(), entryKmh, gear, 14f, (t, seen) =>
+            {
+                float a = DriftAngle();
+                // 速さは車体の動きから直接読む（car.SpeedKmh は物理を1ステップ進めるまで更新されず、最初の一瞬は 0 のため）
+                float kmh = car.Body.linearVelocity.magnitude * 3.6f;
+                if (phase == 0 && kmh <= turnKmh) { phase = 1; phaseAt = t; }
+                if (phase == 1 && t - phaseAt >= trail)
+                {
+                    phase = 2; phaseAt = t; lastYaw = YawDeg;
+                    b.speedAtThrottle = kmh;
+                    b.gearAtThrottle = car.Powertrain.Gear;
+                    b.rpmAtThrottle = car.Powertrain.EngineRpm;
+                }
+                if (phase == 2)
+                {
+                    float since = t - phaseAt;
+                    if (since <= window)
+                    {
+                        turned += Mathf.Abs(Mathf.DeltaAngle(lastYaw, YawDeg));
+                        if (since <= 2f) b.turnedIn2s = turned;
+                        if (b.startAfter < 0f && a >= 20f) b.startAfter = since;
+                        run = a >= 15f ? run + Dt : 0f;
+                        b.longest = Mathf.Max(b.longest, run);
+                        b.maxAngle = Mathf.Max(b.maxAngle, a);
+                    }
+                    lastYaw = YawDeg;
+                    if (since > window) return default; // 計測が終わったら手を離す
+                    return new RawInput { steer = 1f, throttle = 1f };
+                }
+                return new RawInput { steer = phase == 1 ? 1f : 0f, brake = 1f };
+            });
+            b.turned = turned;
+            b.spun = r.spun;
+            b.log = r.log;
+            return b;
+        }
+
+        /// <summary>ブレーキングドリフトをいくつかの速さ・やり方で試して、結果を1行ずつ返す。</summary>
+        string MeasureBrakingDrift(System.Action prepare, out int spins, out int notStarted, out int notKept, string logRun = null)
+        {
+            var log = new StringBuilder();
+            int spinCount = 0, startFails = 0, keepFails = 0;
+            void Run(string name, float entry, int gear, float turnKmh, float trail)
+            {
+                TearDown(); SetUp(); prepare?.Invoke();
+                driveLogEvery = 10;
+                BrakeDriftResult b = TryBrakingDrift(entry, gear, turnKmh, trail);
+                driveLogEvery = 50;
+                string text = b.spun ? "スピン"
+                    : (b.startAfter >= 0f ? $"{b.startAfter:0.00}秒で20°" : $"始まらない(最大{b.maxAngle:0}°)")
+                      + $" 最長{b.longest:0.0}秒 最大{b.maxAngle:0}° 向きの変化 2秒で{b.turnedIn2s:0}° 4秒で{b.turned:0}°";
+                log.Append($"\n  {name}: {text}（↑を踏んだとき {b.speedAtThrottle:0}km/h {b.gearAtThrottle}速 {b.rpmAtThrottle:0}rpm）");
+                if (name == logRun) log.Append(b.log);
+                if (b.spun) { spinCount++; return; }
+                // 遅い速さ（20km/h台・1速）からは、平らな所で→と↑を押したとき（1.2秒）より少し時間がかかるので、1.5秒まで
+                if (b.startAfter < 0f || b.startAfter > 1.5f) startFails++;
+                else if (b.longest < 1.5f) keepFails++;
+            }
+            Run("100→50km/h ↓のあと →と↑", 100f, 3, 50f, 0f);
+            Run("100→50km/h ↓と→0.3秒 →と↑", 100f, 3, 50f, 0.3f);
+            Run("100→40km/h ↓と→0.5秒 →と↑", 100f, 3, 40f, 0.5f);
+            Run("80→35km/h ↓と→0.3秒 →と↑", 80f, 3, 35f, 0.3f);
+            Run("120→60km/h ↓と→0.3秒 →と↑", 120f, 4, 60f, 0.3f);
+            Run("90→45km/h ↓と→0.6秒 →と↑", 90f, 3, 45f, 0.6f);
+            spins = spinCount; notStarted = startFails; notKept = keepFails;
+            return log.ToString();
+        }
+
+        /// <summary>
+        /// ヘアピンのように、ブレーキでしっかり減速してから曲がるキーと↑でドリフトに入れるか（2026-12-02 のユーザーの声）。
+        /// 直す前は、遅いコーナー（20km/h台）で 20° になるまで 2〜2.8 秒かかり、ドリフトも 1.3〜1.7 秒で終わっていた。
+        /// </summary>
+        [Test]
+        public void ブレーキングドリフト_キーボード()
+        {
+            string fresh = MeasureBrakingDrift(null, out int s1, out int n1, out int k1);
+            Report($"ブレーキングドリフト（新品タイヤ）: スピン{s1} 始まらない{n1} 続かない{k1}{fresh}");
+            string used = MeasureBrakingDrift(UsedTires, out int s2, out int n2, out int k2);
+            Report($"ブレーキングドリフト（後輪2割すり減り）: スピン{s2} 始まらない{n2} 続かない{k2}{used}");
+
+            // どの速さ・やり方でも、スピンせず、↑を踏んでから1.5秒以内に20°になり、1.5秒以上続く
+            Assert.AreEqual(0, s1 + s2, "スピンしない");
+            Assert.AreEqual(0, n1 + n2, "ドリフトが始まる");
+            Assert.AreEqual(0, k1 + k2, "ドリフトが続く");
+        }
+
         // ---- 車種（M9） ---------------------------------------------------------------
 
         /// <summary>車をほかの車種に取り替える（素の性能）。</summary>

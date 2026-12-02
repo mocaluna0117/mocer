@@ -22,7 +22,7 @@ namespace Mocer.Controls
     public class ControlProfile
     {
         /// <summary>設定の版。補正の初期値を見直したら上げる（古いシーンに保存された設定を、新しい初期値に置き換えるため）。</summary>
-        public const int CurrentVersion = 2;
+        public const int CurrentVersion = 3; // 3: ブレーキングドリフトの補助（brakeDriftMinKmh など）を足した
 
         [Tooltip("設定の版（自動で管理。古い版の設定は、ゲーム開始時に新しい初期値へ置き換わる）")]
         public int version;
@@ -68,6 +68,16 @@ namespace Mocer.Controls
 
         [Tooltip("自動で引くサイドブレーキの長さ [秒]")]
         public float driftStartPulse = 0.2f;
+
+        [Tooltip("きっかけ補助を使い始める速さ [km/h]（ふだん）。遅いと引かなくても回りやすく、回りすぎを防ぐため")]
+        public float driftStartMinKmh = 45f;
+
+        [Tooltip("ブレーキで減速した直後（ブレーキングドリフト）に、きっかけ補助を使い始める速さ [km/h]。\n" +
+                 "ブレーキで減速した直後は、ヘアピンのような遅いコーナーでもお尻を出すきっかけが要るため、低い速さから使う")]
+        public float brakeDriftMinKmh = 32f;
+
+        [Tooltip("ブレーキを離してから、この時間 [秒] のうちは「ブレーキで減速した直後」とみなす")]
+        public float brakeDriftWindow = 1f;
         /// <summary>ゲームパッド向けの初期設定。</summary>
         public static ControlProfile Gamepad()
         {
@@ -126,7 +136,8 @@ namespace Mocer.Controls
         float steerAngleDeg;
         float throttle, brake;
         float lastDrift, driftRate;
-        float intentTime, pulseLeft, startCooldown, sinceDrift = 99f;
+        float intentTime, pulseLeft, startCooldown, sinceDrift = 99f, sinceBrake = 99f;
+        bool launching = true; // 止まりかけてから、まだ速度が出ていない（発進中）か
 
         /// <summary>ドリフトのきっかけ補助がサイドブレーキを引いているか（表示用）。</summary>
         public bool DriftStartActive => pulseLeft > 0f;
@@ -149,7 +160,8 @@ namespace Mocer.Controls
             throttle = brake = 0f;
             lastDrift = driftRate = 0f;
             intentTime = pulseLeft = startCooldown = 0f;
-            sinceDrift = 99f;
+            sinceDrift = sinceBrake = 99f;
+            launching = true;
             SpinGuardCut = 0f;
             TractionCut = 0f;
         }
@@ -178,17 +190,24 @@ namespace Mocer.Controls
             float lateralG = vehicle.LocalAccelG.x; // 右へ曲がっているときは+
             // ドリフトが終わった直後（同じコーナーの中）にもう一度引くと、回りすぎて壁に当たりやすいので、少し間をあける
             sinceDrift = Mathf.Abs(vehicle.BodySlipAngleDeg) > 12f && speed > 5f ? 0f : sinceDrift + dt;
+            // ブレーキで減速した直後か（ブレーキングドリフト）。そのときは、ヘアピンのような遅いコーナーでも使う
+            sinceBrake = raw.brake > 0.5f ? 0f : sinceBrake + dt;
+            bool afterBraking = sinceBrake < profile.brakeDriftWindow;
+            float minKmh = afterBraking ? Mathf.Min(profile.brakeDriftMinKmh, profile.driftStartMinKmh) : profile.driftStartMinKmh;
             bool wantsDrift = profile.driftStart && Mathf.Abs(raw.steer) > 0.9f && raw.throttle > 0.9f && raw.brake < 0.1f
-                              && speed > 45f / 3.6f && speed < 110f / 3.6f // 遅いと（きついヘアピンなど）引かなくても回るので、回りすぎを防ぐ
+                              && speed > minKmh / 3.6f && speed < 110f / 3.6f
                               && sinceDrift > 1.5f
                               && LowGrip < 0.2f   // 雨・すり減ったタイヤ・熱ダレのときは使わない（立て直せずスピンしやすいため）
-                              && lateralG * Mathf.Sign(raw.steer) > 0.45f;
+                              // 曲がり始めているか（ブレーキの直後は切り始めたばかりで横Gがまだ小さいので、低めで判断する）
+                              && lateralG * Mathf.Sign(raw.steer) > (afterBraking ? 0.3f : 0.45f);
             intentTime = wantsDrift ? intentTime + dt : 0f;
             SinceDriftStart += dt;
             if (intentTime > 0.15f && startCooldown <= 0f)
             {
                 SinceDriftStart = 0f;
-                pulseLeft = profile.driftStartPulse;
+                // 遅いほど短く引く（遅いと少しのきっかけで大きく回るため）
+                float slow = Mathf.InverseLerp(profile.driftStartMinKmh, minKmh, speed * 3.6f);
+                pulseLeft = profile.driftStartPulse * Mathf.Lerp(1f, 0.6f, slow);
                 startCooldown = 2f;
                 intentTime = 0f;
             }
@@ -230,8 +249,12 @@ namespace Mocer.Controls
 
             // ---- 発進・低速の空転抑制 ----
             // 止まった状態からアクセル全開にすると後輪が激しく空転し、少しでもハンドルを切っているとその場で回ってしまう。
-            // 低速のあいだだけ、空転しすぎたらアクセルを戻す。速度が出たら効かせない（ドリフトの邪魔をしないため）。
-            float lowSpeed = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(6f, 14f, speed));
+            // 発進して速度が出るまで（約50km/hまで）のあいだだけ、空転しすぎたらアクセルを戻す。
+            // 走ってきてブレーキで減速したとき（ヘアピンなど）は「発進」ではないので効かせない。
+            // 効かせると、ヘアピンの出口でアクセルを踏んでも後輪が滑らず、ドリフトが始まらない（ブレーキングドリフトができない）
+            if (speed < 3f) launching = true;
+            else if (speed > 14f) launching = false;
+            float lowSpeed = launching ? 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(6f, 14f, speed)) : 0f;
             float targetCut = profile.launchTraction * lowSpeed * Mathf.Clamp01((rearSlip - 0.2f) / 0.4f);
             // 急に戻すとガクガクするので、戻すのは速く・踏み直すのはゆっくり
             TractionCut = Mathf.MoveTowards(TractionCut, targetCut, (targetCut > TractionCut ? 12f : 4f) * dt);

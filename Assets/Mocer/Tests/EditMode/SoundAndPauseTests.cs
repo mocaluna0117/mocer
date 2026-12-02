@@ -135,6 +135,142 @@ namespace Mocer.Tests
             }
         }
 
+        // ---- スキール音（タイヤが滑る音）の聞こえ方 ----
+
+        /// <summary>
+        /// 音の中身を、高さごとの強さに分けて調べる（Goertzel 法で 60Hz〜6kHz を細かく測る）。
+        /// centroid = 音の重心の高さ [Hz]（大きいほど甲高く聞こえる）、
+        /// peakiness = いちばん強い高さが平均の何倍か（大きいほど「ピー」という澄んだ単音に近い）。
+        /// </summary>
+        static void Spectrum(float[] mono, out float centroid, out float peakiness, out float peakHz)
+        {
+            const int N = 4096;
+            int windows = 0;
+            int bins = 0;
+            for (float f = 60f; f <= 6000f; f *= 1.03f) bins++;
+            var power = new double[bins];
+            var freqs = new float[bins];
+            for (int start = 0; start + N <= mono.Length; start += N)
+            {
+                int b = 0;
+                for (float f = 60f; f <= 6000f; f *= 1.03f, b++)
+                {
+                    freqs[b] = f;
+                    double w = 2.0 * System.Math.PI * f / Rate, c = 2.0 * System.Math.Cos(w), s1 = 0, s2 = 0;
+                    for (int i = 0; i < N; i++)
+                    {
+                        // 窓（端をなめらかに 0 にする）をかけて、区切りの影響を減らす
+                        double x = mono[start + i] * (0.5 - 0.5 * System.Math.Cos(2.0 * System.Math.PI * i / (N - 1)));
+                        double s0 = x + c * s1 - s2;
+                        s2 = s1; s1 = s0;
+                    }
+                    power[b] += s1 * s1 + s2 * s2 - c * s1 * s2;
+                }
+                windows++;
+            }
+            double sum = 0, weighted = 0, max = 0;
+            peakHz = 0f;
+            for (int b = 0; b < bins; b++)
+            {
+                // 高さは対数で等間隔（3%ずつ）に測っている。重心は、その点ごとの強さで重みを付けた平均（前と後を比べるための目安）
+                double p = power[b] / System.Math.Max(1, windows);
+                sum += p; weighted += p * freqs[b];
+                if (p > max) { max = p; peakHz = freqs[b]; }
+            }
+            centroid = sum > 0 ? (float)(weighted / sum) : 0f;
+            peakiness = sum > 0 ? (float)(max / (sum / bins)) : 0f;
+        }
+
+        static float[] Mono(float[] stereo)
+        {
+            var m = new float[stereo.Length / 2];
+            for (int i = 0; i < m.Length; i++) m[i] = 0.5f * (stereo[2 * i] + stereo[2 * i + 1]);
+            return m;
+        }
+
+        /// <summary>16ビットの WAV ファイルに書き出す（ユーザーに聞いてもらうため。ここで音は鳴らさない）。</summary>
+        static void WriteWav(string path, float[] stereo)
+        {
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
+            using var w = new System.IO.BinaryWriter(System.IO.File.Create(path));
+            int bytes = stereo.Length * 2;
+            w.Write(System.Text.Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + bytes);
+            w.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt ")); w.Write(16); w.Write((short)1); w.Write((short)2);
+            w.Write(Rate); w.Write(Rate * 4); w.Write((short)4); w.Write((short)16);
+            w.Write(System.Text.Encoding.ASCII.GetBytes("data")); w.Write(bytes);
+            foreach (float v in stereo) w.Write((short)Mathf.RoundToInt(Mathf.Clamp(v, -1f, 1f) * 32767f));
+        }
+
+        /// <summary>
+        /// ドリフトの場面の音を作る: 加速（滑りなし）→ コーナーで軽く鳴く → 深いドリフト → 抜ける。
+        /// withEngine が false なら、タイヤの音だけ。
+        /// </summary>
+        static float[] DriftScene(bool withEngine, float pitch = 1f, float tone = 1f)
+        {
+            var s = new CarSoundSynth(Rate) { turbo = true, volume = 0.8f, rpm = withEngine ? 4500f : 0f, squealPitch = pitch, squealTone = tone };
+            var all = new System.Collections.Generic.List<float>();
+            const float step = 0.05f;
+            for (float t = 0f; t < 7f; t += step)
+            {
+                float squeal = t < 1f ? 0f
+                    : t < 2f ? 0.3f                                   // グリップの限界で軽く鳴く
+                    : t < 2.4f ? Mathf.Lerp(0.3f, 1f, (t - 2f) / 0.4f)  // 振り出す
+                    : t < 5.5f ? 0.85f + 0.15f * Mathf.Sin(t * 3f)      // 深いドリフト（強さが少し揺れる）
+                    : Mathf.Lerp(0.85f, 0f, Mathf.Clamp01((t - 5.5f) / 0.5f));
+                s.squeal = squeal;
+                if (withEngine)
+                {
+                    s.rpm = t < 2f ? 4500f + 900f * t : 6400f + 300f * Mathf.Sin(t * 5f);
+                    s.load = t < 6f ? 1f : 0.1f;
+                    s.boost = t < 6f ? 0.9f : 0.3f;
+                    s.wind = 0.25f;
+                }
+                all.AddRange(Render(s, step));
+            }
+            return all.ToArray();
+        }
+
+        /// <summary>スキール音を測る。深いドリフトの重心の高さ・単音っぽさ・音量を返す。</summary>
+        static void MeasureSqueal(float[] tires, string label, out float deepCentroid, out float deepPeak, out float rms)
+        {
+            // 深いドリフトの部分（3〜5秒）と、軽く鳴く部分（1.2〜1.9秒）を測る
+            float[] mono = Mono(tires);
+            float[] deep = new float[Rate * 2], light = new float[(int)(Rate * 0.7f)];
+            System.Array.Copy(mono, Rate * 3, deep, 0, deep.Length);
+            System.Array.Copy(mono, (int)(Rate * 1.2f), light, 0, light.Length);
+            Spectrum(deep, out deepCentroid, out deepPeak, out float deepPeakHz);
+            Spectrum(light, out float lightCentroid, out float lightPeak, out float lightPeakHz);
+            rms = 0f;
+            foreach (float v in deep) rms += v * v;
+            rms = Mathf.Sqrt(rms / deep.Length);
+            Debug.Log($"[SOUND] スキール（{label}）: 深いドリフト 重心{deepCentroid:0}Hz いちばん強い{deepPeakHz:0}Hz 単音っぽさ{deepPeak:0.0} 音量(RMS){rms:0.000} / " +
+                      $"軽く鳴く 重心{lightCentroid:0}Hz いちばん強い{lightPeakHz:0}Hz 単音っぽさ{lightPeak:0.0}");
+        }
+
+        [Test]
+        public void ドリフトの音_甲高い単音ではなく_ザラついた音になる()
+        {
+            // 聞き比べ用に、標準と、高さ・鳴きの強さを変えた案を WAV に書き出す（ここで音は鳴らさない）
+            string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Logs", "sound"));
+            (string name, float pitch, float tone)[] variants = { ("A_standard", 1f, 1f), ("B_higher", 1.3f, 1.6f), ("C_lower", 0.8f, 0.5f) };
+            float stdCentroid = 0f, stdPeak = 0f, stdRms = 0f;
+            foreach (var v in variants)
+            {
+                float[] tires = DriftScene(false, v.pitch, v.tone);
+                WriteWav(System.IO.Path.Combine(dir, $"drift_tires_{v.name}.wav"), tires);
+                WriteWav(System.IO.Path.Combine(dir, $"drift_scene_{v.name}.wav"), DriftScene(true, v.pitch, v.tone));
+                MeasureSqueal(tires, v.name, out float c, out float p, out float r);
+                if (v.name == "A_standard") { stdCentroid = c; stdPeak = p; stdRms = r; }
+            }
+            Debug.Log($"[SOUND] 書き出し先: {dir}");
+
+            // 2026-12-02 に「甲高くてカッコ良くない」と言われて作り直した。前の音は、重心 954Hz・単音っぽさ 101・音量 0.052 だった
+            Assert.Less(stdCentroid, 800f, "甲高くない（音の重心が低い）");
+            Assert.Less(stdPeak, 40f, "「ピー」という澄んだ単音ではなく、ザラついた音");
+            Assert.Greater(stdRms, 0.02f, "ドリフト中はタイヤの音がはっきり聞こえる");
+            Assert.Less(stdRms, 0.07f, "前の音と同じくらいの大きさ（大きくしすぎない）");
+        }
+
         [Test]
         public void スキッド痕は古いものから上書きされる()
         {

@@ -456,6 +456,7 @@ namespace Mocer.Vehicle
             bool cornerHold = SpeedKmh > 15f && Mathf.Abs(LocalAccelG.x) > 0.6f;
             Powertrain.HoldGear = slipHold || cornerHold;
             Powertrain.KickdownWhileHeld = !slipHold;
+            Powertrain.BrakeInput = brake; // ブレーキ中のシフトダウンの判断に使う
 
             // ---------- 3. 駆動系と車輪の回転 ----------
             Powertrain.Simulate(Wheels, throttle, command.clutch, handbrake, dt, drivetrainSubsteps);
