@@ -114,6 +114,8 @@ namespace Mocer.Controls
                     driftHoldInput = 0.5f,     // ドリフト中に←→を離しても、ドリフトを保つ
                     handbrakeRelease = 0.7f,   // サイドブレーキ中は前輪を自動で逆に向けすぎない
                     unwindSpeedScale = 2f      // グリップが戻ったら、カウンターを素早く戻す（振り返し防止）
+                    // counterInputScale（逆向きのキーを弱める）と brakeTurnIn（ドリフト中のブレーキで曲がる向きのキーを効かせる）は、
+                    // 試したが初期設定では使わない。どちらも、切り返しの遅れやスピンが増えたため（docs/pitfalls.md）
                 },
                 spinGuard = 0.8f,
                 spinGuardStartDeg = 31f,
@@ -221,9 +223,12 @@ namespace Mocer.Controls
 
             // ---- ステアリング ----
             profile.steering.SetAngle(steerAngleDeg);
+            // ドリフト中のブレーキで曲がる向きのキーを効かせる設定（brakeTurnIn）は、後輪のグリップがほぼ落ちていないときだけ使う
+            // （後輪が 25% すり減って熱い程度でも、ブレーキで後ろが軽くなると回りすぎて、立て直せなかったため）
+            float brakeForSteer = LowGrip < 0.05f ? Mathf.Clamp01(raw.brake) : 0f;
             float steer = profile.steering.Update(raw.steer, speed, vehicle.FrontAxleSlipAngleDeg, vehicle.RearAxleSlipAngleDeg,
                                                   vehicle.spec.steering.maxAngleDeg, dt, vehicle.spec.body.wheelbase, throttle,
-                                                  handbrake);
+                                                  handbrake, brakeForSteer);
             steerAngleDeg = profile.steering.AngleDeg;
 
             // ---- スピン抑制 ----

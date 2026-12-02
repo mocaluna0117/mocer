@@ -79,8 +79,28 @@ namespace Mocer.Controls
                  "補助が強いままだと、前輪が自動で逆を向いてしまい、サイドブレーキで車の向きを変えられない")]
         [Range(0f, 1f)] public float handbrakeRelease = 0f;
 
+        [Tooltip("ドリフト中に、逆向きのキー（カウンターの向き）を押したときに足す切れ角の割合（0〜1）。1 だと弱めない。\n" +
+                 "カウンターは補助が自動で当てているので、目いっぱい足すと当てすぎてドリフトが終わることがある。\n" +
+                 "ただし弱めると、切り返しが遅れ、回りすぎたときに立て直しにくくなる（試した結果、初期設定は 1 のまま）")]
+        [Range(0f, 1f)] public float counterInputScale = 1f;
+
+        [Tooltip("アクセル（またはサイドブレーキ）でドリフトしている途中にブレーキを踏んだとき、曲がる向きのキーを効かせるか（0〜1）。\n" +
+                 "0 だと、ブレーキ中は後輪が滑ると曲がる向きのキーが止まり、補助のカウンターだけになってドリフトが終わる。\n" +
+                 "1 にするとドリフトが続いたまま内側へ向くが、タイヤが少し減っているだけで回りすぎてスピンしやすい（初期設定は 0）")]
+        [Range(0f, 1f)] public float brakeTurnIn = 0f;
+
+        [Tooltip("ドリフト中のブレーキで、曲がる向きのキーを弱め始める後輪の滑り角 [度]")]
+        public float brakeFadeStartDeg = 28f;
+
+        [Tooltip("ドリフト中のブレーキで、曲がる向きのキーを完全に止める後輪の滑り角 [度]。\n" +
+                 "ブレーキ中はアクセルを戻すスピン抑制が効かないので、回りすぎる前に止める")]
+        public float brakeFadeEndDeg = 45f;
+
         /// <summary>現在の舵角 [度]。</summary>
         public float AngleDeg { get; private set; }
+
+        // アクセルかサイドブレーキでドリフトに入っていて、まだ後輪が滑っているか（ブレーキ中の切り込みを許すかの判断に使う）
+        bool inPowerDrift;
 
         float smoothedInput;
         float lastRearSlip, rearSlipRate;
@@ -90,6 +110,7 @@ namespace Mocer.Controls
             AngleDeg = 0f;
             smoothedInput = 0f;
             lastRearSlip = rearSlipRate = 0f;
+            inPowerDrift = false;
         }
 
         /// <summary>舵角を引き継ぐ（入力デバイスを切り替えたときに舵が飛ばないようにする）。</summary>
@@ -108,13 +129,23 @@ namespace Mocer.Controls
         /// <param name="wheelbase">ホイールベース [m]</param>
         /// <param name="throttle">アクセルの踏み具合 0〜1</param>
         /// <param name="handbrake">サイドブレーキ 0〜1。引いている間は「向きを変えたい」とみなす</param>
+        /// <param name="brake">ブレーキ 0〜1（ドリフト中のブレーキで、曲がる向きのキーを効かせるかの判断に使う）</param>
         public float Update(float rawInput, float speed, float frontSlipAngleDeg, float rearSlipAngleDeg,
-                            float maxAngleDeg, float dt, float wheelbase = 2.5f, float throttle = 0f, float handbrake = 0f)
+                            float maxAngleDeg, float dt, float wheelbase = 2.5f, float throttle = 0f, float handbrake = 0f,
+                            float brake = 0f)
         {
             throttle = Mathf.Clamp01(throttle);
             handbrake = Mathf.Clamp01(handbrake);
             // 「お尻を出したい」度合い。アクセルを踏んでいるか、サイドブレーキを引いているとき
             float intent = Mathf.Max(throttle, handbrake);
+
+            // アクセルかサイドブレーキでドリフトに入ったか。後輪の滑りが収まったら終わり
+            float rearSlideNow = Mathf.Abs(rearSlipAngleDeg);
+            if (intent > 0.5f && rearSlideNow > 15f) inPowerDrift = true;
+            else if (rearSlideNow < 8f) inPowerDrift = false;
+            // ドリフトの途中でブレーキを踏んだときは、ドリフトを続けたいとみなして、曲がる向きのキーを効かせる（4. で使う）。
+            // （グリップで走っているときのブレーキは、これまでどおり。後輪が滑り始めたら切り込みを止めて、スピンを防ぐ）
+            bool brakeTurn = brakeTurnIn > 0f && inPowerDrift && brake > 0.1f;
 
             // 1. 入力のなめらか化（キーボード用）。戻すときや逆方向へは素早く
             if (inputRise > 0f || inputFall > 0f)
@@ -155,7 +186,21 @@ namespace Mocer.Controls
             {
                 float start = Mathf.Lerp(gripFadeStartDeg, driftFadeStartDeg, intent);
                 float end = Mathf.Lerp(gripFadeEndDeg, driftFadeEndDeg, intent);
+                if (brakeTurn)
+                {
+                    // ドリフト中のブレーキ: 弱め始める角度を、ブレーキ用の値まで広げる
+                    start = Mathf.Lerp(start, Mathf.Max(start, brakeFadeStartDeg), brakeTurnIn);
+                    end = Mathf.Lerp(end, Mathf.Max(end, brakeFadeEndDeg), brakeTurnIn);
+                }
                 input *= 1f - fade * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start, end, rearSlide));
+            }
+
+            // 4b. カウンターの当てすぎを防ぐ: 後輪が滑っているときに逆向き（カウンターの向き）のキーを押したら、足す量を弱める。
+            // カウンターの基本は補助（3.）が当てているので、キーは「少し多めに当てる」くらいにする
+            if (counterInputScale < 1f && input * rearSlipAngleDeg > 0f)
+            {
+                float sliding = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(8f, 15f, rearSlide));
+                input *= Mathf.Lerp(1f, counterInputScale, sliding * fade);
             }
 
             // 入力で切れる角度。補助が受け持たない分だけ、旋回に必要な舵角（速度の2乗に反比例）を足す
