@@ -379,6 +379,23 @@ namespace Mocer.EditorTools
             return material;
         }
 
+        /// <summary>
+        /// 材料の「自分で光る」設定（URP のキーワード _EMISSION）を入れ、消えないようにする。
+        /// URP は、材料をファイルにしたときやエディタで読み込んだときに、_EMISSION を
+        /// 「GI（間接光）での光り方」（globalIlluminationFlags）が Realtime か Baked かで決め直す（BaseShaderGUI.SetMaterialKeywords）。
+        /// 以前はここを None（間接光に使わない）にしていたため、_EMISSION が消えて、トンネルの照明などが光っていなかった（2026-12-03 に気づいた）。
+        /// Baked にしておけば消えない（光の焼き込みはしていないので、ほかに影響はない）。すでにある材料で消えていた分も、ここで直して保存する。
+        /// </summary>
+        internal static void KeepEmission(Material material)
+        {
+            if (material == null) return;
+            if (material.IsKeywordEnabled("_EMISSION") && (material.globalIlluminationFlags & MaterialGlobalIlluminationFlags.AnyEmissive) != 0) return;
+            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
+            material.EnableKeyword("_EMISSION");
+            EditorUtility.SetDirty(material);
+            AssetDatabase.SaveAssetIfDirty(material);
+        }
+
         /// <summary>"Assets/A/B/C" のようなフォルダを、無ければ親から順に作る。</summary>
         internal static void EnsureFolder(string path)
         {

@@ -25,6 +25,7 @@
 - 全部を流すと、シーンの作成から PlayMode まで約 10 分（2026-12-02、峠を約 3.5km に延ばしたあと。テストは物理を実際の時間より速く進める）。峠を走りきるテスト（AI・バトル）には、念のため `[Timeout]` で長めの上限を付けてある（ふつうの上限は 3 分）
 - 複製を2つ使って同時に流すと、まれにビルドの道具が「bee_backend」のエラーで止まる（[pitfalls.md](pitfalls.md#unity-のハマりどころ)）
 - 峠の名所（トンネル・橋・展望台）の見た目は、`TougeLandmarkTests` の「峠の名所の見た目を撮る」で `Logs/landmark_*.png` に撮れる
+- サーキット「湾岸」の景色は、`CircuitSceneryTests` の「サーキットの景色を撮る」で `Logs/circuit_*.png` に撮れる（スタート・1 周・ブレーキの目安の看板・横の設備・上から・夜）。景色の作り方だけを複製で手早く確かめるときは、`Mocer.EditorTools.TrackSceneBuilder.BuildCircuitFromCommandLine`（サーキットの 2 つのシーンだけを作り直す）をバッチモードで呼んでから、`RACE_KEEP_SCENES=1 RACE_FILTER="サーキットの景色"` で流す
 
 ## テストを書くときの注意
 

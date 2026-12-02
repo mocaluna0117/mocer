@@ -551,7 +551,7 @@ namespace Mocer.EditorTools
         }
 
         /// <summary>看板の文字。normal は文字の表が向く向き（読む人のほう）。</summary>
-        static void Label(Transform parent, string text, Vector3 position, Vector3 normal, float height, Color color)
+        internal static void Label(Transform parent, string text, Vector3 position, Vector3 normal, float height, Color color)
         {
             var go = new GameObject("Label_" + text);
             go.transform.SetParent(parent, false);
@@ -603,13 +603,15 @@ namespace Mocer.EditorTools
         {
             string path = $"{SkidPadBuilder.MaterialDir}/{name}.mat";
             Material material = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (material != null) return material;
-            material = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name };
-            material.SetColor("_BaseColor", color);
-            material.EnableKeyword("_EMISSION");
-            material.SetColor("_EmissionColor", color * intensity);
-            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
-            AssetDatabase.CreateAsset(material, path);
+            if (material == null)
+            {
+                material = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name };
+                material.SetColor("_BaseColor", color);
+                material.SetColor("_EmissionColor", color * intensity);
+                AssetDatabase.CreateAsset(material, path);
+            }
+            // 光る設定（前に作った材料で消えていた分も、ここで直る）
+            SkidPadBuilder.KeepEmission(material);
             return material;
         }
 

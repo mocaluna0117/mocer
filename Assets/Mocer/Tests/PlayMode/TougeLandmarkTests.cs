@@ -93,6 +93,13 @@ namespace Mocer.Tests
             Assert.IsNotNull(GameObject.Find(view.name), "展望台がある");
             Assert.IsNotNull(GameObject.Find("RetainingWalls"), "擁壁（少なくともトンネルの入口の前後）がある");
 
+            // トンネルの照明は自分で光る（材料をファイルにすると光る設定が消える不具合があった。SkidPadBuilder.KeepEmission）
+            Transform lamps = GameObject.Find(tunnel.name).transform.Find("Lamps");
+            Assert.IsNotNull(lamps, "トンネルの照明がある");
+            Material lampMaterial = lamps.GetComponent<Renderer>().sharedMaterial;
+            Assert.IsTrue(lampMaterial.IsKeywordEnabled("_EMISSION"), "トンネルの照明は自分で光る（シーンを作り直していないと古いまま）");
+            Assert.AreNotEqual(MaterialGlobalIlluminationFlags.None, lampMaterial.globalIlluminationFlags & MaterialGlobalIlluminationFlags.AnyEmissive, "トンネルの照明の光る設定が URP に消されない");
+
             // 看板の文字は、手前の壁や山に隠れるシェーダーで描く（フォントの材料のままだと透けて見える）
             WorldLabel[] labels = Object.FindObjectsByType<WorldLabel>(FindObjectsSortMode.None);
             Assert.Greater(labels.Length, 3, "トンネル・橋・展望台に看板の文字がある");

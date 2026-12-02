@@ -52,6 +52,13 @@ namespace Mocer.EditorTools
             BuildAll();
         }
 
+        /// <summary>サーキットの2つのシーン（Circuit・CircuitRace）だけを作り直す。景色を直すときの確認用（-executeMethod で呼ぶ）。</summary>
+        public static void BuildCircuitFromCommandLine()
+        {
+            Build(TrackLibrary.CreateCircuit(), "Circuit");
+            Build(TrackLibrary.CreateCircuit(), "CircuitRace", race: true);
+        }
+
         static void BuildAll()
         {
             SkidPadBuilder.BuildFromCommandLine();
@@ -198,8 +205,10 @@ namespace Mocer.EditorTools
 
             // ---- 地形と木 ----
             var index = new TrackSpatialIndex(path);
-            Terrain terrain = CreateTerrain(def, path, index, sceneName, out float[,] heights, out Vector2 origin, out Vector2 size);
-            CreateFarGround(terrain, origin, size, sceneName, meshes);
+            // サーキット「湾岸」は、南と東が海（海岸線は景色づくり CircuitSceneryBuilder が決める）
+            CircuitSceneryBuilder.Layout bay = def.kind == TrackKind.Circuit ? CircuitSceneryBuilder.CreateLayout(def, path) : null;
+            Terrain terrain = CreateTerrain(def, path, index, sceneName, bay, out float[,] heights, out Vector2 origin, out Vector2 size);
+            CreateFarGround(terrain, origin, size, sceneName, bay, meshes);
 
             // ---- 名所（トンネル・橋・展望台） ----
             var landmarks = new TrackTerrain.Landmarks(path, def);
@@ -239,8 +248,9 @@ namespace Mocer.EditorTools
                 SkidPadBuilder.GetOrCreateMaterial("TreeLeavesRed", new Color(0.72f, 0.2f, 0.07f), 0.05f, "Universal Render Pipeline/Lit"),
                 SkidPadBuilder.GetOrCreateMaterial("TreeLeavesYellow", new Color(0.82f, 0.6f, 0.1f), 0.05f, "Universal Render Pipeline/Lit")
             };
-            CreateTrees(def, path, index, landmarks, hill, terrain, heights, origin, size, sceneName, treeMaterials, meshes);
-            if (def.kind == TrackKind.Circuit) CreateCircuitBuildings(def, path);
+            // サーキットの景色（海辺・コースの設備・海の向こう）。木を植えない所を決めるので、木より先に作る
+            if (bay != null) CircuitSceneryBuilder.Build(def, path, bay, origin, size, heights, sceneName, meshes);
+            CreateTrees(def, path, index, landmarks, hill, terrain, heights, origin, size, sceneName, treeMaterials, bay, meshes);
 
             // メッシュをアセットとして保存する（シーンから参照できるように、シーンより先に保存する）
             string meshAssetPath = $"{TrackAssetDir}/{sceneName}Meshes.asset";
@@ -367,10 +377,12 @@ namespace Mocer.EditorTools
 
         /// <summary>
         /// その場所に生える木の種類。峠は、針葉樹の林と広葉樹の林がまだらに分かれ、広葉樹の一部は紅葉している。
-        /// サーキットは針葉樹だけ。
+        /// サーキット（海辺）は広葉樹が多く、ところどころ針葉樹。
         /// </summary>
         static TrackMeshBuilder.TreeKind TreeKindAt(TrackDefinition def, float x, float z, System.Random random)
         {
+            // サーキット（海辺）: 広葉樹が多く、ところどころ針葉樹（松のような木）
+            if (def.kind == TrackKind.Circuit) return random.NextDouble() < 0.35 ? TrackMeshBuilder.TreeKind.Conifer : TrackMeshBuilder.TreeKind.Broadleaf;
             if (def.kind != TrackKind.Touge) return TrackMeshBuilder.TreeKind.Conifer;
             float broad = Mathf.PerlinNoise(x * 0.008f + 3.7f, z * 0.008f + 8.1f); // 広葉樹の林になりやすい所
             if ((float)random.NextDouble() > Mathf.SmoothStep(0.1f, 0.9f, Mathf.InverseLerp(0.35f, 0.65f, broad)))
@@ -464,12 +476,13 @@ namespace Mocer.EditorTools
         }
 
         static Terrain CreateTerrain(TrackDefinition def, TrackPath path, TrackSpatialIndex index, string sceneName,
-                                     out float[,] heights, out Vector2 origin, out Vector2 size)
+                                     CircuitSceneryBuilder.Layout bay, out float[,] heights, out Vector2 origin, out Vector2 size)
         {
             // コースの範囲 + 周り220m
             TrackTerrain.Extent(path, out origin, out size);
             int resolution = TrackTerrain.ResolutionFor(def);
             heights = TrackTerrain.ComputeHeights(path, def, index, origin, size, resolution);
+            if (bay != null) CircuitSceneryBuilder.CarveSea(bay, heights, origin, size); // 岸壁の外を海の底まで下げる
 
             float low = float.MaxValue, high = float.MinValue;
             foreach (float h in heights) { low = Mathf.Min(low, h); high = Mathf.Max(high, h); }
@@ -525,8 +538,14 @@ namespace Mocer.EditorTools
         /// <summary>
         /// 地形の外側に広がる、遠景用の大きな地面（当たり判定なし）。地形の端の向こうが空っぽに見えないようにする。
         /// </summary>
-        static void CreateFarGround(Terrain terrain, Vector2 origin, Vector2 size, string sceneName, List<Mesh> store)
+        static void CreateFarGround(Terrain terrain, Vector2 origin, Vector2 size, string sceneName, CircuitSceneryBuilder.Layout bay, List<Mesh> store)
         {
+            if (bay != null)
+            {
+                // サーキット: 北と西は陸、南と東は海
+                CircuitSceneryBuilder.FarGroundAndSea(bay, origin, size, TexturedMaterial("FarGround", GrassTexture(), 0.05f), sceneName, store);
+                return;
+            }
             const float extent = 4000f;
             Vector2 center = origin + size * 0.5f;
             float y = terrain.transform.position.y - 0.5f; // 地形の一番低い所より少し下
@@ -548,7 +567,7 @@ namespace Mocer.EditorTools
 
         static void CreateTrees(TrackDefinition def, TrackPath path, TrackSpatialIndex index, TrackTerrain.Landmarks landmarks,
                                 TrackLandmarkBuilder.TunnelHill hill, Terrain terrain, float[,] heights, Vector2 origin, Vector2 size,
-                                string sceneName, Material[] materials, List<Mesh> store)
+                                string sceneName, Material[] materials, CircuitSceneryBuilder.Layout bay, List<Mesh> store)
         {
             int target = def.kind == TrackKind.Touge ? 2200 : 320; // 峠は約3.5kmに延ばしたので、木も約2倍
             float maxDistance = def.kind == TrackKind.Touge ? 170f : 120f;
@@ -573,6 +592,7 @@ namespace Mocer.EditorTools
                     if (steep > 38f) continue;
                 }
                 if (OnPlazaOrRiver(def, path, landmarks, nearest, x, y, z)) continue;
+                if (bay != null && bay.BlocksTree(x, z)) continue; // 海・岸壁の近く・観客席などの建物
                 var key = new Vector2Int(Mathf.FloorToInt(x / tileSize), Mathf.FloorToInt(z / tileSize));
                 if (!tiles.TryGetValue(key, out var tile))
                     tiles[key] = tile = (new List<Vector3>(), new List<float>(), new List<TrackMeshBuilder.TreeKind>());
@@ -594,35 +614,6 @@ namespace Mocer.EditorTools
                 go.isStatic = true;
                 store.Add(mesh);
             }
-        }
-
-        /// <summary>サーキットのメインストレート沿いのスタンドとピット（見た目だけ）。</summary>
-        static void CreateCircuitBuildings(TrackDefinition def, TrackPath path)
-        {
-            Material stand = SkidPadBuilder.GetOrCreateMaterial("Grandstand", new Color(0.55f, 0.57f, 0.6f), 0.2f, "Universal Render Pipeline/Lit");
-            Material roof = SkidPadBuilder.GetOrCreateMaterial("PitRoof", new Color(0.85f, 0.85f, 0.88f), 0.4f, "Universal Render Pipeline/Lit");
-            TrackFrame f = path.Evaluate(def.startDistance + 60f);
-            var parent = new GameObject("Buildings").transform;
-            Quaternion rotation = Quaternion.LookRotation(f.forward, Vector3.up);
-            // スタンド: 外側（右）に段々の観客席
-            for (int step = 0; step < 4; step++)
-            {
-                Vector3 center = f.position + f.right * (def.WallDistance + 6f + step * 3f) + Vector3.up * (1f + step * 1.5f);
-                Block(parent, "Grandstand", center, rotation, new Vector3(3f, 2f + step * 3f, 140f), stand);
-            }
-            // ピット: 内側（左）に長い建物
-            Block(parent, "PitBuilding", f.position - f.right * (def.WallDistance + 9f) + Vector3.up * 3f, rotation, new Vector3(10f, 6f, 160f), roof);
-        }
-
-        static void Block(Transform parent, string name, Vector3 center, Quaternion rotation, Vector3 size, Material material)
-        {
-            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.name = name;
-            go.transform.SetParent(parent, false);
-            go.transform.SetPositionAndRotation(center, rotation);
-            go.transform.localScale = size;
-            go.GetComponent<Renderer>().sharedMaterial = material;
-            go.isStatic = true;
         }
 
         static CarVisualMaterials CarMaterials() => CarMaterials(new Color(0.80f, 0.08f, 0.10f), "CarBody");
