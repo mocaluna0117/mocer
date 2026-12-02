@@ -66,6 +66,27 @@ namespace Mocer.Tests
                     Assert.Greater(Mathf.Sqrt(dx * dx + dz * dz), wall, $"{r.name} が {f.distance:0}m の地点で壁の内側に入っている");
                 }
             }
+            // ブレーキの目安の看板: 数字の距離だけ先にあるコーナーの、外側に立っている
+            int boardCount = 0;
+            foreach (Transform board in trackside.Find("BrakeBoards"))
+            {
+                if (!board.name.StartsWith("BrakeBoard") || board.name.StartsWith("BrakeBoardBack")) continue;
+                boardCount++;
+                float meters = float.Parse(board.name.Substring("BrakeBoard".Length));
+                Vector3 c = board.GetComponent<Renderer>().bounds.center;
+                TrackFrame at = path.frames[0];
+                foreach (TrackFrame f in path.frames)
+                    if ((f.position - c).sqrMagnitude < (at.position - c).sqrMagnitude) at = f;
+                // コーナーの向き: 入口からその 60m 先までに、向きが右（+）と左（-）のどちらへ変わるか
+                TrackFrame entry = path.Evaluate(Mathf.Repeat(at.distance + meters, path.Length));
+                TrackFrame after = path.Evaluate(Mathf.Repeat(at.distance + meters + 60f, path.Length));
+                float turn = Vector3.SignedAngle(entry.forward, after.forward, Vector3.up);
+                float side = Vector3.Dot(c - at.position, at.right); // 看板が道の右（+）か左（-）か
+                Assert.Greater(Mathf.Abs(turn), 10f, $"{board.name}（{at.distance:0}m）の先にコーナーがある");
+                Assert.Less(Mathf.Sign(turn) * Mathf.Sign(side), 0f, $"{board.name}（{at.distance:0}m）はコーナーの外側に立つ（曲がる向き {turn:0}°）");
+            }
+            Assert.GreaterOrEqual(boardCount, 9, "ブレーキの目安の看板が、メインストレートの先の 1 コーナーを含めて何か所かにある");
+
             // スタートの門: 梁と信号の板の下は、路面から 5m より上
             Renderer gantry = trackside.Find("StartGantry").GetComponent<Renderer>();
             Mesh mesh = gantry.GetComponent<MeshFilter>().sharedMesh;
@@ -115,11 +136,11 @@ namespace Mocer.Tests
             Chase("straight", s + 150f);
             Chase("straight_end", s + 300f);
             for (int k = 1; k <= 8; k++) Chase($"lap_{k}", s + path.Length * k / 9f);
-            // ブレーキの目安の看板（150m の看板の 40m 手前から）
+            // ブレーキの目安の看板（どの場所にもある 100m の看板の 40m 手前から）
             int boards = 0;
             foreach (Transform board in GameObject.Find("CircuitScenery/Trackside/BrakeBoards").transform)
             {
-                if (board.name != "BrakeBoard150") continue;
+                if (board.name != "BrakeBoard100") continue;
                 Vector3 c = board.GetComponent<Renderer>().bounds.center;
                 TrackFrame nearest = path.frames[0];
                 foreach (TrackFrame f in path.frames)
