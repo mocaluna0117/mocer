@@ -85,7 +85,9 @@ namespace Mocer.Tracks
         /// <summary>
         /// 中心線から offset [m] 離れた所に立つ壁（ガードレール・タイヤバリア）を作る。両面から見える。
         /// </summary>
-        public static Mesh Wall(TrackPath path, int[] indices, float offset, float bottom, float top, float uvLength, string name = "Wall")
+        /// <param name="include">点ごとに、そこから次の点までの壁を作るか（トンネルや橋だけ別の壁にする用）。null なら全部</param>
+        public static Mesh Wall(TrackPath path, int[] indices, float offset, float bottom, float top, float uvLength, string name = "Wall",
+                                System.Func<float, bool> include = null)
         {
             var vertices = new List<Vector3>();
             var uvs = new List<Vector2>();
@@ -104,6 +106,7 @@ namespace Mocer.Tracks
                     uvs.Add(new Vector2(d / uvLength, 0f));
                     uvs.Add(new Vector2(d / uvLength, 1f));
                     if (k == 0) continue;
+                    if (include != null && !include(DistanceOf(path, indices, k - 1))) continue;
                     int b0 = start + (k - 1) * 2, t0 = b0 + 1, b1 = start + k * 2, t1 = b1 + 1;
                     if (side == 0)
                     {
@@ -115,6 +118,50 @@ namespace Mocer.Tracks
                         triangles.Add(b0); triangles.Add(b1); triangles.Add(t0);
                         triangles.Add(b1); triangles.Add(t1); triangles.Add(t0);
                     }
+                }
+            }
+            return MakeMesh(name, vertices, uvs, triangles);
+        }
+
+        /// <summary>
+        /// 断面の形（折れ線）を、中心線に沿って押し出した形を作る（トンネルの壁と天井、橋の桁など）。
+        /// 断面の点は (中心から右へ何m, 路面から上へ何m)。
+        /// 表になる向き: 後ろから進む向きに見て、点の並びの向きを左回りに90°回した向き
+        /// （床なら左から右へ並べると上向き。トンネルの内側を表にするなら、右の壁の下 → 天井 → 左の壁の下 の順）。
+        /// </summary>
+        /// <param name="from">この距離 [m] から</param>
+        /// <param name="to">この距離 [m] まで（区画に関係なく、続いた1つの形にする）</param>
+        /// <param name="section">断面の点の並び</param>
+        /// <param name="uvLength">テクスチャ1枚ぶんの長さ（進む向き）[m]</param>
+        /// <param name="flatUp">true なら、上下は「真上」を基準にする（橋脚の上の桁など、坂で傾けたくないもの）</param>
+        public static Mesh Sweep(TrackPath path, float from, float to, IList<Vector2> section, float uvLength, string name = "Sweep",
+                                 bool flatUp = false)
+        {
+            var vertices = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var triangles = new List<int>();
+            int n = section.Count;
+            // 断面の周りの長さ（テクスチャの横方向に使う）
+            var around = new float[n];
+            for (int j = 1; j < n; j++) around[j] = around[j - 1] + Vector2.Distance(section[j - 1], section[j]);
+
+            int steps = Mathf.Max(1, Mathf.CeilToInt((to - from) / path.spacing));
+            for (int k = 0; k <= steps; k++)
+            {
+                float d = Mathf.Lerp(from, to, (float)k / steps);
+                TrackFrame f = path.Evaluate(d);
+                Vector3 up = flatUp ? Vector3.up : f.up;
+                for (int j = 0; j < n; j++)
+                {
+                    vertices.Add(f.position + f.right * ClampOffset(f, section[j].x) + up * section[j].y);
+                    uvs.Add(new Vector2(around[j] / uvLength, d / uvLength));
+                }
+                if (k == 0) continue;
+                int a0 = (k - 1) * n, a1 = k * n;
+                for (int j = 0; j < n - 1; j++)
+                {
+                    triangles.Add(a0 + j); triangles.Add(a1 + j); triangles.Add(a0 + j + 1);
+                    triangles.Add(a0 + j + 1); triangles.Add(a1 + j); triangles.Add(a1 + j + 1);
                 }
             }
             return MakeMesh(name, vertices, uvs, triangles);
@@ -153,23 +200,56 @@ namespace Mocer.Tracks
 
         // ---- 木 ----------------------------------------------------------------------
 
+        /// <summary>木の種類。</summary>
+        public enum TreeKind
+        {
+            /// <summary>針葉樹（杉のような、円すいの形）。</summary>
+            Conifer,
+            /// <summary>広葉樹（丸い葉のかたまり）。緑。</summary>
+            Broadleaf,
+            /// <summary>広葉樹の紅葉（赤・橙）。</summary>
+            AutumnRed,
+            /// <summary>広葉樹の黄葉（黄色）。</summary>
+            AutumnYellow
+        }
+
+        /// <summary>Trees で作ったメッシュのサブメッシュの数（0=幹、1=針葉樹の葉、2=広葉樹の葉、3=紅葉、4=黄葉）。</summary>
+        public const int TreeSubmeshes = 5;
+
         /// <summary>
-        /// たくさんの木（円すいの葉と、円柱の幹）を1つのメッシュにまとめて作る。
+        /// たくさんの木（円すいの葉と、円柱の幹）を1つのメッシュにまとめて作る（すべて針葉樹）。
         /// 1本ずつ別のオブジェクトにすると描くのが重いので、まとめて1回で描けるようにする。
         /// サブメッシュ0=幹、1=葉。
         /// </summary>
         public static Mesh Trees(IList<Vector3> positions, IList<float> scales, string name = "Trees")
         {
+            Mesh mesh = Trees(positions, scales, null, name);
+            // 針葉樹だけなら、サブメッシュは2つ（幹と葉）にする
+            var trunk = mesh.GetTriangles(0);
+            var leaves = mesh.GetTriangles(1);
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(trunk, 0);
+            mesh.SetTriangles(leaves, 1);
+            return mesh;
+        }
+
+        /// <summary>
+        /// 種類の違う木をまとめて1つのメッシュにする。kinds が null ならすべて針葉樹。
+        /// サブメッシュ0=幹、1=針葉樹の葉、2=広葉樹の葉、3=紅葉、4=黄葉（それぞれ別の色の材料で描く）。
+        /// </summary>
+        public static Mesh Trees(IList<Vector3> positions, IList<float> scales, IList<TreeKind> kinds, string name)
+        {
             var vertices = new List<Vector3>();
-            var trunk = new List<int>();
-            var leaves = new List<int>();
+            var parts = new List<int>[TreeSubmeshes];
+            for (int i = 0; i < TreeSubmeshes; i++) parts[i] = new List<int>();
             const int sides = 8;
             for (int t = 0; t < positions.Count; t++)
             {
                 Vector3 p = positions[t];
                 float s = scales[t];
-                float trunkHeight = 2.2f * s, trunkRadius = 0.25f * s;
-                float coneBottom = 1.6f * s, coneTop = 9f * s, coneRadius = 2.4f * s;
+                TreeKind kind = kinds != null ? kinds[t] : TreeKind.Conifer;
+                bool conifer = kind == TreeKind.Conifer;
+                float trunkHeight = (conifer ? 2.2f : 3.4f) * s, trunkRadius = (conifer ? 0.25f : 0.22f) * s;
 
                 // 幹（円柱の側面）
                 int start = vertices.Count;
@@ -184,39 +264,103 @@ namespace Mocer.Tracks
                 {
                     int j = (i + 1) % sides;
                     int b0 = start + i * 2, t0 = b0 + 1, b1 = start + j * 2, t1 = b1 + 1;
-                    trunk.Add(b0); trunk.Add(t0); trunk.Add(b1);
-                    trunk.Add(b1); trunk.Add(t0); trunk.Add(t1);
+                    parts[0].Add(b0); parts[0].Add(t0); parts[0].Add(b1);
+                    parts[0].Add(b1); parts[0].Add(t0); parts[0].Add(t1);
                 }
 
-                // 葉（円すい）
-                int coneStart = vertices.Count;
-                Vector3 apex = p + Vector3.up * coneTop;
-                for (int i = 0; i < sides; i++)
+                if (conifer)
                 {
-                    float a = i * Mathf.PI * 2f / sides;
-                    vertices.Add(p + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * coneRadius + Vector3.up * coneBottom);
+                    // 葉（円すい）
+                    float coneBottom = 1.6f * s, coneTop = 9f * s, coneRadius = 2.4f * s;
+                    int coneStart = vertices.Count;
+                    Vector3 apex = p + Vector3.up * coneTop;
+                    for (int i = 0; i < sides; i++)
+                    {
+                        float a = i * Mathf.PI * 2f / sides;
+                        vertices.Add(p + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * coneRadius + Vector3.up * coneBottom);
+                    }
+                    int apexIndex = vertices.Count;
+                    vertices.Add(apex);
+                    int bottomCenter = vertices.Count;
+                    vertices.Add(p + Vector3.up * coneBottom);
+                    for (int i = 0; i < sides; i++)
+                    {
+                        int j = (i + 1) % sides;
+                        parts[1].Add(coneStart + i); parts[1].Add(apexIndex); parts[1].Add(coneStart + j);
+                        parts[1].Add(coneStart + j); parts[1].Add(bottomCenter); parts[1].Add(coneStart + i);
+                    }
                 }
-                int apexIndex = vertices.Count;
-                vertices.Add(apex);
-                int bottomCenter = vertices.Count;
-                vertices.Add(p + Vector3.up * coneBottom);
-                for (int i = 0; i < sides; i++)
+                else
                 {
-                    int j = (i + 1) % sides;
-                    leaves.Add(coneStart + i); leaves.Add(apexIndex); leaves.Add(coneStart + j);
-                    leaves.Add(coneStart + j); leaves.Add(bottomCenter); leaves.Add(coneStart + i);
+                    // 葉（丸いかたまりを2つ。少しずつ形をくずして自然に見せる）
+                    var random = new System.Random(t * 7919 + 17);
+                    List<int> leaf = parts[(int)kind + 1];
+                    Vector3 c1 = p + Vector3.up * (trunkHeight + 1.2f * s);
+                    Blob(vertices, leaf, c1, new Vector3(2.7f, 2.2f, 2.7f) * s, random);
+                    float a = (float)random.NextDouble() * Mathf.PI * 2f;
+                    Vector3 c2 = c1 + new Vector3(Mathf.Cos(a), 0.9f, Mathf.Sin(a)) * 1.3f * s;
+                    Blob(vertices, leaf, c2, new Vector3(1.9f, 1.7f, 1.9f) * s, random);
                 }
             }
 
             var mesh = new Mesh { name = name };
             if (vertices.Count > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             mesh.SetVertices(vertices);
-            mesh.subMeshCount = 2;
-            mesh.SetTriangles(trunk, 0);
-            mesh.SetTriangles(leaves, 1);
+            mesh.subMeshCount = TreeSubmeshes;
+            for (int i = 0; i < TreeSubmeshes; i++) mesh.SetTriangles(parts[i], i);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        // 正二十面体（丸いかたまりの元の形）
+        static readonly Vector3[] IcoVertices = MakeIcoVertices();
+        static readonly int[] IcoFaces =
+        {
+            0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
+            3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1
+        };
+
+        static Vector3[] MakeIcoVertices()
+        {
+            float g = (1f + Mathf.Sqrt(5f)) * 0.5f;
+            var v = new[]
+            {
+                new Vector3(-1, g, 0), new Vector3(1, g, 0), new Vector3(-1, -g, 0), new Vector3(1, -g, 0),
+                new Vector3(0, -1, g), new Vector3(0, 1, g), new Vector3(0, -1, -g), new Vector3(0, 1, -g),
+                new Vector3(g, 0, -1), new Vector3(g, 0, 1), new Vector3(-g, 0, -1), new Vector3(-g, 0, 1)
+            };
+            for (int i = 0; i < v.Length; i++) v[i] = v[i].normalized;
+            return v;
+        }
+
+        /// <summary>丸いかたまり（正二十面体を、ふくらみ size で伸ばし、頂点を少しずつずらしたもの）。外向きが表。</summary>
+        public static void Blob(List<Vector3> vertices, List<int> triangles, Vector3 center, Vector3 size, System.Random random, float roughness = 0.18f)
+        {
+            int start = vertices.Count;
+            foreach (Vector3 v in IcoVertices)
+            {
+                float k = 1f + ((float)random.NextDouble() * 2f - 1f) * roughness;
+                vertices.Add(center + Vector3.Scale(v, size) * k);
+            }
+            // 面の並び（IcoFaces）は、外から見て表になる順（Unity の表は Cross(b - a, c - a) の向き）
+            foreach (int f in IcoFaces) triangles.Add(start + f);
+        }
+
+        /// <summary>岩（形をくずした、平たいかたまり）をまとめて1つのメッシュにする。uv は真上から見た位置（3m ごとの模様）。</summary>
+        public static Mesh Rocks(IList<Vector3> positions, IList<float> sizes, string name = "Rocks")
+        {
+            var vertices = new List<Vector3>();
+            var triangles = new List<int>();
+            for (int i = 0; i < positions.Count; i++)
+            {
+                var random = new System.Random(i * 104729 + 3);
+                float s = sizes[i];
+                Blob(vertices, triangles, positions[i], new Vector3(s, s * 0.6f, s * (0.7f + (float)random.NextDouble() * 0.5f)), random, 0.3f);
+            }
+            var uvs = new List<Vector2>();
+            foreach (Vector3 v in vertices) uvs.Add(new Vector2(v.x / 3f + v.y / 5f, v.z / 3f));
+            return MakeMesh(name, vertices, uvs, triangles);
         }
     }
 }

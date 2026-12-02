@@ -91,7 +91,10 @@ namespace Mocer.Tests
 
                 if (def.kind == TrackKind.Touge)
                 {
-                    Assert.That(path.Length, Is.InRange(1400f, 2200f), "峠の長さ");
+                    Assert.That(path.Length, Is.InRange(3600f, 4000f), "峠の長さ（約3.8km。ゴールのあとの止まるための直線を含む）");
+                    Assert.That(def.RunLength(path), Is.InRange(3350f, 3650f), "スタートからゴールまで約3.5km");
+                    float runout = path.Length - (def.startDistance + def.RunLength(path));
+                    Assert.GreaterOrEqual(runout, 230f, "ゴールのあと、約130km/hから止まれる長さがある");
                     Assert.GreaterOrEqual(path.MinRadius(), 18f, "ヘアピンでも半径18m以上（狭くて難しいとの声で、ゆるくした）");
                     Assert.LessOrEqual(maxGrade, 0.12f, "勾配は12%以下");
                     Assert.Greater(drop, 80f, "しっかり下る");
@@ -103,6 +106,29 @@ namespace Mocer.Tests
                     Assert.LessOrEqual(maxGrade, 0.01f, "平ら");
                 }
             }
+        }
+
+        [Test]
+        public void 峠にはトンネルと橋があり_スタートからゴールまでの間にある()
+        {
+            TrackDefinition def = TrackLibrary.CreateTouge();
+            var path = new TrackPath(def.controlPoints, def.closed, def.sampleSpacing);
+            float finish = def.startDistance + def.RunLength(path);
+            foreach (TrackFeature f in def.features)
+                Debug.Log($"[TRACK] 名所 {f.name}（{f.kind}）: {f.from:0}〜{f.to:0}m（長さ {f.to - f.from:0}m）");
+
+            TrackFeature tunnel = def.features.Find(f => f.kind == TrackFeatureKind.Tunnel);
+            TrackFeature bridge = def.features.Find(f => f.kind == TrackFeatureKind.Bridge);
+            Assert.That(tunnel.to - tunnel.from, Is.InRange(140f, 220f), "トンネルの長さ");
+            Assert.That(bridge.to - bridge.from, Is.InRange(100f, 140f), "橋の長さ");
+            foreach (TrackFeature f in new[] { tunnel, bridge })
+            {
+                Assert.Greater(f.from, 1500f, f.name + ": 延ばした後半にある");
+                Assert.Less(f.to, finish - 100f, f.name + ": ゴールより手前にある");
+            }
+            Assert.IsTrue(def.InFeature(TrackFeatureKind.Tunnel, (tunnel.from + tunnel.to) * 0.5f));
+            Assert.IsFalse(def.InFeature(TrackFeatureKind.Tunnel, tunnel.from - 10f));
+            Assert.IsTrue(def.InFeature(TrackFeatureKind.Tunnel, tunnel.from - 10f, 15f), "前後の余裕を含めて調べられる");
         }
 
         [Test]
@@ -137,14 +163,8 @@ namespace Mocer.Tests
             {
                 var path = new TrackPath(def.controlPoints, def.closed, def.sampleSpacing);
                 var index = new TrackSpatialIndex(path);
-                Vector2 min = new Vector2(float.MaxValue, float.MaxValue), max = new Vector2(float.MinValue, float.MinValue);
-                foreach (TrackFrame f in path.frames)
-                {
-                    min = Vector2.Min(min, new Vector2(f.position.x, f.position.z));
-                    max = Vector2.Max(max, new Vector2(f.position.x, f.position.z));
-                }
-                Vector2 origin = min - Vector2.one * 220f, size = max - min + Vector2.one * 440f;
-                float[,] heights = TrackTerrain.ComputeHeights(path, def, index, origin, size, 513);
+                TrackTerrain.Extent(path, out Vector2 origin, out Vector2 size);
+                float[,] heights = TrackTerrain.ComputeHeights(path, def, index, origin, size, TrackTerrain.ResolutionFor(def));
 
                 float worst = float.MinValue;
                 string where = "";
@@ -161,6 +181,43 @@ namespace Mocer.Tests
                 Debug.Log($"[TRACK] {def.displayName}: 地形が路面に一番近づく所 {worst:+0.00;-0.00}m（{where}）");
                 Assert.Less(worst, -0.02f, def.displayName + ": 地形が路面より上に出ている");
             }
+        }
+
+        [Test]
+        public void 峠の橋の下は深い谷で_ほかの道のすぐ横の地面は路面のすぐ下のまま()
+        {
+            TrackDefinition def = TrackLibrary.CreateTouge();
+            var path = new TrackPath(def.controlPoints, def.closed, def.sampleSpacing);
+            var index = new TrackSpatialIndex(path);
+            TrackTerrain.Extent(path, out Vector2 origin, out Vector2 size);
+            float[,] heights = TrackTerrain.ComputeHeights(path, def, index, origin, size, TrackTerrain.ResolutionFor(def));
+            TrackFeature bridge = def.features.Find(f => f.kind == TrackFeatureKind.Bridge);
+
+            // 橋の真ん中あたり（両端から 30m より内側）は、路面の 12m 以上下が地面
+            float shallowest = float.MaxValue;
+            foreach (TrackFrame f in path.frames)
+            {
+                if (f.distance < bridge.from + 30f || f.distance > bridge.to - 30f) continue;
+                shallowest = Mathf.Min(shallowest, f.position.y - TrackTerrain.Sample(heights, origin, size, f.position.x, f.position.z));
+            }
+
+            // 橋ではない道（橋の両端から 10m より外）は、路面の端のすぐ外の地面が、路面の 0.02〜1.5m 下（崖や段差にならない）
+            float worstGap = 0f;
+            string where = "";
+            float edge = def.PavedEdge;
+            foreach (TrackFrame f in path.frames)
+            {
+                if (def.InFeature(TrackFeatureKind.Bridge, f.distance, 10f)) continue;
+                foreach (float lateral in new[] { -edge, edge })
+                {
+                    Vector3 p = f.position + f.right * lateral;
+                    float below = p.y - TrackTerrain.Sample(heights, origin, size, p.x, p.z);
+                    if (below > worstGap) { worstGap = below; where = $"{f.distance:0}m 横{lateral:+0.0;-0.0}m"; }
+                }
+            }
+            Debug.Log($"[TRACK] 橋の下の谷: 一番浅い所でも路面の {shallowest:0.0}m 下 / 橋以外の道の端と地面の差 最大 {worstGap:0.00}m（{where}）");
+            Assert.Greater(shallowest, 12f, "橋の下は深い谷");
+            Assert.Less(worstGap, 1.5f, "橋以外の道のそばは、地面が路面のすぐ下");
         }
 
         // ---- タイム計測 --------------------------------------------------------------

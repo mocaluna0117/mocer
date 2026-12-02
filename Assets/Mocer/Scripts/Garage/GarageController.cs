@@ -51,7 +51,7 @@ namespace Mocer.Garage
         public static readonly (string scene, string name, string trackId)[] Destinations =
         {
             ("SkidPad", "テスト広場", ""),
-            ("Touge", "峠「霧坂」（下り）", "touge_kirizaka"),
+            ("Touge", "峠「霧坂」（下り）", Mocer.Tracks.TrackLibrary.TougeId),
             ("Circuit", "サーキット「湾岸」", "circuit_wangan")
         };
 

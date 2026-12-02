@@ -278,14 +278,28 @@ namespace Mocer.Controls
         /// 駆動輪（後輪）のグリップが、乾いた路面・新品・適温のときの何倍か。
         /// 雨・摩耗・温度・ハイドロプレーニング・路面の種類（芝など）をまとめて反映する。
         /// </summary>
-        public static float RearGripRatio(VehicleController vehicle)
+        /// <param name="courseWetness">
+        /// true なら、いまタイヤの下にある路面ではなく「コース全体のぬれ具合と水の深さ」で考える。
+        /// 雨の日でもトンネルの中だけは乾いているので、いまの路面だけを見ると、トンネルを出た先のぬれたカーブまで
+        /// 乾いたつもりで速さを決めてしまう（AI が大雨のトンネルの出口でスピンした）。先の道の速さを決めるときに使う。
+        /// 水の深さは、ふつうの路面のぶん（水たまりの区間は深くなるが、そこまでは見ない）。
+        /// </param>
+        public static float RearGripRatio(VehicleController vehicle, bool courseWetness = false)
         {
             float sum = 0f;
             int count = 0;
             foreach (WheelState w in vehicle.Wheels)
             {
                 if (!w.driven || w.tire == null) continue;
-                sum += TireModel.GripMultiplier(w.tire, w.tire.referenceLoad, w.conditions);
+                TireConditions conditions = w.conditions;
+                if (courseWetness)
+                {
+                    conditions.wetness = Mathf.Max(conditions.wetness, vehicle.trackWetness);
+                    // いまの速さで、ふつうのぬれた路面を走ったときのハイドロプレーニング（タイヤが水に浮く度合い）
+                    float floating = TireModel.HydroplaningAmount(w.tire, Mathf.Abs(w.vLong), vehicle.waterDepthMm, conditions.wear);
+                    conditions.hydroplaning = Mathf.Max(conditions.hydroplaning, floating);
+                }
+                sum += TireModel.GripMultiplier(w.tire, w.tire.referenceLoad, conditions);
                 count++;
             }
             return count > 0 ? sum / count : 1f;

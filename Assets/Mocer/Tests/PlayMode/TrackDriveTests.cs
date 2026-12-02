@@ -334,17 +334,41 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        public IEnumerator 峠のシーンは_いまのコースの設計図で作られている()
+        {
+            // コースの設計図（TrackLibrary）を変えたら、シーンを作り直さないと古いコースのまま。
+            // 失敗したら、メニューの MOCER > セットアップ > すべてのシーンを作成（作り直し） でシーンを作り直す
+            TrackDefinition expected = TrackLibrary.CreateTouge();
+            float expectedLength = new TrackPath(expected.controlPoints, expected.closed, expected.sampleSpacing).Length;
+            foreach (string scene in new[] { "Touge", "TougeBattle" })
+            {
+                yield return Load(scene);
+                TrackRuntime runtime = Object.FindAnyObjectByType<TrackRuntime>();
+                string id = runtime.definition.id;
+                float length = runtime.Path.Length;
+                int features = runtime.definition.features != null ? runtime.definition.features.Count : 0;
+                yield return Unload();
+
+                string hint = $"{scene} のシーンが古い（MOCER > セットアップ > すべてのシーンを作成（作り直し） で作り直す）";
+                Assert.AreEqual(expected.id, id, hint);
+                Assert.AreEqual(expectedLength, length, 1f, hint);
+                Assert.AreEqual(expected.features.Count, features, hint);
+            }
+        }
+
+        [UnityTest]
+        [Timeout(900000)] // 峠（約3.5km）を走りきるので、ふつうの上限（3分）では足りないことがある
         public IEnumerator 峠を自動運転で下ってゴールでき_タイムが記録される()
         {
             yield return Load("Touge");
-            DriveResult r = DriveRun(240f, 0.75f);
+            DriveResult r = DriveRun(480f, 0.75f);
             ReportRun("峠", r);
             TrackDefinition def = Object.FindAnyObjectByType<TrackRuntime>().definition;
             yield return Unload();
 
             Assert.IsTrue(r.finished, "ゴールできる");
             Assert.IsTrue(r.lapValid, "コースアウトしていない");
-            Assert.That(r.time, Is.InRange(60f, 180f), "タイム");
+            Assert.That(r.time, Is.InRange(120f, 360f), "タイム");
             Assert.Greater(r.minWallGap, 0.3f, "ガードレールにぶつかっていない");
             Assert.Less(r.maxVertical, 1.5f, "路面を突き抜けたり飛んだりしていない");
         }
@@ -496,15 +520,16 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(900000)] // 峠（約3.5km）を走りきるので、ふつうの上限（3分）では足りないことがある
         public IEnumerator キーボードで峠をドリフトしながら下る()
         {
             yield return Load("Touge");
-            DriveResult off = DriveRun(300f, 0.7f, keyboard: true, driftAttempt: true, driftAssist: false);
+            DriveResult off = DriveRun(600f, 0.7f, keyboard: true, driftAttempt: true, driftAssist: false);
             Debug.Log($"[SCENARIO] 峠のドリフト（ドリフト補助 切）: ドリフトしていた時間 合計{off.driftTime:0.0}秒 最長{off.longestDrift:0.0}秒 振り返し{off.snaps}回 止まってRを押した{off.resets}回 壁に当たった回数{off.wallHits} スピン{off.spins}回 {(off.finished ? $"タイム{LapTimer.Format(off.time)}" : "完走できず")}{off.spinLog}");
             yield return Unload();
             TestProfileIsolation.ClearSave(); // 1回目で減ったタイヤを持ち越さない
             yield return Load("Touge");
-            DriveResult r = DriveRun(300f, 0.7f, keyboard: true, driftAttempt: true);
+            DriveResult r = DriveRun(600f, 0.7f, keyboard: true, driftAttempt: true);
             ReportRun("峠（キーボードでドリフトを狙う）", r);
             Debug.Log($"[SCENARIO] 峠のドリフト（ドリフト補助 入）: ドリフトしていた時間 合計{r.driftTime:0.0}秒 最長{r.longestDrift:0.0}秒 振り返し{r.snaps}回 止まってRを押した{r.resets}回 壁に当たった回数{r.wallHits}（うちきっかけ補助のあと{r.wallsAfterFlick}回） スピン{r.spins}回 {(r.finished ? $"タイム{LapTimer.Format(r.time)}" : "完走できず")}{r.wallLog}");
             yield return Unload();
@@ -519,10 +544,11 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(900000)] // 峠（約3.5km）を走りきるので、ふつうの上限（3分）では足りないことがある
         public IEnumerator キーボード操作で峠を下り_ゴール後は道が終わる前に止まれる()
         {
             yield return Load("Touge");
-            DriveResult r = DriveRun(300f, 0.7f, keyboard: true);
+            DriveResult r = DriveRun(600f, 0.7f, keyboard: true);
             ReportRun("峠（キーボード）", r);
             TrackPath path = Object.FindAnyObjectByType<TrackRuntime>().Path;
             yield return Unload();
@@ -674,6 +700,7 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(900000)] // 峠（約3.5km）を走りきるので、ふつうの上限（3分）では足りないことがある
         public IEnumerator 峠のタイムアタックを走り終えると_ランクと賞金が出てセーブされる()
         {
             // セーブを空にしてから始める
@@ -684,7 +711,7 @@ namespace Mocer.Tests
             yield return Load("Touge");
             var session = Object.FindAnyObjectByType<CourseSession>();
             RunResult first = null, second = null;
-            DriveResult run1 = DriveRun(300f, 0.7f, keyboard: true);
+            DriveResult run1 = DriveRun(600f, 0.7f, keyboard: true);
             first = session.Result;
             long afterFirst = Mocer.Save.GameProfile.Current.money;
 
@@ -699,7 +726,7 @@ namespace Mocer.Tests
             hud.Canvas.renderMode = RenderMode.ScreenSpaceOverlay;
 
             // もう一度、わざとゆっくり走る
-            DriveResult run2 = DriveRun(300f, 0.45f, keyboard: true);
+            DriveResult run2 = DriveRun(600f, 0.45f, keyboard: true);
             second = session.Result;
             long afterSecond = Mocer.Save.GameProfile.Current.money;
 
@@ -728,6 +755,7 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(900000)] // 峠（約3.5km）を走りきるので、ふつうの上限（3分）では足りないことがある
         public IEnumerator モードを切り替えると_ドリフトの採点で走れる()
         {
             yield return Load("Touge");
@@ -735,7 +763,7 @@ namespace Mocer.Tests
             session.Initialize();
             session.SwitchMode();
             Assert.AreEqual(EventMode.Drift, session.Mode);
-            DriveResult r = DriveRun(300f, 0.7f, keyboard: true);
+            DriveResult r = DriveRun(600f, 0.7f, keyboard: true);
             Mocer.Race.RunResult result = session.Result;
             Debug.Log($"[SCENARIO] 峠ドリフト（グリップ走行の自動運転）: 得点{result.score:N0} ランク{result.rank} 賞金¥{result.prize:N0}");
             yield return Unload();

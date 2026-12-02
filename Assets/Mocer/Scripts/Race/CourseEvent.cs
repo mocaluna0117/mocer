@@ -83,6 +83,11 @@ namespace Mocer.Race
     /// <summary>コースごとのイベント一覧。</summary>
     public static class EventCatalog
     {
+        // 峠（約3.5km）のタイムアタックのランクの基準 [秒]。
+        // AI の単独走行（2026-12-02）: 走り屋 2:24.3 / 中級 2:32.9 / ルーキー 2:44.6 から決めた
+        // （S = 走り屋より約3秒速い、A = 中級より約3秒速い、B = ルーキーと同じくらい）
+        const float TougeThresholdS = 141f, TougeThresholdA = 150f, TougeThresholdB = 165f;
+
         /// <summary>
         /// そのコースのイベント（タイムアタックとドリフト）。
         /// ランクの基準は仮の値で、実際に走った感触を見て調整する。
@@ -90,9 +95,11 @@ namespace Mocer.Race
         public static List<CourseEvent> For(TrackDefinition track)
         {
             // 識別名が無い（古い設計図の）ときは、いまあるコースの名前を使う（記録が別々にならないように）
-            string id = !string.IsNullOrEmpty(track.id) ? track.id : track.kind == TrackKind.Touge ? "touge_kirizaka" : "circuit_wangan";
-            if (track.kind == TrackKind.Touge)
+            // （識別名の無い峠は、延ばす前の古い峠）
+            string id = !string.IsNullOrEmpty(track.id) ? track.id : track.kind == TrackKind.Touge ? TrackLibrary.OldTougeId : "circuit_wangan";
+            if (track.kind == TrackKind.Touge && id == TrackLibrary.OldTougeId)
             {
+                // 延ばす前の峠（約1.8km）。シーンを作り直すまでは、こちらの基準のまま
                 return new List<CourseEvent>
                 {
                     new CourseEvent
@@ -107,6 +114,25 @@ namespace Mocer.Race
                         id = id + "_drift", displayName = "ドリフト", mode = EventMode.Drift, laps = 1,
                         thresholdS = 150000f, thresholdA = 90000f, thresholdB = 40000f,
                         prizeS = 50000, prizeA = 30000, prizeB = 18000, prizeC = 8000
+                    }
+                };
+            }
+            if (track.kind == TrackKind.Touge)
+            {
+                // 約3.5km に延ばした峠。1回の走りが約2倍の長さになったので、賞金は約1.6倍、ドリフトの点の基準は2倍にした
+                return new List<CourseEvent>
+                {
+                    new CourseEvent
+                    {
+                        id = id + "_ta", displayName = "タイムアタック", mode = EventMode.TimeAttack, laps = 1,
+                        thresholdS = TougeThresholdS, thresholdA = TougeThresholdA, thresholdB = TougeThresholdB,
+                        prizeS = 80000, prizeA = 48000, prizeB = 28000, prizeC = 12000
+                    },
+                    new CourseEvent
+                    {
+                        id = id + "_drift", displayName = "ドリフト", mode = EventMode.Drift, laps = 1,
+                        thresholdS = 300000f, thresholdA = 180000f, thresholdB = 80000f,
+                        prizeS = 80000, prizeA = 48000, prizeB = 28000, prizeC = 12000
                     }
                 };
             }

@@ -29,6 +29,28 @@ namespace Mocer.Tracks
         [Tooltip("水のたまりやすさ。2 なら周りの2倍の深さになる")] public float waterFactor;
     }
 
+    /// <summary>コースの名所の種類。</summary>
+    public enum TrackFeatureKind
+    {
+        /// <summary>トンネル（山の下をくぐる。中は雨が降らず、路面がぬれない）。</summary>
+        Tunnel,
+        /// <summary>橋（谷をまたぐ。下の地形を掘り下げて、川を流す）。</summary>
+        Bridge,
+        /// <summary>展望台（ガードレールの外の広場。飾りだけで、車は入れない）。</summary>
+        Viewpoint
+    }
+
+    /// <summary>コースの名所（トンネル・橋・展望台）がある区間。</summary>
+    [Serializable]
+    public struct TrackFeature
+    {
+        public TrackFeatureKind kind;
+        [Tooltip("名前（看板などに出す）")] public string name;
+        [Tooltip("区間の始まり（曲線の始まりからの距離 [m]）")] public float from;
+        [Tooltip("区間の終わり（曲線の始まりからの距離 [m]）")] public float to;
+        [Tooltip("道のどちら側にあるか（+1 右、-1 左。展望台用）")] public int side;
+    }
+
     /// <summary>
     /// コース1本の設計図。通る点の並びと、道幅・壁・計測の設定をまとめたもの。
     /// シーン作成メニューがこれをもとに、路面・壁・地形を作る。
@@ -98,6 +120,28 @@ namespace Mocer.Tracks
 
         [Header("雨")]
         public List<PuddleZone> puddleZones = new List<PuddleZone>();
+
+        [Header("名所")]
+        [Tooltip("トンネル・橋・展望台の区間")]
+        public List<TrackFeature> features = new List<TrackFeature>();
+
+        /// <summary>指定した種類の名所が、このコースにあるか。</summary>
+        public bool HasFeature(TrackFeatureKind kind)
+        {
+            if (features == null) return false;
+            foreach (TrackFeature f in features)
+                if (f.kind == kind) return true;
+            return false;
+        }
+
+        /// <summary>その距離が、指定した種類の名所の区間（の前後 margin [m] まで）に入っているか。margin が負なら、区間の端からその分だけ内側。</summary>
+        public bool InFeature(TrackFeatureKind kind, float distance, float margin = 0f)
+        {
+            if (features == null) return false;
+            foreach (TrackFeature f in features)
+                if (f.kind == kind && distance >= f.from - margin && distance <= f.to + margin) return true;
+            return false;
+        }
 
         /// <summary>路面の中心から路面の端まで [m]。</summary>
         public float HalfWidth => roadWidth * 0.5f;

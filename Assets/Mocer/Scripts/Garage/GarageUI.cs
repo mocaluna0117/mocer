@@ -437,7 +437,7 @@ namespace Mocer.Garage
                 int level = i;
                 float x = 10f + i * 134f;
                 ButtonAt(battleRow, x, 50, 128, 34, Mocer.AI.AISkill.Levels[i].name, () => garage.GoBattle(level));
-                EventRecord rec = profile.FindRecord(Mocer.Race.BattleRules.RecordId("touge_kirizaka", i));
+                EventRecord rec = profile.FindRecord(Mocer.Race.BattleRules.RecordId(Mocer.Tracks.TrackLibrary.TougeId, i));
                 Text wins = Label(battleRow, x, 88, 128, 20, 12, FontStyle.Normal, TextAnchor.MiddleCenter);
                 wins.text = rec != null && rec.bestScore > 0 ? $"勝ち {rec.bestScore}回" : "まだ勝っていない";
                 wins.color = rec != null && rec.bestScore > 0 ? Green : Grey;

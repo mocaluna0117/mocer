@@ -56,7 +56,7 @@ namespace Mocer.Tests
         }
 
         /// <summary>峠のシーンの車をAIに運転させて、ゴールまで走らせる（物理はテストから進める）。</summary>
-        static SoloResult SoloRun(AISkill skill, float maxSeconds = 200f)
+        static SoloResult SoloRun(AISkill skill, float maxSeconds = 400f)
         {
             var session = Object.FindAnyObjectByType<CourseSession>();
             var car = Object.FindAnyObjectByType<VehicleController>();
@@ -148,6 +148,7 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(1800000)] // 峠（約3.5km）を車種の数だけ走るので、ふつうの上限（3分）では足りない
         public IEnumerator どの車種でも_AIが峠を走りきれる()
         {
             var log = new StringBuilder("車種ごとの峠（AI 中級）:");
@@ -172,6 +173,7 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(1800000)] // 峠を5回走るので、ふつうの上限（3分）では足りない
         public IEnumerator AIは3段階の強さで峠を走りきり_強いほど速い()
         {
             var results = new SoloResult[AISkill.Levels.Length];
@@ -198,7 +200,7 @@ namespace Mocer.Tests
             yield return new WaitForFixedUpdate();
             yield return new WaitForFixedUpdate();
             SoloResult rain = SoloRun(AISkill.Level(2));
-            log.Append($"\n  走り屋（大雨）: {Describe(rain)}");
+            log.Append($"\n  走り屋（大雨）: {Describe(rain)}{rain.slides}");
             yield return Unload();
             Debug.Log("[SCENARIO] " + log);
 
@@ -211,7 +213,7 @@ namespace Mocer.Tests
             }
             Assert.Greater(results[0].time, results[1].time + 2f, "ルーキーは中級より遅い");
             Assert.Greater(results[1].time, results[2].time + 2f, "中級は走り屋より遅い");
-            Assert.That(results[2].time, Is.InRange(70f, 78f), "走り屋はプレイヤーの自己ベスト（約1分17秒）前後か少し速い");
+            Assert.That(results[2].time, Is.InRange(138f, 150f), "走り屋はタイムアタックのSランクの基準（2分21秒）より少し遅いくらい");
             Assert.Greater(drifting.flicks, 0, "（参考）ドリフトを使う設定にすれば、ヘアピンでサイドブレーキを使う");
             Assert.IsTrue(rain.finished && !rain.spun, "大雨でもスピンせずに走りきる");
             Assert.Greater(rain.time, results[2].time + 3f, "大雨では自分で速さを落とす");

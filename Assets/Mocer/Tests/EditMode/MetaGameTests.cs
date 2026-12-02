@@ -218,7 +218,25 @@ namespace Mocer.Tests
             Assert.Greater(ta.Prize(Rank.S), ta.Prize(Rank.A));
             Assert.Greater(ta.Prize(Rank.C), 0);
             Assert.AreEqual(0, ta.Prize(Rank.None));
-            Assert.AreEqual("touge_kirizaka_ta", ta.id, "記録の名前はコースの識別名から作る");
+            Assert.AreEqual(TrackLibrary.TougeId + "_ta", ta.id, "記録の名前はコースの識別名から作る");
+        }
+
+        [Test]
+        public void 延ばす前の古い峠のシーンでは_古い基準と記録の名前のまま()
+        {
+            // シーンを作り直すまでは、シーンに保存された古い設計図（識別名 touge_kirizaka）が使われる
+            TrackDefinition old = TrackLibrary.CreateTouge();
+            old.id = TrackLibrary.OldTougeId;
+            CourseEvent oldTa = EventCatalog.For(old).Find(e => e.mode == EventMode.TimeAttack);
+            Assert.AreEqual("touge_kirizaka_ta", oldTa.id);
+            Assert.AreEqual(74f, oldTa.thresholdS, "古い峠（約1.8km）の基準");
+
+            old.id = ""; // 識別名が無いもっと古い設計図も、古い峠として扱う
+            Assert.AreEqual("touge_kirizaka_ta", EventCatalog.For(old).Find(e => e.mode == EventMode.TimeAttack).id);
+
+            CourseEvent newTa = EventCatalog.For(TrackLibrary.CreateTouge()).Find(e => e.mode == EventMode.TimeAttack);
+            Assert.Greater(newTa.thresholdS, oldTa.thresholdB, "延ばした峠は基準のタイムも長い");
+            Assert.Greater(newTa.Prize(Rank.S), oldTa.Prize(Rank.S), "長くなったぶん賞金も多い");
         }
 
         // ---- キー配置 ------------------------------------------------------------------

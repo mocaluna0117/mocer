@@ -6,6 +6,7 @@ using Mocer.Controls;
 using Mocer.Hud;
 using Mocer.Race;
 using Mocer.Save;
+using Mocer.Tracks;
 using Mocer.Vehicle;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -127,13 +128,14 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(900000)] // 峠（約3.5km）を2台で走るので、ふつうの上限（3分）では足りないことがある
         public IEnumerator 同じ強さのAI同士なら_2本走って接戦になり_賞金が出る()
         {
             var s = new Setup();
             yield return Prepare(1, 1, s);
             long moneyBefore = GameProfile.Current.money;
             bool shotCountdown = false, shotRunning = false, shotBanner = false;
-            for (float t = 0f; t < 260f && !s.battle.Outcome.HasValue; t += Dt)
+            for (float t = 0f; t < 560f && !s.battle.Outcome.HasValue; t += Dt)
             {
                 Step(s);
                 if (!shotCountdown && s.battle.State == TougeBattle.Phase.Countdown && s.battle.CountdownLeft < 2.5f) { shotCountdown = true; yield return null; Capture("Logs/battle_countdown.png"); }
@@ -155,16 +157,17 @@ namespace Mocer.Tests
             Assert.AreEqual(0, s.player.WallHitCount + s.rival.WallHitCount, "ゴール後も含めて、壁にぶつからない");
             Assert.AreEqual(moneyBefore + b.Prize + b.Bonus, GameProfile.Current.money, "賞金が所持金に入る");
             GameProfile.Reload();
-            Assert.AreEqual(1, GameProfile.Current.FindRecord(BattleRules.RecordId("touge_kirizaka", 1)).runs, "記録がセーブされる");
+            Assert.AreEqual(1, GameProfile.Current.FindRecord(BattleRules.RecordId(TrackLibrary.TougeId, 1)).runs, "記録がセーブされる");
         }
 
         [UnityTest]
+        [Timeout(900000)] // 峠（約3.5km）を2台で走るので、ふつうの上限（3分）では足りないことがある
         public IEnumerator 勝つと賞金と初勝利ボーナスが出て_2回目はボーナスなし()
         {
             var s = new Setup();
             yield return Prepare(2, 0, s); // プレイヤー側=走り屋、相手=ルーキー
             long money0 = GameProfile.Current.money;
-            for (float t = 0f; t < 260f && !s.battle.Outcome.HasValue; t += Dt) Step(s);
+            for (float t = 0f; t < 560f && !s.battle.Outcome.HasValue; t += Dt) Step(s);
             TougeBattle b = s.battle;
             BattleOutcome first = b.Outcome.Value;
             long prize1 = b.Prize, bonus1 = b.Bonus;
@@ -172,19 +175,19 @@ namespace Mocer.Tests
             Debug.Log($"[SCENARIO] バトル 走り屋 vs ルーキー（1回目）:{Describe(b)}");
             // もう一度（Enter と同じ）
             b.BeginBattle();
-            for (float t = 0f; t < 260f && !b.Outcome.HasValue; t += Dt) Step(s);
+            for (float t = 0f; t < 560f && !b.Outcome.HasValue; t += Dt) Step(s);
             BattleOutcome second = b.Outcome.Value;
             long bonus2 = b.Bonus;
             Debug.Log($"[SCENARIO] バトル 走り屋 vs ルーキー（2回目）:{Describe(b)} 接触 {s.player.CarContactCount + s.rival.CarContactCount}回");
             int contacts = s.player.CarContactCount + s.rival.CarContactCount;
             yield return Unload();
             GameProfile.Reload();
-            EventRecord record = GameProfile.Current.FindRecord(BattleRules.RecordId("touge_kirizaka", 0));
+            EventRecord record = GameProfile.Current.FindRecord(BattleRules.RecordId(TrackLibrary.TougeId, 0));
 
             Assert.AreEqual(BattleOutcome.Win, first, "走り屋はルーキーに勝つ");
-            Assert.AreEqual(20000, prize1, "ルーキーに勝った賞金");
-            Assert.AreEqual(10000, bonus1, "初めて勝ったボーナス（5割）");
-            Assert.AreEqual(money0 + 30000, money1);
+            Assert.AreEqual(30000, prize1, "ルーキーに勝った賞金");
+            Assert.AreEqual(15000, bonus1, "初めて勝ったボーナス（5割）");
+            Assert.AreEqual(money0 + prize1 + bonus1, money1, "賞金とボーナスが所持金に入る");
             Assert.AreEqual(BattleOutcome.Win, second);
             Assert.AreEqual(0, bonus2, "2回目はボーナスなし");
             Assert.AreEqual(2, record.bestScore, "勝った回数");
@@ -193,6 +196,7 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(900000)] // 峠（約3.5km）を2台で走るので、ふつうの上限（3分）では足りないことがある
         public IEnumerator 先行が急ブレーキやサイドブレーキを使っても_後追いのAIは追突しない()
         {
             var s = new Setup();
@@ -201,7 +205,7 @@ namespace Mocer.Tests
             float handbrakeLeft = 0f;
             bool stopping = false;
             float minGapAtStop = 99f;
-            for (float t = 0f; t < 200f && s.battle.Heats.Count == 0; t += Dt)
+            for (float t = 0f; t < 400f && s.battle.Heats.Count == 0; t += Dt)
             {
                 s.rival.command = s.rivalAi.Drive(Dt);
                 DriverCommand cmd = s.playerAi.Drive(Dt);
@@ -267,11 +271,12 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(900000)] // 峠（約3.5km）を2台で走るので、ふつうの上限（3分）では足りないことがある
         public IEnumerator 速いAIが遅い車を追っても_追突しない()
         {
             var s = new Setup();
             yield return Prepare(0, 2, s); // プレイヤー側=ルーキー、相手=走り屋
-            for (float t = 0f; t < 260f && !s.battle.Outcome.HasValue; t += Dt) Step(s);
+            for (float t = 0f; t < 560f && !s.battle.Outcome.HasValue; t += Dt) Step(s);
             TougeBattle b = s.battle;
             Debug.Log($"[SCENARIO] バトル ルーキー vs 走り屋:{Describe(b)} 接触 {s.player.CarContactCount + s.rival.CarContactCount}回{contactLog}");
             yield return Unload();
@@ -282,13 +287,14 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(900000)] // 峠（約3.5km）を2台で走るので、ふつうの上限（3分）では足りないことがある
         public IEnumerator 先行が途中で止まっても_後追いは先へ進んでゴールし_バトルは終わる()
         {
             var s = new Setup();
             yield return Prepare(1, 1, s);
             bool stopped = false;
             float passedAt = -1f;
-            for (float t = 0f; t < 260f && s.battle.Heats.Count == 0; t += Dt)
+            for (float t = 0f; t < 420f && s.battle.Heats.Count == 0; t += Dt)
             {
                 // 1本目: 先行（プレイヤー側）が 400m 地点で止まってしまう
                 if (!stopped && s.battle.PlayerProgress.Progress > 400f) { s.playerAi.hold = true; stopped = true; }

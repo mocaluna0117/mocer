@@ -59,6 +59,9 @@ namespace Mocer.Environment
         [Tooltip("雨粒の最大数。多いほどリアルだが重い")]
         public int maxRainDrops = 5000;
 
+        [Tooltip("コース（トンネルの中では雨を降らせないために使う。無くてもよい）")]
+        public Mocer.Tracks.TrackRuntime track;
+
         /// <summary>天気の計算（いまの天気・路面の水）。</summary>
         public WeatherSimulation Simulation { get; private set; }
 
@@ -68,10 +71,15 @@ namespace Mocer.Environment
         /// <summary>いまの路面の水の状態。</summary>
         public TrackWaterState Surface => Simulation.Surface;
 
+        /// <summary>カメラがトンネルの中にいて、雨を降らせていないか。</summary>
+        public bool Sheltered => sheltered;
+
         // ---- 見た目用 ----
         Material skyMaterial;
         ParticleSystem rain;
         Vector3 lastCameraPosition;
+        float cameraTrackDistance = -1f; // カメラがコースのどこにいるか（探す範囲の目安）
+        bool sheltered;                   // カメラがトンネルの中にいる
         readonly Dictionary<VehicleController, ParticleSystem> sprays = new Dictionary<VehicleController, ParticleSystem>();
         readonly List<Color> wetBaseColors = new List<Color>();
         readonly List<float> wetBaseSmoothness = new List<float>();
@@ -351,8 +359,12 @@ namespace Mocer.Environment
         void UpdateRain(WeatherSettings w, float dt)
         {
             if (rain == null) return;
+            // トンネルの中では降らせない（入ったときに、降っている途中の雨粒も消す）
+            bool nowSheltered = CameraInTunnel();
+            if (nowSheltered && !sheltered) rain.Clear();
+            sheltered = nowSheltered;
             var emission = rain.emission;
-            emission.rateOverTime = w.rain * maxRainDrops / 1.4f; // 寿命1.4秒で最大数になる量
+            emission.rateOverTime = sheltered ? 0f : w.rain * maxRainDrops / 1.4f; // 寿命1.4秒で最大数になる量
 
             if (viewCamera != null)
             {
@@ -364,6 +376,25 @@ namespace Mocer.Environment
                 lastCameraPosition = position;
                 rain.transform.position = position + cameraVelocity * 0.7f + Vector3.up * 12f;
             }
+        }
+
+        /// <summary>カメラが、トンネルの入口から少し入った所より奥にいるか。</summary>
+        bool CameraInTunnel()
+        {
+            if (track == null || viewCamera == null || track.definition == null) return false;
+            if (!track.definition.HasFeature(Mocer.Tracks.TrackFeatureKind.Tunnel)) return false; // トンネルが無いコース
+            Mocer.Tracks.TrackPath path = track.Path;
+            if (path == null) return false;
+            Vector3 position = viewCamera.transform.position;
+            // 前の場所の近くだけ探す（毎フレーム全体を探すと重い）。わからないときは全体から探す
+            Mocer.Tracks.TrackProjection p = cameraTrackDistance < 0f
+                ? path.ProjectGlobal(position)
+                : path.Project(position, cameraTrackDistance, 60f);
+            if (p.sqrDistance > 400f) p = path.ProjectGlobal(position); // リセットなどで遠くへ飛んだ
+            cameraTrackDistance = p.distance;
+            const float inside = 6f; // 入口からこれだけ入ったら「中」
+            return track.definition.InFeature(Mocer.Tracks.TrackFeatureKind.Tunnel, p.distance, -inside)
+                   && Mathf.Abs(p.lateral) < track.definition.WallDistance + 1f && p.vertical < 8f;
         }
 
         void UpdateWetRoad()
@@ -406,6 +437,7 @@ namespace Mocer.Environment
             }
             float speed = v.SpeedKmh / 3.6f;
             float water = Mathf.Clamp01(Simulation.Surface.wetness - 0.3f) / 0.7f + Mathf.Clamp01(Simulation.Surface.waterDepthMm / 2f);
+            water *= Mathf.Clamp01(v.RearSurfaceWater); // トンネルの中（ぬれない路面）では水しぶきが上がらない
             var emission = ps.emission;
             emission.rateOverTime = water * Mathf.Clamp01((speed - 5f) / 25f) * 160f;
         }

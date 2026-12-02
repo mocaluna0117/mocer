@@ -64,10 +64,13 @@ namespace Mocer.Race
             return BattleOutcome.Draw;
         }
 
-        /// <summary>賞金（円）。強い相手ほど多い。負けても完走ぶんの少額は出る。</summary>
+        /// <summary>
+        /// 賞金（円）。強い相手ほど多い。負けても完走ぶんの少額は出る。
+        /// （峠を約3.5kmに延ばして1本が約2倍の長さになったので、勝ったときの賞金を1.5倍にした）
+        /// </summary>
         public static long Prize(int level, BattleOutcome outcome)
         {
-            long[] win = { 20000, 40000, 80000 };
+            long[] win = { 30000, 60000, 120000 };
             long w = win[Mathf.Clamp(level, 0, win.Length - 1)];
             switch (outcome)
             {

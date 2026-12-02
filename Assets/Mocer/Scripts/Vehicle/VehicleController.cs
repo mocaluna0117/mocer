@@ -104,6 +104,9 @@ namespace Mocer.Vehicle
         /// <summary>ほかの車とぶつかった回数。</summary>
         public int CarContactCount { get; private set; }
 
+        /// <summary>後輪の下の路面の、水のたまりやすさ（0 = トンネルの中などぬれない路面、1 = 普通）。水しぶきの量に使う。</summary>
+        public float RearSurfaceWater => Mathf.Max(surfaceWater[2], surfaceWater[3]);
+
         /// <summary>前の車の後ろで、空気抵抗がどれだけ減っているか（0〜0.45。スリップストリーム）。</summary>
         public float Slipstream { get; private set; }
 
@@ -364,7 +367,8 @@ namespace Mocer.Vehicle
                     w.conditions.wear = tires[i].wear;
                     w.conditions.temperature = tires[i].temperature;
                 }
-                w.conditions.wetness = trackWetness;
+                // 路面のぬれ具合。水がたまらない路面（トンネルの中: waterFactor 0）はぬれない
+                w.conditions.wetness = trackWetness * Mathf.Clamp01(surfaceWater[i]);
 
                 // タイヤの向き（路面に沿うように、路面の法線成分を取り除く）
                 Vector3 wheelForward = w.steered ? t.rotation * (steerRotation * Vector3.forward) : t.forward;

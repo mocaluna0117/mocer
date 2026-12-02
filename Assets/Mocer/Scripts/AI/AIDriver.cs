@@ -24,8 +24,9 @@ namespace Mocer.AI
         public AISkill Clone() => (AISkill)MemberwiseClone();
 
         /// <summary>
-        /// 3段階の強さ。峠「霧坂」（道幅9mに広げたあと）を1台で走ったときのタイムの目安（ノーマルの車）:
-        /// ルーキー 約1分27秒 / 中級 約1分21秒 / 走り屋 約1分16秒。
+        /// 3段階の強さ。峠「霧坂」（約3.5kmに延ばしたあと）を1台で走ったときのタイムの目安（ノーマルの車）:
+        /// ルーキー 約2分45秒 / 中級 約2分33秒 / 走り屋 約2分24秒。
+        /// （延ばす前の約1.8kmの峠では、約1分27秒 / 約1分21秒 / 約1分16秒だった）
         /// 走り屋のヘアピンのドリフト（driftHairpins）は、道を広げたあとは遅くなりガードレールにこするので、いまは使っていない。
         /// </summary>
         public static readonly AISkill[] Levels =
@@ -189,7 +190,8 @@ namespace Mocer.AI
 
             // ---- 速さ ----
             // 雨・タイヤの摩耗や熱でグリップが落ちていれば、そのぶん曲がれる見込みを下げる
-            float grip = skill.grip * Mathf.Clamp(DriveAssist.RearGripRatio(Car), 0.3f, 1.1f);
+            // 先の道の速さを決めるグリップ。雨の日は、乾いたトンネルの中でも「コース全体のぬれ具合と水の深さ」で考える
+            float grip = skill.grip * Mathf.Clamp(DriveAssist.RearGripRatio(Car, true), 0.3f, 1.1f);
             float target = PlanSpeed(p.distance, v, grip, laneOffset);
 
             // ---- まわりの車 ----
@@ -380,7 +382,7 @@ namespace Mocer.AI
 
             // ---- ヘアピンのドリフト（走り屋）: 入り口でサイドブレーキを一瞬引いて向きを変え、角度を保って回る ----
             sinceFlick += dt;
-            bool goodGrip = DriveAssist.RearGripRatio(Car) > 0.85f; // 雨・すり減ったタイヤ・熱ダレでは使わない
+            bool goodGrip = DriveAssist.RearGripRatio(Car, true) > 0.85f; // 雨・すり減ったタイヤ・熱ダレでは使わない
             // （同じヘアピンで2回引かないよう、前に引いてから6秒は間をあける）
             if (skill.driftHairpins && goodGrip && !Following && flickLeft <= 0f && sinceFlick > 6f && v > 40f / 3.6f && v < 75f / 3.6f)
             {

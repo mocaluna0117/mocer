@@ -84,6 +84,12 @@ namespace Mocer.EditorTools
             Material checker = TexturedMaterial("Checker", CheckerTexture(), 0.2f);
             Material trunk = SkidPadBuilder.GetOrCreateMaterial("TreeTrunk", new Color(0.3f, 0.2f, 0.12f), 0.05f, "Universal Render Pipeline/Lit");
             Material leaves = SkidPadBuilder.GetOrCreateMaterial("TreeLeaves", new Color(0.1f, 0.24f, 0.1f), 0.05f, "Universal Render Pipeline/Lit");
+            TrackLandmarkBuilder.Palette palette = TrackLandmarkBuilder.CreatePalette(GrassTexture());
+
+            // トンネルと橋の区間（道の部品をそこだけ変える）
+            System.Func<float, bool> inTunnel = d => def.InFeature(TrackFeatureKind.Tunnel, d);
+            System.Func<float, bool> onBridge = d => def.InFeature(TrackFeatureKind.Bridge, d);
+            System.Func<float, bool> openRoad = d => !inTunnel(d) && !onBridge(d);
 
             // ---- コース ----
             var root = new GameObject("Track");
@@ -102,12 +108,25 @@ namespace Mocer.EditorTools
                 section.transform.SetParent(root.transform, false);
 
                 // 路面（路肩も含む）。当たり判定あり
-                Mesh roadMesh = TrackMeshBuilder.Strip(path, idx, -roadEdge, roadEdge, 0f, 10f, null, $"{sceneName}_Road_{c:00}");
-                GameObject roadObject = MeshObject(section.transform, "Road", roadMesh, road, true, meshes);
-                TrackSurface surface = roadObject.AddComponent<TrackSurface>();
-                surface.grip = 1f;
-                surface.waterFactor = def.WaterFactorAt(centerDistance);
-                wetRenderers.Add(roadObject.GetComponent<Renderer>());
+                bool tunnelHere = HasAny(path, idx, inTunnel);
+                Mesh roadMesh = TrackMeshBuilder.Strip(path, idx, -roadEdge, roadEdge, 0f, 10f, tunnelHere ? d => !inTunnel(d) : null, $"{sceneName}_Road_{c:00}");
+                if (HasTriangles(roadMesh))
+                {
+                    GameObject roadObject = MeshObject(section.transform, "Road", roadMesh, road, true, meshes);
+                    TrackSurface surface = roadObject.AddComponent<TrackSurface>();
+                    surface.grip = 1f;
+                    surface.waterFactor = def.WaterFactorAt(centerDistance);
+                    wetRenderers.Add(roadObject.GetComponent<Renderer>());
+                }
+                if (tunnelHere)
+                {
+                    // トンネルの中の路面: 雨でもぬれない（水がたまらない・ぬれた見た目にしない）
+                    Mesh dryMesh = TrackMeshBuilder.Strip(path, idx, -roadEdge, roadEdge, 0f, 10f, inTunnel, $"{sceneName}_TunnelRoad_{c:00}");
+                    GameObject dryObject = MeshObject(section.transform, "TunnelRoad", dryMesh, road, true, meshes);
+                    TrackSurface drySurface = dryObject.AddComponent<TrackSurface>();
+                    drySurface.grip = 1f;
+                    drySurface.waterFactor = 0f;
+                }
 
                 // 白線（両端の実線と、峠はセンターラインの破線）。当たり判定なし
                 var lineParts = new List<Mesh>
@@ -137,13 +156,32 @@ namespace Mocer.EditorTools
                     }
                 }
 
-                // 壁（左右）。当たり判定あり
+                // 壁（左右）。当たり判定あり。トンネルの中はタイル張りの高い壁、橋の上はコンクリートの欄干（どれも同じ位置）
+                bool special = HasAny(path, idx, d => !openRoad(d));
                 Mesh walls = Combine(new List<Mesh>
                 {
-                    TrackMeshBuilder.Wall(path, idx, -def.WallDistance, -0.8f, def.wallHeight, 4f),
-                    TrackMeshBuilder.Wall(path, idx, def.WallDistance, -0.8f, def.wallHeight, 4f)
+                    TrackMeshBuilder.Wall(path, idx, -def.WallDistance, -0.8f, def.wallHeight, 4f, "Wall", special ? openRoad : null),
+                    TrackMeshBuilder.Wall(path, idx, def.WallDistance, -0.8f, def.wallHeight, 4f, "Wall", special ? openRoad : null)
                 }, $"{sceneName}_Walls_{c:00}");
-                MeshObject(section.transform, "Walls", walls, wall, true, meshes);
+                if (HasTriangles(walls)) MeshObject(section.transform, "Walls", walls, wall, true, meshes);
+                if (tunnelHere)
+                {
+                    Mesh tunnelWalls = Combine(new List<Mesh>
+                    {
+                        TrackMeshBuilder.Wall(path, idx, -def.WallDistance, -0.8f, TrackLandmarkBuilder.TunnelWallTop, 4f, "Wall", inTunnel),
+                        TrackMeshBuilder.Wall(path, idx, def.WallDistance, -0.8f, TrackLandmarkBuilder.TunnelWallTop, 4f, "Wall", inTunnel)
+                    }, $"{sceneName}_TunnelWalls_{c:00}");
+                    MeshObject(section.transform, "TunnelWalls", tunnelWalls, palette.tunnelWall, true, meshes);
+                }
+                if (HasAny(path, idx, onBridge))
+                {
+                    Mesh parapets = Combine(new List<Mesh>
+                    {
+                        TrackMeshBuilder.Wall(path, idx, -def.WallDistance, -0.8f, 1.05f, 4f, "Wall", onBridge),
+                        TrackMeshBuilder.Wall(path, idx, def.WallDistance, -0.8f, 1.05f, 4f, "Wall", onBridge)
+                    }, $"{sceneName}_Parapets_{c:00}");
+                    MeshObject(section.transform, "Parapets", parapets, palette.concrete, true, meshes);
+                }
             }
 
             // 峠は道の両端（スタートの後ろ・ゴールの先）を壁でふさぐ
@@ -162,7 +200,46 @@ namespace Mocer.EditorTools
             var index = new TrackSpatialIndex(path);
             Terrain terrain = CreateTerrain(def, path, index, sceneName, out float[,] heights, out Vector2 origin, out Vector2 size);
             CreateFarGround(terrain, origin, size, sceneName, meshes);
-            CreateTrees(def, index, terrain, heights, origin, size, sceneName, trunk, leaves, meshes);
+
+            // ---- 名所（トンネル・橋・展望台） ----
+            var landmarks = new TrackTerrain.Landmarks(path, def);
+            var landmarkRoot = new GameObject("Landmarks").transform;
+            TrackLandmarkBuilder.TunnelHill hill = null;
+            int valleyIndex = 0;
+            foreach (TrackFeature feature in def.features ?? new List<TrackFeature>())
+            {
+                switch (feature.kind)
+                {
+                    case TrackFeatureKind.Tunnel:
+                        hill = new TrackLandmarkBuilder.TunnelHill(path, def, feature, index, heights, origin, size);
+                        TrackLandmarkBuilder.BuildTunnel(landmarkRoot, path, def, feature, hill, palette, sceneName, meshes);
+                        break;
+                    case TrackFeatureKind.Bridge:
+                        TrackLandmarkBuilder.BuildBridge(landmarkRoot, path, def, feature, landmarks.valleys[valleyIndex++],
+                                                         (x, z) => TrackTerrain.Sample(heights, origin, size, x, z), palette, sceneName, meshes);
+                        break;
+                    case TrackFeatureKind.Viewpoint:
+                        TrackLandmarkBuilder.BuildViewpoint(landmarkRoot, path, def, feature, palette, sceneName, meshes);
+                        break;
+                }
+            }
+
+            // ---- 道ばたの景色（矢羽根・標識・街灯・擁壁・岩）。峠だけ ----
+            if (def.kind == TrackKind.Touge)
+            {
+                TrackSceneryBuilder.Palette scenery = TrackSceneryBuilder.CreatePalette(RockTexture());
+                TrackSceneryBuilder.Build(landmarkRoot, path, def, index, heights, origin, size, palette, scenery, landmarks, hill, sceneName, meshes);
+            }
+
+            // 木の葉の色: 針葉樹（濃い緑）、広葉樹（明るい緑）、紅葉（赤）、黄葉（黄）
+            Material[] treeMaterials =
+            {
+                trunk, leaves,
+                SkidPadBuilder.GetOrCreateMaterial("TreeLeavesBroad", new Color(0.2f, 0.36f, 0.11f), 0.05f, "Universal Render Pipeline/Lit"),
+                SkidPadBuilder.GetOrCreateMaterial("TreeLeavesRed", new Color(0.72f, 0.2f, 0.07f), 0.05f, "Universal Render Pipeline/Lit"),
+                SkidPadBuilder.GetOrCreateMaterial("TreeLeavesYellow", new Color(0.82f, 0.6f, 0.1f), 0.05f, "Universal Render Pipeline/Lit")
+            };
+            CreateTrees(def, path, index, landmarks, hill, terrain, heights, origin, size, sceneName, treeMaterials, meshes);
             if (def.kind == TrackKind.Circuit) CreateCircuitBuildings(def, path);
 
             // メッシュをアセットとして保存する（シーンから参照できるように、シーンより先に保存する）
@@ -207,6 +284,7 @@ namespace Mocer.EditorTools
             weather.sun = sun;
             weather.viewCamera = cam;
             weather.wetRenderers = wetRenderers;
+            weather.track = runtime;
             Texture2D softDot = SkidPadBuilder.GetOrCreateSoftDotTexture();
             weather.rainMaterial = SkidPadBuilder.GetOrCreateParticleMaterial("RainDrop", new Color(0.78f, 0.82f, 0.9f, 0.5f), softDot);
             weather.sprayMaterial = SkidPadBuilder.GetOrCreateParticleMaterial("Spray", new Color(0.9f, 0.92f, 0.95f, 0.35f), softDot);
@@ -275,7 +353,7 @@ namespace Mocer.EditorTools
 
         // ---- 部品 --------------------------------------------------------------
 
-        static GameObject MeshObject(Transform parent, string name, Mesh mesh, Material material, bool collider, List<Mesh> store)
+        internal static GameObject MeshObject(Transform parent, string name, Mesh mesh, Material material, bool collider, List<Mesh> store)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
@@ -287,12 +365,55 @@ namespace Mocer.EditorTools
             return go;
         }
 
+        /// <summary>
+        /// その場所に生える木の種類。峠は、針葉樹の林と広葉樹の林がまだらに分かれ、広葉樹の一部は紅葉している。
+        /// サーキットは針葉樹だけ。
+        /// </summary>
+        static TrackMeshBuilder.TreeKind TreeKindAt(TrackDefinition def, float x, float z, System.Random random)
+        {
+            if (def.kind != TrackKind.Touge) return TrackMeshBuilder.TreeKind.Conifer;
+            float broad = Mathf.PerlinNoise(x * 0.008f + 3.7f, z * 0.008f + 8.1f); // 広葉樹の林になりやすい所
+            if ((float)random.NextDouble() > Mathf.SmoothStep(0.1f, 0.9f, Mathf.InverseLerp(0.35f, 0.65f, broad)))
+                return TrackMeshBuilder.TreeKind.Conifer;
+            float autumn = (float)random.NextDouble();
+            if (autumn < 0.2f) return TrackMeshBuilder.TreeKind.AutumnRed;
+            if (autumn < 0.38f) return TrackMeshBuilder.TreeKind.AutumnYellow;
+            return TrackMeshBuilder.TreeKind.Broadleaf;
+        }
+
+        /// <summary>区画の中に、条件に合う点が1つでもあるか。</summary>
+        static bool HasAny(TrackPath path, int[] indices, System.Func<float, bool> test)
+        {
+            foreach (int i in indices)
+                if (test(path.frames[i].distance)) return true;
+            return false;
+        }
+
+        static bool HasTriangles(Mesh mesh) => mesh != null && mesh.GetIndexCount(0) > 0;
+
+        /// <summary>木を植えない場所: 展望台の広場の上と、橋の下の川の中。</summary>
+        static bool OnPlazaOrRiver(TrackDefinition def, TrackPath path, TrackTerrain.Landmarks landmarks, int nearest, float x, float y, float z)
+        {
+            foreach (TrackTerrain.Valley v in landmarks.valleys)
+                if (v.InRiver(x, z, y, 2f)) return true;
+            if (nearest < 0) return false;
+            TrackFrame f = path.frames[nearest];
+            foreach (TrackFeature vp in landmarks.viewpoints)
+            {
+                if (f.distance < vp.from - 15f || f.distance > vp.to + 15f) continue;
+                float lateral = (x - f.position.x) * f.right.x + (z - f.position.z) * f.right.z;
+                // 広場の上と、その先 40m（展望台からの眺めをふさがないように）には木を植えない
+                if (lateral * vp.side > 0f && lateral * vp.side < def.WallDistance + TrackTerrain.ViewpointDepth + 40f) return true;
+            }
+            return false;
+        }
+
         /// <summary>いくつかのメッシュを1つにまとめる（描く回数を減らすため）。</summary>
         static Mesh Combine(List<Mesh> parts, string name)
         {
             var instances = new List<CombineInstance>();
             foreach (Mesh m in parts)
-                if (m.vertexCount > 0) instances.Add(new CombineInstance { mesh = m, transform = Matrix4x4.identity });
+                if (m.vertexCount > 0 && m.GetIndexCount(0) > 0) instances.Add(new CombineInstance { mesh = m, transform = Matrix4x4.identity });
             var mesh = new Mesh { name = name };
             mesh.CombineMeshes(instances.ToArray(), true, true);
             foreach (Mesh m in parts) Object.DestroyImmediate(m);
@@ -346,16 +467,8 @@ namespace Mocer.EditorTools
                                      out float[,] heights, out Vector2 origin, out Vector2 size)
         {
             // コースの範囲 + 周り220m
-            Vector2 min = new Vector2(float.MaxValue, float.MaxValue), max = new Vector2(float.MinValue, float.MinValue);
-            foreach (TrackFrame f in path.frames)
-            {
-                min = Vector2.Min(min, new Vector2(f.position.x, f.position.z));
-                max = Vector2.Max(max, new Vector2(f.position.x, f.position.z));
-            }
-            const float margin = 220f;
-            origin = min - Vector2.one * margin;
-            size = max - min + Vector2.one * margin * 2f;
-            const int resolution = 513;
+            TrackTerrain.Extent(path, out origin, out size);
+            int resolution = TrackTerrain.ResolutionFor(def);
             heights = TrackTerrain.ComputeHeights(path, def, index, origin, size, resolution);
 
             float low = float.MaxValue, high = float.MinValue;
@@ -374,7 +487,8 @@ namespace Mocer.EditorTools
             TerrainLayer grass = Layer("Grass", GrassTexture(), 6f);
             TerrainLayer rock = Layer("Rock", RockTexture(), 10f);
             data.terrainLayers = new[] { grass, rock };
-            const int alphaRes = 256;
+            // 草と岩の塗り分けの細かさ（地形の点の数の半分）
+            int alphaRes = (resolution - 1) / 2;
             data.alphamapResolution = alphaRes;
             var alpha = new float[alphaRes, alphaRes, 2];
             for (int z = 0; z < alphaRes; z++)
@@ -432,28 +546,39 @@ namespace Mocer.EditorTools
             go.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
-        static void CreateTrees(TrackDefinition def, TrackSpatialIndex index, Terrain terrain, float[,] heights, Vector2 origin, Vector2 size,
-                                string sceneName, Material trunk, Material leaves, List<Mesh> store)
+        static void CreateTrees(TrackDefinition def, TrackPath path, TrackSpatialIndex index, TrackTerrain.Landmarks landmarks,
+                                TrackLandmarkBuilder.TunnelHill hill, Terrain terrain, float[,] heights, Vector2 origin, Vector2 size,
+                                string sceneName, Material[] materials, List<Mesh> store)
         {
-            int target = def.kind == TrackKind.Touge ? 1100 : 320;
+            int target = def.kind == TrackKind.Touge ? 2200 : 320; // 峠は約3.5kmに延ばしたので、木も約2倍
             float maxDistance = def.kind == TrackKind.Touge ? 170f : 120f;
             var random = new System.Random(def.kind == TrackKind.Touge ? 7 : 11);
             const float tileSize = 150f;
-            var tiles = new Dictionary<Vector2Int, (List<Vector3> positions, List<float> scales)>();
+            var tiles = new Dictionary<Vector2Int, (List<Vector3> positions, List<float> scales, List<TrackMeshBuilder.TreeKind> kinds)>();
             int placed = 0;
             for (int attempt = 0; attempt < target * 30 && placed < target; attempt++)
             {
                 float x = origin.x + (float)random.NextDouble() * size.x;
                 float z = origin.y + (float)random.NextDouble() * size.y;
-                float d = index.NearestDistance(x, z, maxDistance, out _);
+                float d = index.NearestDistance(x, z, maxDistance, out int nearest);
                 if (d < def.WallDistance + 7f || d > maxDistance) continue;
-                float steep = terrain.terrainData.GetSteepness((x - origin.x) / size.x, (z - origin.y) / size.y);
-                if (steep > 38f) continue;
                 float y = TrackTerrain.Sample(heights, origin, size, x, z) - 0.2f;
+                if (hill != null && hill.TryHeight(x, z, out float hillY))
+                {
+                    y = hillY - 0.2f; // トンネルの上の山に植える
+                }
+                else
+                {
+                    float steep = terrain.terrainData.GetSteepness((x - origin.x) / size.x, (z - origin.y) / size.y);
+                    if (steep > 38f) continue;
+                }
+                if (OnPlazaOrRiver(def, path, landmarks, nearest, x, y, z)) continue;
                 var key = new Vector2Int(Mathf.FloorToInt(x / tileSize), Mathf.FloorToInt(z / tileSize));
-                if (!tiles.TryGetValue(key, out var tile)) tiles[key] = tile = (new List<Vector3>(), new List<float>());
+                if (!tiles.TryGetValue(key, out var tile))
+                    tiles[key] = tile = (new List<Vector3>(), new List<float>(), new List<TrackMeshBuilder.TreeKind>());
                 tile.positions.Add(new Vector3(x, y, z));
                 tile.scales.Add(0.75f + (float)random.NextDouble() * 0.6f);
+                tile.kinds.Add(TreeKindAt(def, x, z, random));
                 placed++;
             }
 
@@ -461,11 +586,11 @@ namespace Mocer.EditorTools
             int n = 0;
             foreach (var pair in tiles)
             {
-                Mesh mesh = TrackMeshBuilder.Trees(pair.Value.positions, pair.Value.scales, $"{sceneName}_Trees_{n++:00}");
+                Mesh mesh = TrackMeshBuilder.Trees(pair.Value.positions, pair.Value.scales, pair.Value.kinds, $"{sceneName}_Trees_{n++:00}");
                 var go = new GameObject("TreeGroup");
                 go.transform.SetParent(parent, false);
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                go.AddComponent<MeshRenderer>().sharedMaterials = new[] { trunk, leaves };
+                go.AddComponent<MeshRenderer>().sharedMaterials = materials;
                 go.isStatic = true;
                 store.Add(mesh);
             }
@@ -553,7 +678,7 @@ namespace Mocer.EditorTools
         }
 
         /// <summary>テクスチャを作って PNG で保存する（すでにあればそれを使う）。</summary>
-        static Texture2D GeneratedTexture(string name, int width, int height, System.Func<int, int, System.Random, Color> pixel, bool point = false)
+        internal static Texture2D GeneratedTexture(string name, int width, int height, System.Func<int, int, System.Random, Color> pixel, bool point = false)
         {
             string path = $"{SkidPadBuilder.GeneratedDir}/{name}.png";
             Texture2D existing = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
