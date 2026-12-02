@@ -1,0 +1,31 @@
+# テストとビルド
+
+## 前提
+
+- **Unity Hub が起動していて、サインインしていること。** 閉じていると `No valid Unity Editor license found`（終了コード 198）で失敗する。`open -g -a "Unity Hub"` で起動して、10 秒ほど待つ
+- 同じプロジェクトを Unity エディタで開いているあいだは、本体ではテストできない（同じプロジェクトを2つ同時には開けない）。そのときは**プロジェクトの複製**で実行する
+
+## コマンド（プロジェクトのフォルダで実行）
+
+| やりたいこと | コマンド |
+| --- | --- |
+| 複製でテスト（エディタを開いたままでよい） | `Tools/run_in_clone.sh <複製先> [playmode\|editmode\|all\|build]` |
+| 特定のテストだけ | `RACE_FILTER="名前の一部" Tools/run_in_clone.sh <複製先> playmode` |
+| 複製先のシーンを消さずに使う | `RACE_KEEP_SCENES=1 Tools/run_in_clone.sh <複製先> playmode` など |
+| 本体で全部（エディタを閉じているとき） | `Tools/run_all.sh`（シーン作成 → プレビュー画像 → EditMode → PlayMode） |
+| 本体で EditMode / PlayMode だけ | `Tools/run_editmode.sh` / `Tools/run_playmode.sh` |
+| Mac 用アプリを作って、起動を確かめる | `Tools/build_mac.sh`（アプリを `-raceSelfCheck <フォルダ>` で起動し、全シーンを撮影して終わる。一時セーブを使う） |
+| テストのログを見る | `python3 Tools/show_log.py Logs/playmode.xml <名前の一部> [行数]` |
+
+- 複製先は、Claude のセッションごとの一時フォルダ（scratchpad）に置く。一時フォルダはセッションが変わったり Mac を再起動したりすると使えなくなるので、新しいセッションでは新しい複製を作る
+- **シーンを使うテストは、必ず新しく作ったシーンで流す。** `playmode` / `editmode` は、複製先の Assets（シーンも含む）を本体の中身で上書きする。本体のシーンは、ユーザーが「すべてのシーンを作成」を実行するまで古いままのことがある。そのまま流すと古いコースでテストしてしまう（実際に、走行ラインの数値を古い峠で測って間違えかけた）。新しい複製では最初に `all`、そのあとは `RACE_KEEP_SCENES=1` を付ける。シーンを作るスクリプトを変えたときは `all` で作り直す
+- 複製で作ったアプリは `<複製先>/Builds/Mac/MOCER.app`。本体の `Builds/Mac/` へコピーしてユーザーに渡す。ユーザーが自分で作るときは、メニューで「すべてのシーンを作成」→「ビルド > Mac用のアプリを作る」の順に実行する（Title をシーンの一覧に入れるため）
+- テストの結果とログは `Logs/`（`editmode.xml`、`playmode.xml`、`*.log`）。テストで撮った画像は `Logs/*.png`（例: `driving_line_green.png` / `_yellow` / `_red` / `_top`）
+- Unity がまれに終了コード 138 / 139（Burst のクラッシュ）で落ちることがある。テストの失敗ではないので、もう一度流す
+
+## テストを書くときの注意
+
+- バッチモード（画面を出さずに動かすモード）では `WaitForEndOfFrame` と `OnGUI` が動かない。画面を撮るときは `camera.Render()` を3回ほど呼んでから RenderTexture を読む（1枚目は白飛びする）
+- 壁にたくさん当たるテストは、物理エンジン（PhysX）の接触の解き方が実行ごとに少し変わり、結果がばらつく（スピン 0〜3 回など）。回数ではなく、言いたいことの中心（ドリフトの時間など）で判定する
+- セーブは一時ファイル、音は消音になる（どちらも SetUpFixture が自動で行う）。本物のセーブに書いたり、音を出したりしないこと
+- 手応えを測るテストの例: `VehicleScenarioTests` の「ドリフトのしやすさ_キーボード」、`TrackDriveTests` の「キーボードで峠をドリフトしながら下る」
