@@ -41,8 +41,8 @@ namespace Mocer.Tests
             foreach (string name in new[] { "Quay", "FerrisWheel", "Lighthouse", "PortCranes", "CityBuildingsA", "BayBridge", "Ships" })
                 Assert.IsNotNull(root.transform.Find("Bay/" + name), name + " がある");
 
-            // 灯台の明かり・ビルの窓・広告の看板は自分で光る（材料をファイルにすると光る設定が消える不具合があった。SkidPadBuilder.KeepEmission）
-            foreach (string name in new[] { "Bay/LighthouseLamp", "Bay/CityBuildingsA", "Trackside/AdBoards/AdBoardsRight" })
+            // 灯台の明かり・ビルの窓・広告の看板・観覧車の電球・ブレーキの目安の看板（逆光でも読めるように）は自分で光る（材料をファイルにすると光る設定が消える不具合があった。SkidPadBuilder.KeepEmission）
+            foreach (string name in new[] { "Bay/LighthouseLamp", "Bay/CityBuildingsA", "Trackside/AdBoards/AdBoardsRight", "Bay/FerrisWheelLights", "Trackside/BrakeBoards/BrakeBoard100" })
             {
                 Transform t = root.transform.Find(name);
                 Assert.IsNotNull(t, name + " がある");

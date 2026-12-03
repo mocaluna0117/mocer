@@ -389,11 +389,10 @@ namespace Mocer.EditorTools
         internal static void KeepEmission(Material material)
         {
             if (material == null) return;
-            if (material.IsKeywordEnabled("_EMISSION") && (material.globalIlluminationFlags & MaterialGlobalIlluminationFlags.AnyEmissive) != 0) return;
             material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
             material.EnableKeyword("_EMISSION");
             EditorUtility.SetDirty(material);
-            AssetDatabase.SaveAssetIfDirty(material);
+            AssetDatabase.SaveAssetIfDirty(material); // 呼ぶ前に変えた色なども、ここでいっしょに保存される
         }
 
         /// <summary>"Assets/A/B/C" のようなフォルダを、無ければ親から順に作る。</summary>

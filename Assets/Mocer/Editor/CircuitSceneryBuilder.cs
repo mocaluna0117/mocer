@@ -346,9 +346,10 @@ namespace Mocer.EditorTools
                     Vector3 normal = (-fwd - right * outside * 0.25f).normalized; // 走ってくる車のほう（少しコースの内側）を向く
                     // 数字の板（atlas の 3 段のうち、上から 150・100・50）
                     float v0 = 2f - n; // 150 → 上の段、50 → 下の段
-                    faces.Quad(foot + Vector3.up * 1.95f, normal, Vector3.up, 1.6f, 1.1f, new Rect(0f, v0 / 3f, 1f, 1f / 3f));
-                    posts.Box(foot + Vector3.up * 1.95f - normal * 0.06f, Quaternion.LookRotation(normal, Vector3.up), new Vector3(1.7f, 1.2f, 0.1f), Uv.Point(Palette.DarkGrey));
-                    posts.Box(foot + Vector3.up * 0.4f - normal * 0.08f, Quaternion.LookRotation(normal, Vector3.up), new Vector3(0.12f, 2.0f, 0.12f), Uv.Point(Palette.DarkGrey));
+                    // 板は幅 2.2m・高さ 1.5m（遠くからでも数字が読めるように、はじめの 1.6 × 1.1m から大きくした）
+                    faces.Quad(foot + Vector3.up * 2.25f, normal, Vector3.up, 2.2f, 1.5f, new Rect(0f, v0 / 3f, 1f, 1f / 3f));
+                    posts.Box(foot + Vector3.up * 2.25f - normal * 0.06f, Quaternion.LookRotation(normal, Vector3.up), new Vector3(2.3f, 1.6f, 0.1f), Uv.Point(Palette.DarkGrey));
+                    posts.Box(foot + Vector3.up * 0.75f - normal * 0.08f, Quaternion.LookRotation(normal, Vector3.up), new Vector3(0.14f, 2.3f, 0.14f), Uv.Point(Palette.DarkGrey));
                     faces.Emit(group, $"BrakeBoard{meters}", m.brakeBoards, false, $"{sceneName}_BrakeBoard_{count}", store);
                     posts.Emit(group, $"BrakeBoardBack{meters}", m.palette, false, $"{sceneName}_BrakeBoardBack_{count}", store);
                     count++;
@@ -433,6 +434,25 @@ namespace Mocer.EditorTools
                 Vector3 p = hub + Circle(along, Mathf.PI * 2f * i / gondolas) * radius - Vector3.up * 1.8f;
                 cabins.Box(p, Quaternion.LookRotation(along, Vector3.up), new Vector3(2.6f, 2.6f, 2.2f), Uv.Point(colors[i % colors.Length]));
             }
+            // 電球（夜に光る。ユーザーの希望、2026-12-03）: 2 枚の輪の外側の面に、ふちは暖かい白、スポークは虹の色で並べる。
+            // 電球は輪の骨組みより少し外に出して、骨組みに埋もれないようにする
+            var bulbs = new Batch();
+            Palette[] rainbow = { Palette.Red, Palette.Orange, Palette.Yellow, Palette.Green, Palette.SkyBlue, Palette.Pink };
+            Quaternion bulbRotation = Quaternion.LookRotation(along, Vector3.up);
+            foreach (float side in new[] { -1f, 1f })
+            {
+                Vector3 c = hub + axis * side * 1.8f;
+                const int rimBulbs = 96;
+                for (int i = 0; i < rimBulbs; i++)
+                    bulbs.Box(c + axis * side * 0.45f + Circle(along, Mathf.PI * 2f * i / rimBulbs) * radius, bulbRotation, new Vector3(0.45f, 0.45f, 0.45f), Uv.Point(Palette.Cream));
+                for (int i = 0; i < spokes; i++)
+                {
+                    Vector3 dir = Circle(along, Mathf.PI * 2f * i / spokes);
+                    for (float r = 5f; r < radius - 1.5f; r += 3f)
+                        bulbs.Box(c + axis * side * 0.25f + dir * r, bulbRotation, new Vector3(0.35f, 0.35f, 0.35f), Uv.Point(rainbow[i % rainbow.Length]));
+                }
+            }
+            bulbs.Emit(parent, "FerrisWheelLights", m.wheelLights, false, $"{sceneName}_FerrisWheelLights", store);
             // 乗り場の建物
             frame.Box(ground + Vector3.up * 2f, Quaternion.LookRotation(along, Vector3.up), new Vector3(16f, 6f, 30f), Uv.Point(Palette.Cream));
             // 影は落とさない（メインストレートの路面に太い影の縞ができて、走るときに見づらかったため）
@@ -881,7 +901,7 @@ namespace Mocer.EditorTools
 
         sealed class Materials
         {
-            public readonly Material palette, paletteLit, concrete, shutters, windowsWhite, windowsBlue, windowsBeige, brakeBoards, lamp;
+            public readonly Material palette, paletteLit, concrete, shutters, windowsWhite, windowsBlue, windowsBeige, brakeBoards, lamp, wheelLights;
 
             public Materials()
             {
@@ -894,7 +914,13 @@ namespace Mocer.EditorTools
                 windowsWhite = Mat("BayWindowsWhite", new Color(0.95f, 0.95f, 0.95f), 0.55f, WindowTexture(), lit, 0.7f);
                 windowsBlue = Mat("BayWindowsBlue", new Color(0.72f, 0.8f, 0.92f), 0.7f, WindowTexture(), lit, 0.7f);
                 windowsBeige = Mat("BayWindowsBeige", new Color(0.95f, 0.88f, 0.76f), 0.45f, WindowTexture(), lit, 0.7f);
-                brakeBoards = Mat("BayBrakeBoards", Color.white, 0.3f, BrakeBoardTexture());
+                // ブレーキの目安の看板: 自分で光らせる（本物は光を跳ね返す反射材の板）。
+                // 光らないと、太陽を背にした看板の表が影になって、数字が読めなかった（2026-12-03 のユーザーの声「逆光で全然なんだかわからない」）。
+                // 光る模様に看板の模様そのものを使うので、白い所だけ光り、黒い数字は黒いまま
+                Texture2D boards = BrakeBoardTexture();
+                brakeBoards = Mat("BayBrakeBoards", Color.white, 0.3f, boards, boards, 0.85f);
+                // 観覧車の電球: 色見本の色で光る（1 つの材料で何色も出せる）
+                wheelLights = Mat("BayWheelLights", Color.white, 0.4f, PaletteTexture(), PaletteTexture(), 1.4f);
                 lamp = Mat("BayLighthouseLamp", new Color(1f, 0.95f, 0.8f), 0.5f, null, null, 0f, new Color(1f, 0.92f, 0.7f) * 3f);
             }
         }
@@ -907,17 +933,23 @@ namespace Mocer.EditorTools
             if (material == null)
             {
                 material = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name };
-                material.SetColor("_BaseColor", color);
-                if (texture != null) material.SetTexture("_BaseMap", texture);
-                material.SetFloat("_Smoothness", smoothness);
-                if (glows)
-                {
-                    if (emissionMap != null) material.SetTexture("_EmissionMap", emissionMap);
-                    material.SetColor("_EmissionColor", emissionColor != default ? emissionColor : Color.white * emission);
-                }
                 AssetDatabase.CreateAsset(material, path);
             }
-            if (glows) SkidPadBuilder.KeepEmission(material); // 光る設定（URP に消されないように入れる）
+            // 色・模様・光り方は、すでにある材料にも毎回入れ直す（ここの値を変えたら、シーンを作り直すだけで届くように）
+            material.SetColor("_BaseColor", color);
+            material.SetTexture("_BaseMap", texture);
+            material.SetFloat("_Smoothness", smoothness);
+            if (glows)
+            {
+                material.SetTexture("_EmissionMap", emissionMap);
+                material.SetColor("_EmissionColor", emissionColor != default ? emissionColor : Color.white * emission);
+                SkidPadBuilder.KeepEmission(material); // 光る設定（URP に消されないように入れる）。色の変更もいっしょに保存される
+            }
+            else
+            {
+                EditorUtility.SetDirty(material);
+                AssetDatabase.SaveAssetIfDirty(material);
+            }
             return material;
         }
 

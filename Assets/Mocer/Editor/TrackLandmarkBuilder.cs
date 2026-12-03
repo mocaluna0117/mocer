@@ -35,7 +35,9 @@ namespace Mocer.EditorTools
             {
                 concrete = Textured("Concrete", ConcreteTexture(), 0.1f),
                 tunnelWall = Textured("TunnelWall", TunnelTileTexture(), 0.35f),
-                lamp = Emissive("TunnelLamp", new Color(1f, 0.72f, 0.38f), 3.5f),
+                // 昔ながらのトンネルの橙色の照明（ナトリウム灯）。ユーザーが白（LED 風）より橙を選んだ（2026-12-03）。
+                // 光の強さは、赤が少し 1 を超えるくらいにする（強すぎると 1 を超えた分が切られて、色が白く飛ぶ）
+                lamp = Emissive("TunnelLamp", new Color(1f, 0.55f, 0.12f), 1.25f),
                 water = SkidPadBuilder.GetOrCreateMaterial("RiverWater", new Color(0.10f, 0.20f, 0.22f), 0.93f, "Universal Render Pipeline/Lit"),
                 paving = Textured("Paving", PavingTexture(), 0.2f),
                 metal = SkidPadBuilder.GetOrCreateMaterial("RailMetal", new Color(0.55f, 0.57f, 0.6f), 0.6f, "Universal Render Pipeline/Lit"),
@@ -102,7 +104,7 @@ namespace Mocer.EditorTools
                 light.transform.SetParent(root, false);
                 light.transform.position = f.position + Vector3.up * (TunnelCrown - 1f);
                 light.type = LightType.Point;
-                light.color = new Color(1f, 0.75f, 0.45f);
+                light.color = new Color(1f, 0.62f, 0.28f); // 照明と同じ橙色（トンネルの中が橙色に照らされる）
                 light.range = 26f;
                 light.intensity = 3f;
                 light.shadows = LightShadows.None;
@@ -606,11 +608,12 @@ namespace Mocer.EditorTools
             if (material == null)
             {
                 material = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name };
-                material.SetColor("_BaseColor", color);
-                material.SetColor("_EmissionColor", color * intensity);
                 AssetDatabase.CreateAsset(material, path);
             }
-            // 光る設定（前に作った材料で消えていた分も、ここで直る）
+            // 色は、すでにある材料にも毎回入れ直す（ここの値を変えたら、シーンを作り直すだけで届くように）
+            material.SetColor("_BaseColor", color);
+            material.SetColor("_EmissionColor", color * intensity);
+            // 光る設定（前に作った材料で消えていた分も、ここで直る）。色の変更もいっしょに保存される
             SkidPadBuilder.KeepEmission(material);
             return material;
         }
