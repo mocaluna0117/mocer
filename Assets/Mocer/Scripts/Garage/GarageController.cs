@@ -252,6 +252,14 @@ namespace Mocer.Garage
             Changed?.Invoke();
         }
 
+        /// <summary>ゼロヨンの変速を切り替える（MT ⇔ AT）。ゼロヨンだけの設定で、ほかのコースはいつも AT で始まる。</summary>
+        public void ToggleDragShift()
+        {
+            Profile.dragShift = Profile.dragShift == 1 ? 0 : 1;
+            GameProfile.Save();
+            Changed?.Invoke();
+        }
+
         /// <summary>峠バトルへ。level は相手の強さ（0=ルーキー, 1=中級, 2=走り屋）。</summary>
         public void GoBattle(int level)
         {

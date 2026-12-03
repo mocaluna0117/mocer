@@ -74,12 +74,29 @@ namespace Mocer.Environment
         /// <summary>カメラがトンネルの中にいて、雨を降らせていないか。</summary>
         public bool Sheltered => sheltered;
 
+        /// <summary>カメラがトンネルの奥へ入った度合い（0 = 外 〜 1 = 入口から TunnelLightDepth m 以上奥）。周りからの光を橙色にする割合。</summary>
+        public float TunnelBlend => tunnelBlend;
+
+        /// <summary>入口からこれだけ奥へ入ったら、雨を降らせない [m]。</summary>
+        const float ShelterDepth = 6f;
+
+        /// <summary>入口からこれだけ奥へ入ったら、周りからの光がすべて橙色の照明の光になる [m]（入口の近くは、外の光も入ってくる）。</summary>
+        const float TunnelLightDepth = 25f;
+
+        // トンネルの中の「周りからの光」: 天井の橙色の照明（ナトリウム灯）が、壁や路面に当たって返ってくる光。
+        // 空の光は届かないので、外の青っぽい光の代わりにこれを使う（上から来る光がいちばん強い）。
+        // 昔ながらの峠のトンネルなので橙色（ユーザーの希望、2026-12-03。新しい場所を足すときは、新しさに合わせて色を考える）
+        static readonly Color TunnelSky = new Color(0.34f, 0.19f, 0.06f);
+        static readonly Color TunnelEquator = new Color(0.25f, 0.135f, 0.045f);
+        static readonly Color TunnelGround = new Color(0.13f, 0.07f, 0.025f);
+
         // ---- 見た目用 ----
         Material skyMaterial;
         ParticleSystem rain;
         Vector3 lastCameraPosition;
         float cameraTrackDistance = -1f; // カメラがコースのどこにいるか（探す範囲の目安）
         bool sheltered;                   // カメラがトンネルの中にいる
+        float tunnelBlend;                // カメラがトンネルの奥へ入った度合い 0〜1
         readonly Dictionary<VehicleController, ParticleSystem> sprays = new Dictionary<VehicleController, ParticleSystem>();
         readonly List<Color> wetBaseColors = new List<Color>();
         readonly List<float> wetBaseSmoothness = new List<float>();
@@ -233,6 +250,13 @@ namespace Mocer.Environment
             float day = WeatherSimulation.Daylight(hour);
             float cloud = Mathf.Clamp01(w.cloudCover);
 
+            // カメラがトンネルの中か（雨を止める・光を橙色にする）。雨の仕組みが無くても、光のために毎回調べる
+            float depth = CameraTunnelDepth();
+            bool nowSheltered = depth >= ShelterDepth;
+            if (nowSheltered && !sheltered && rain != null) rain.Clear(); // 入ったときに、降っている途中の雨粒も消す
+            sheltered = nowSheltered;
+            tunnelBlend = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, TunnelLightDepth, depth));
+
             UpdateSunAndSky(w, hour, day, cloud);
             UpdateFog(w, day, cloud);
             UpdateRain(w, dt);
@@ -261,7 +285,9 @@ namespace Mocer.Environment
                 float moonIntensity = 0.12f * (1f - 0.8f * cloud);
                 sun.color = Color.Lerp(moonColor, sunColor, day);
                 sun.intensity = Mathf.Lerp(moonIntensity, sunIntensity, day);
-                sun.shadowStrength = Mathf.Lerp(1f, 0.25f, cloud) * Mathf.Lerp(0.5f, 1f, day);
+                // 影の濃さ: 曇りや夜は薄い（空の光で影の中も明るいため）。ただしトンネルの中では、外の光は届かないので濃くする
+                // （夜は影が半分の濃さで、月の光がトンネルの中の壁に差し込み、紫っぽく見えた）
+                sun.shadowStrength = Mathf.Lerp(Mathf.Lerp(1f, 0.25f, cloud) * Mathf.Lerp(0.5f, 1f, day), 1f, tunnelBlend);
             }
 
             // 周りからの光（空・地平線・地面の3色）。曇りは灰色に、夜は暗い紺色に
@@ -269,6 +295,13 @@ namespace Mocer.Environment
             Color sky = Color.Lerp(skyNight, Color.Lerp(skyClear, skyOvercast, cloud), day) * (1f - 0.25f * w.rain);
             Color equator = sky * 0.82f;
             Color ground = sky * 0.45f;
+            if (tunnelBlend > 0f)
+            {
+                // トンネルの中: 空の光の代わりに、橙色の照明の照り返し（昼も夜も照明は点いている）
+                sky = Color.Lerp(sky, TunnelSky, tunnelBlend);
+                equator = Color.Lerp(equator, TunnelEquator, tunnelBlend);
+                ground = Color.Lerp(ground, TunnelGround, tunnelBlend);
+            }
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.ambientSkyColor = sky;
             RenderSettings.ambientEquatorColor = equator;
@@ -280,7 +313,7 @@ namespace Mocer.Environment
             RenderSettings.ambientProbe = probe;
 
             // 濡れた路面に映り込む空の明るさ（夜に昼の空が映らないようにする）
-            RenderSettings.reflectionIntensity = Mathf.Lerp(0.08f, 1f, day) * (1f - 0.45f * cloud);
+            RenderSettings.reflectionIntensity = Mathf.Lerp(Mathf.Lerp(0.08f, 1f, day) * (1f - 0.45f * cloud), 0.1f, tunnelBlend);
 
             // 空の見た目（Unity標準の空のシェーダーの設定を変える）
             if (skyMaterial != null)
@@ -359,10 +392,7 @@ namespace Mocer.Environment
         void UpdateRain(WeatherSettings w, float dt)
         {
             if (rain == null) return;
-            // トンネルの中では降らせない（入ったときに、降っている途中の雨粒も消す）
-            bool nowSheltered = CameraInTunnel();
-            if (nowSheltered && !sheltered) rain.Clear();
-            sheltered = nowSheltered;
+            // トンネルの中では降らせない（sheltered は UpdateVisuals の最初で決める）
             var emission = rain.emission;
             emission.rateOverTime = sheltered ? 0f : w.rain * maxRainDrops / 1.4f; // 寿命1.4秒で最大数になる量
 
@@ -378,13 +408,13 @@ namespace Mocer.Environment
             }
         }
 
-        /// <summary>カメラが、トンネルの入口から少し入った所より奥にいるか。</summary>
-        bool CameraInTunnel()
+        /// <summary>カメラが、トンネルの入口（近いほうの端）から何 m 奥にいるか。トンネルの外なら負。</summary>
+        float CameraTunnelDepth()
         {
-            if (track == null || viewCamera == null || track.definition == null) return false;
-            if (!track.definition.HasFeature(Mocer.Tracks.TrackFeatureKind.Tunnel)) return false; // トンネルが無いコース
+            if (track == null || viewCamera == null || track.definition == null) return -1f;
+            if (!track.definition.HasFeature(Mocer.Tracks.TrackFeatureKind.Tunnel)) return -1f; // トンネルが無いコース
             Mocer.Tracks.TrackPath path = track.Path;
-            if (path == null) return false;
+            if (path == null) return -1f;
             Vector3 position = viewCamera.transform.position;
             // 前の場所の近くだけ探す（毎フレーム全体を探すと重い）。わからないときは全体から探す
             Mocer.Tracks.TrackProjection p = cameraTrackDistance < 0f
@@ -392,9 +422,13 @@ namespace Mocer.Environment
                 : path.Project(position, cameraTrackDistance, 60f);
             if (p.sqrDistance > 400f) p = path.ProjectGlobal(position); // リセットなどで遠くへ飛んだ
             cameraTrackDistance = p.distance;
-            const float inside = 6f; // 入口からこれだけ入ったら「中」
-            return track.definition.InFeature(Mocer.Tracks.TrackFeatureKind.Tunnel, p.distance, -inside)
-                   && Mathf.Abs(p.lateral) < track.definition.WallDistance + 1f && p.vertical < 8f;
+            // 壁の外や、トンネルの上（山の上）にいるときは、中ではない
+            if (Mathf.Abs(p.lateral) >= track.definition.WallDistance + 1f || p.vertical >= 8f) return -1f;
+            float depth = -1f;
+            foreach (Mocer.Tracks.TrackFeature f in track.definition.features)
+                if (f.kind == Mocer.Tracks.TrackFeatureKind.Tunnel)
+                    depth = Mathf.Max(depth, Mathf.Min(p.distance - f.from, f.to - p.distance));
+            return depth;
         }
 
         void UpdateWetRoad()

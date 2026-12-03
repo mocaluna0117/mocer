@@ -92,6 +92,9 @@ namespace Mocer.Save
         [Tooltip("ドラッグレースのスタートの合図（0=信号の柱, 1=人が振り下ろす）")]
         public int dragSignal = 0;
 
+        [Tooltip("ドラッグレースの変速（0=MT で自分でシフト（ふだん）, 1=AT）。ほかのコースはいつも AT で始まり、ここには関係しない")]
+        public int dragShift = 0;
+
         [Tooltip("持っているパーツ（パーツの識別名）")]
         public List<string> ownedParts = new List<string>();
 

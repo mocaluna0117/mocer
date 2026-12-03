@@ -292,12 +292,121 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(600000)]
+        public IEnumerator スタートの信号の柱と振り下ろす人が_合図の時計どおりに光り動く()
+        {
+            var s = new Setup();
+            yield return Prepare(s, playerLevel: 2, rivalLevel: 0, format: DragFormat.BestOfThree, signal: DragSignalKind.Tree);
+            DragStartProps props = Object.FindAnyObjectByType<DragStartProps>();
+            Assert.IsNotNull(props, "シーンに合図の物（信号の柱・振り下ろす人）がある（無ければ、すべてのシーンを作り直す）");
+            Assert.AreEqual(0, props.GetComponentsInChildren<Collider>(true).Length, "当たり判定はない");
+            var log = new StringBuilder("[SCENARIO] ゼロヨンの合図の物:");
+
+            foreach (DragSignalKind kind in new[] { DragSignalKind.Tree, DragSignalKind.Flagger })
+            {
+                GameProfile.Current.dragSignal = kind == DragSignalKind.Flagger ? 1 : 0;
+                s.race.Reinitialize();
+                bool tree = kind == DragSignalKind.Tree;
+                string name = tree ? "tree" : "flagger";
+                // 1 本目はプレイヤーが左の車線、2 本目は右の車線
+                for (int heat = 0; heat < 2; heat++)
+                {
+                    if (s.race.State != DragRace.Phase.Staging)
+                        RunUntil(s, () => s.race.State == DragRace.Phase.Staging, 60f);
+                    string lane = s.race.PlayerOnLeft ? "left" : "right";
+                    props.Refresh();
+                    Assert.AreEqual(tree, props.tree.activeSelf, "信号の柱は、柱の合図のときだけ出す");
+                    Assert.AreEqual(!tree, props.flagger.activeSelf, "振り下ろす人は、振り下ろしの合図のときだけ出す");
+                    if (tree)
+                    {
+                        Assert.IsTrue(props.IsLit(true, DragStartProps.PreStage) && props.IsLit(false, DragStartProps.PreStage), "並んだら、並ぶ準備のランプが点く");
+                        Assert.IsFalse(props.IsLit(true, DragStartProps.Amber1), "並んでいる間は、黄色は消えている");
+                    }
+                    else Assert.AreEqual(DragStartProps.ArmDown, props.ArmAngle, 1f, "並んでいる間は、腕を下ろしている");
+
+                    // 合図の前（柱: 黄色が 3 つ点いた所。人: 腕を上げて構えた所）
+                    float before = tree ? 1.2f : DragStartSignal.FlaggerRaise + 0.3f;
+                    RunUntil(s, () => s.race.State == DragRace.Phase.Signal && s.race.SignalClock >= before, 30f);
+                    props.Refresh();
+                    if (tree)
+                    {
+                        foreach (bool left in new[] { true, false })
+                        {
+                            Assert.IsTrue(props.IsLit(left, DragStartProps.Stage), "合図の手順が始まると、並んだランプが点く");
+                            for (int i = 0; i < 3; i++) Assert.IsTrue(props.IsLit(left, DragStartProps.Amber1 + i), $"黄色 {i + 1} が点いている");
+                            Assert.IsFalse(props.IsLit(left, DragStartProps.Green), "まだ緑ではない");
+                        }
+                    }
+                    else
+                    {
+                        Assert.AreEqual(DragStartProps.ArmUp, props.ArmAngle, 1f, "腕を上げて構えている");
+                        Assert.AreEqual(props.stickReady, props.sticks[0].sharedMaterial, "光る棒は白");
+                    }
+                    for (int f = 0; f < 30; f++) yield return null; // カメラが車の後ろに落ち着くまで
+                    Capture($"Logs/drag_{name}_{lane}.png");
+
+                    // 合図のあと
+                    RunUntil(s, () => s.race.SinceGo >= 0.3f, 30f);
+                    props.Refresh();
+                    if (tree)
+                    {
+                        Assert.IsTrue(props.IsLit(true, DragStartProps.Green) && props.IsLit(false, DragStartProps.Green), "合図で両方の車線の緑が点く");
+                        Assert.IsFalse(props.IsLit(true, DragStartProps.Amber1), "緑のときは黄色が消える");
+                    }
+                    else
+                    {
+                        Assert.AreEqual(DragStartProps.ArmDown, props.ArmAngle, 1f, "合図で腕を振り下ろした");
+                        Assert.AreEqual(props.greenOn, props.sticks[0].sharedMaterial, "振り下ろした瞬間に、光る棒が緑になる");
+                        yield return null;
+                        Capture($"Logs/drag_{name}_go_{lane}.png");
+                    }
+                    log.Append($"\n   {name} {heat + 1}本目（{lane}）: 並ぶ・合図の前・合図のあと すべて OK");
+                    RunUntil(s, () => s.race.State == DragRace.Phase.HeatResult, 60f);
+                }
+            }
+            Debug.Log(log.ToString());
+        }
+
+        [UnityTest]
+        public IEnumerator プレイヤーの車はMTで始まり_ATに切り替えると次もATで始まる()
+        {
+            // プレイヤーが自分で運転するとき（AI を乗せない）の変速を確かめる
+            GameProfile.Current.dragLevel = 0;
+            GameProfile.Save();
+            yield return SceneManager.LoadSceneAsync("DragRace", LoadSceneMode.Single);
+            yield return null;
+            DragRace race = Object.FindAnyObjectByType<DragRace>();
+            Assert.IsNotNull(race, "シーンにゼロヨンがある（無ければ、すべてのシーンを作り直す）");
+            VehicleController car = race.player;
+            yield return new WaitForFixedUpdate();
+            Assert.IsFalse(car.Powertrain.AutoShift, "ゼロヨンはふだん MT で始まる");
+            Assert.AreEqual(1, car.Powertrain.Gear, "1 速から");
+
+            car.ToggleAutoShift(); // M キーを押したのと同じ
+            yield return new WaitForFixedUpdate();
+            yield return new WaitForFixedUpdate();
+            Assert.AreEqual(1, GameProfile.Current.dragShift, "AT にしたことをセーブに覚える");
+            race.BeginMatch(); // Enter でやり直し
+            Assert.IsTrue(car.Powertrain.AutoShift, "やり直しても AT のまま");
+
+            car.ToggleAutoShift(); // MT に戻す
+            yield return new WaitForFixedUpdate();
+            yield return new WaitForFixedUpdate();
+            Assert.AreEqual(0, GameProfile.Current.dragShift, "MT に戻したことも覚える");
+            Debug.Log("[SCENARIO] ゼロヨンの変速: はじめは MT、M で AT にするとセーブに残り、やり直しても AT");
+        }
+
+        [UnityTest]
         public IEnumerator ブレーキを踏んで待っても_ATがバックに入らない_サイドブレーキで待って発進できる()
         {
             var s = new Setup();
             yield return Prepare(s, playerLevel: 1, rivalLevel: 1);
+            // AT にする（AT の「止まってブレーキを踏み続けるとバック」を試すため。
+            // 合図の手順が始まるときに、AI の運転手が automatic の値で AT / MT を決め直すので、そちらで AT にする）
+            s.playerAi.automatic = true;
             s.player.Powertrain.AutoShift = true;
             float minGear = 9f, minDistance = 0f;
+            bool alwaysAutomatic = true;
             // 合図まではブレーキだけを踏んで待ち、合図の 1 秒前からサイドブレーキ＋アクセルで回転を上げ、合図で離す
             s.manual = (r, car) =>
             {
@@ -312,6 +421,7 @@ namespace Mocer.Tests
                 Step(s);
                 if (s.race.State == DragRace.Phase.Signal)
                 {
+                    alwaysAutomatic &= s.player.Powertrain.AutoShift;
                     minGear = Mathf.Min(minGear, s.player.Powertrain.Gear);
                     minDistance = Mathf.Min(minDistance, s.race.PlayerDistance);
                     rpmAtGo = s.player.Powertrain.EngineRpm;
@@ -319,6 +429,7 @@ namespace Mocer.Tests
             }
             DragRace race = s.race;
             Debug.Log($"[SCENARIO] ゼロヨン ブレーキで待つ: いちばん低いギア {minGear} いちばん下がった {minDistance:0.00}m 合図の瞬間の回転 {rpmAtGo:0} 反応 {race.PlayerRun.startTime:0.000}秒");
+            Assert.IsTrue(alwaysAutomatic, "待っている間ずっと AT（MT だと、バックの仕組みがもともと働かないので試せない）");
             Assert.GreaterOrEqual(minGear, 1f, "バックに入らない");
             Assert.Greater(minDistance, -0.1f, "後ろへ動かない");
             Assert.AreEqual(DragFoul.None, race.PlayerRun.foul, "フライングにならない");

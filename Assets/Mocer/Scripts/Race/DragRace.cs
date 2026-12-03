@@ -24,6 +24,10 @@ namespace Mocer.Race
     ///
     /// 時間はすべて「合図の瞬間 = 0」で数える。100 分の 1 秒ごとの計算の間に線を越えた瞬間は、前後の位置から割り出す。
     /// Enter でやり直し、Tab で相手の強さを変える（勝負の最初から）、G でガレージへ。
+    ///
+    /// 変速: プレイヤーの車は、ゼロヨンでは MT（E で自分でシフトアップ）で始める（ユーザーの希望、2026-12-03）。
+    /// M で AT に切り替えたら、次のゼロヨンからも AT で始まるようにセーブに覚える（PlayerProfile.dragShift）。
+    /// ほかのコースはシーンが始まるといつも AT なので、ここでの設定は残らない。
     /// </summary>
     [DefaultExecutionOrder(50)]
     public class DragRace : MonoBehaviour
@@ -228,6 +232,7 @@ namespace Mocer.Race
             opponentLane = new Lane { side = PlayerOnLeft ? rightSide : leftSide };
             Place(player, playerLane);
             Place(opponent, opponentLane);
+            ApplyPlayerShift();
             PlayerRun = new DragRun();
             OpponentRun = new DragRun();
             NewBestEt = false;
@@ -239,6 +244,28 @@ namespace Mocer.Race
             Lock(opponent, true);
             if (rivalDriver != null) rivalDriver.Prepare(path, opponentLane.startTrack, opponentLane.side * TrackLibrary.DragLaneOffset, Skill, random);
             if (playerDriver != null) playerDriver.Prepare(path, playerLane.startTrack, playerLane.side * TrackLibrary.DragLaneOffset, playerDriver.skill, random);
+        }
+
+        /// <summary>
+        /// プレイヤーの車の変速を、ゼロヨン用の設定にする（ふだんは MT。セーブの dragShift）。
+        /// ギアは並べたとき（Teleport）に 1 速へ戻っている。
+        /// </summary>
+        void ApplyPlayerShift()
+        {
+            if (playerDriver != null || !player.IsReady) return; // テストで AI が運転しているときは、AI が決める
+            player.Powertrain.AutoShift = GameProfile.Current.dragShift == 1;
+        }
+
+        /// <summary>プレイヤーが M で AT / MT を切り替えたら、次からもそれで始まるようにセーブに覚える。</summary>
+        void RememberPlayerShift()
+        {
+            if (playerDriver != null || !player.IsReady) return;
+            int now = player.Powertrain.AutoShift ? 1 : 0;
+            PlayerProfile profile = GameProfile.Current;
+            if (profile.dragShift == now) return;
+            profile.dragShift = now;
+            GameProfile.Save();
+            GameMessages.Post(now == 1 ? "ゼロヨンは AT で走ります（M で MT に戻せます）" : "ゼロヨンは MT で走ります（E でシフトアップ）", 3f);
         }
 
         /// <summary>前輪がスタートラインに乗るように、車線に並べる。</summary>
@@ -271,6 +298,7 @@ namespace Mocer.Race
         public void Tick(float dt)
         {
             if (!initialized || player.Body == null || opponent.Body == null) return;
+            RememberPlayerShift();
             switch (State)
             {
                 case Phase.Staging:

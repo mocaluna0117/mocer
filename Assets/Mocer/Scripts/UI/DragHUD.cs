@@ -9,7 +9,10 @@ namespace Mocer.Hud
     /// <summary>
     /// ドラッグレース（ゼロヨン）の表示。
     ///  ・上の中央: 勝負の名前・何本目・どちらの車線か・相手との差・タイム
-    ///  ・その下: スタートの合図（信号の柱、または人が両手を振り下ろす形）と、待ち方の説明
+    ///  ・その下: スタートの合図の小さな帯（黄・黄・黄・緑・赤のランプ、または振り下ろす人の様子）と「GO」。
+    ///    合図そのものは、コースの上の信号の柱・振り下ろす人（DragStartProps）で見せる。ここは見落とさないための補助で、
+    ///    コースの上の柱や人に重ならないよう、細い帯にしている
+    ///  ・下の中央: 待ち方の説明
     ///  ・下の中央: シフトのランプ（その車でいちばん速くなる回転で点く）と、反応時間・60ft
     ///  ・画面の中央: 1 本ごとの結果と、勝負の結果
     /// 速度・回転などの表示は TelemetryHUD がそのまま受け持つ。
@@ -26,13 +29,11 @@ namespace Mocer.Hud
 
         Font font;
         Canvas canvas;
-        Text title, heatLine, gap, timer, hint, guide, goText, shiftLabel, runInfo;
+        Text title, heatLine, gap, timer, hint, guide, goText, shiftLabel, runInfo, flaggerText;
         Text bannerTitle, bannerText, resultTitle, resultBody, resultPrize, resultHint;
         GameObject signalPanel, guidePanel, treeObject, flaggerObject, bannerPanel, resultPanel, shiftPanel;
         Image[] ambers = new Image[3];
         Image greenLamp, redLamp;
-        RectTransform leftArm, rightArm;
-        Image leftStick, rightStick;
         Image[] shiftLamps = new Image[5];
         PlayerDriverInput input;
 
@@ -66,7 +67,7 @@ namespace Mocer.Hud
             if (me.finished) timer.text = $"ET {me.Elapsed:0.000}秒";
             else if (me.started && running) timer.text = Mocer.Race.LapTimer.Format(race.SinceGo - me.startTime);
             else timer.text = "スタート前";
-            hint.text = "Enter=やり直し   Tab=相手の強さを変える   G=ガレージ";
+            hint.text = $"Enter=やり直し   Tab=相手の強さ   {ToggleKey}=AT/MT   G=ガレージ";
 
             RefreshSignal(state);
             RefreshShiftLight(state);
@@ -99,19 +100,16 @@ namespace Mocer.Hud
             }
             else
             {
-                // 腕の角度: 下ろしている（外へ 150 度）〜真上に構えている（外へ 10 度）
-                float arms = t < 0f ? 0f : s.FlaggerArms(t);
-                float angle = Mathf.Lerp(150f, 10f, arms);
-                leftArm.localRotation = Quaternion.Euler(0f, 0f, angle);
-                rightArm.localRotation = Quaternion.Euler(0f, 0f, -angle);
-                // 光る棒: 構えている間は白、振り下ろした瞬間に緑（フライングは赤）
-                Color stick = jumped ? Red : go ? Green : new Color(0.95f, 0.95f, 1f);
-                leftStick.color = rightStick.color = t < 0f ? Off : stick;
+                // 振り下ろす人の様子（待つ長さは毎回ちがうので、いつ振り下ろすかは書かない）
+                flaggerText.text = go || jumped ? ""
+                    : t < 0f ? "スターターが前に立った"
+                    : s.FlaggerArms(t) < 1f ? "スターターが腕を上げる…"
+                    : "構えた！ 振り下ろしで GO";
             }
 
             goText.gameObject.SetActive(go || jumped);
             goText.text = jumped ? "フライング" : "GO";
-            goText.fontSize = jumped ? 30 : 52;
+            goText.fontSize = jumped ? 12 : 26;
             goText.color = jumped ? Red : Green;
 
             // 待ち方の説明（キー配置に合わせる。キーが 2 つあるときは 1 つ目だけ出す）
@@ -150,18 +148,29 @@ namespace Mocer.Hud
             float slip = 0f;
             foreach (WheelState w in car.Wheels) if (w.driven) slip = Mathf.Max(slip, w.slipRatio);
             bool spinning = state == DragRace.Phase.Running && slip > 0.3f && car.SpeedKmh > 3f;
-            shiftLabel.text = shiftNow ? "シフト！" : spinning ? "空転中"
+            // MT なら、上げるキーも出す（AT は自分で上がるので「シフト！」は出さない）
+            shiftLabel.text = shiftNow && !pt.AutoShift ? $"シフト！（{ShiftUpKey}）" : spinning ? "空転中"
                 : state == DragRace.Phase.Signal ? $"{(pt.AutoShift ? "AT" : "MT")}  {gear}速   {pt.EngineRpm:0}rpm"
                 : $"{(pt.AutoShift ? "AT" : "MT")}  {gear}速";
-            shiftLabel.color = shiftNow ? Green : spinning ? Amber : Color.white;
+            shiftLabel.color = shiftNow && !pt.AutoShift ? Green : spinning ? Amber : Color.white;
 
             DragRun me = race.PlayerRun;
             var info = new System.Text.StringBuilder();
+            // 走り出す前は、シフトのしかたを出す（ゼロヨンはふだん MT）
+            if (!me.started && (state == DragRace.Phase.Staging || state == DragRace.Phase.Signal))
+                info.Append(pt.AutoShift ? $"AT で走ります（{ToggleKey} で MT にすると自分でシフトできます）"
+                                         : $"ランプが緑になったら {ShiftUpKey} でシフトアップ（{ToggleKey} で AT）");
             if (me.started && me.foul == DragFoul.None) info.Append($"反応 {me.startTime:0.000}秒");
             if (me.sixtyFootTime > 0f) info.Append($"   60ft {me.sixtyFootTime:0.000}秒");
             if (me.halfTime > 0f) info.Append($"   200m {me.halfTime:0.000}秒");
             runInfo.text = info.ToString();
         }
+
+        bool UsingKeyboard => input == null || input.UsingKeyboard;
+        /// <summary>シフトアップのキー（キーボードは E、ゲームパッドは右側の B / ○）。</summary>
+        string ShiftUpKey => UsingKeyboard ? "E" : "B";
+        /// <summary>AT と MT を切り替えるキー（キーボードは M、ゲームパッドは Y / △）。</summary>
+        string ToggleKey => UsingKeyboard ? "M" : "Y";
 
         /// <summary>フライングで決まった直後で、まだ合図の表示（赤）を見せている間か。</summary>
         bool JumpShowing => race.State == DragRace.Phase.HeatResult && race.SinceHeatEnd < JumpShowSeconds
@@ -243,12 +252,13 @@ namespace Mocer.Hud
             hint = Label(top, 0, 104, 340, 20, 11, FontStyle.Normal, TextAnchor.MiddleCenter);
             hint.color = Gray;
 
-            // スタートの合図（上の中央の下。車に重ならない大きさ）
-            RectTransform signal = Panel(root, new Vector2(0.5f, 1f), new Vector2(0f, -148f), new Vector2(300f, 196f), 0.55f);
+            // スタートの合図の帯（上の中央の下。コースの上の信号の柱・振り下ろす人に重ならない細さ）
+            // （右の車線から見ると、信号の柱は画面の中央の少し左に見えるので、帯は細くする）
+            RectTransform signal = Panel(root, new Vector2(0.5f, 1f), new Vector2(0f, -146f), new Vector2(250f, 38f), 0.55f);
             signalPanel = signal.gameObject;
             BuildTree(signal);
             BuildFlagger(signal);
-            goText = Label(signal, 140, 50, 160, 80, 52, FontStyle.Bold, TextAnchor.MiddleCenter);
+            goText = Label(signal, 186, 0, 64, 38, 26, FontStyle.Bold, TextAnchor.MiddleCenter);
 
             // 待ち方の説明（下の中央、シフトのランプの上）
             // 幅は、左下のタイヤの欄に重ならない大きさ
@@ -290,62 +300,27 @@ namespace Mocer.Hud
             resultPanel.SetActive(false);
         }
 
-        /// <summary>信号の柱: 上から黄・黄・黄・緑・赤（フライング）。</summary>
+        /// <summary>信号の柱のランプを横に並べたもの: 黄・黄・黄・緑・赤（フライング）。</summary>
         void BuildTree(RectTransform parent)
         {
-            RectTransform tree = Panel(parent, new Vector2(0f, 1f), new Vector2(45f, -9f), new Vector2(70f, 178f), 0.9f);
-            treeObject = tree.gameObject;
-            for (int i = 0; i < 3; i++) ambers[i] = Lamp(tree, 15f, 6f + i * 34f, 40f, 28f);
-            greenLamp = Lamp(tree, 15f, 108f, 40f, 30f);
-            redLamp = Lamp(tree, 15f, 144f, 40f, 28f);
-        }
-
-        /// <summary>人が両手を振り下ろす形: 体と、光る棒を持った左右の腕。</summary>
-        void BuildFlagger(RectTransform parent)
-        {
-            var figure = new GameObject("Flagger", typeof(RectTransform));
-            figure.layer = 5;
-            var rt = (RectTransform)figure.transform;
+            var row = new GameObject("TreeRow", typeof(RectTransform));
+            row.layer = 5;
+            var rt = (RectTransform)row.transform;
             rt.SetParent(parent, false);
             rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0f, 1f);
-            rt.anchoredPosition = new Vector2(10f, -4f);
-            rt.sizeDelta = new Vector2(140f, 188f);
-            flaggerObject = figure;
-            // 体は暗い色にして、手に持った光る棒（白 → 緑）が目立つようにする
-            Color body = new Color(0.32f, 0.35f, 0.42f);
-            Lamp(rt, 62f, 52f, 26f, 26f).color = body;  // 頭
-            Lamp(rt, 60f, 82f, 30f, 62f).color = body;  // 胴
-            Lamp(rt, 62f, 144f, 10f, 42f).color = body; // 左足
-            Lamp(rt, 78f, 144f, 10f, 42f).color = body; // 右足
-            leftArm = Arm(rt, new Vector2(62f, -86f), body, out leftStick);
-            rightArm = Arm(rt, new Vector2(88f, -86f), body, out rightStick);
+            rt.anchoredPosition = Vector2.zero;
+            rt.sizeDelta = new Vector2(186f, 38f);
+            treeObject = row;
+            for (int i = 0; i < 3; i++) ambers[i] = Lamp(rt, 8f + i * 36f, 6f, 30f, 26f);
+            greenLamp = Lamp(rt, 116f, 6f, 30f, 26f);
+            redLamp = Lamp(rt, 152f, 6f, 30f, 26f);
         }
 
-        /// <summary>肩を軸に回る腕。先に光る棒を持つ。</summary>
-        RectTransform Arm(RectTransform parent, Vector2 shoulder, Color color, out Image stick)
+        /// <summary>振り下ろす人の様子を、短い文で出す（人そのものはコースの上にいる）。</summary>
+        void BuildFlagger(RectTransform parent)
         {
-            var arm = new GameObject("Arm", typeof(RectTransform));
-            arm.layer = 5;
-            var rt = (RectTransform)arm.transform;
-            rt.SetParent(parent, false);
-            rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
-            rt.pivot = new Vector2(0.5f, 0f); // 肩（下の端）を軸に回す
-            rt.anchoredPosition = shoulder;
-            rt.sizeDelta = new Vector2(8f, 46f);
-            var image = arm.AddComponent<Image>();
-            image.color = color;
-            image.raycastTarget = false;
-            var s = new GameObject("Stick", typeof(RectTransform));
-            s.layer = 5;
-            var srt = (RectTransform)s.transform;
-            srt.SetParent(rt, false);
-            srt.anchorMin = srt.anchorMax = new Vector2(0.5f, 1f);
-            srt.pivot = new Vector2(0.5f, 0f);
-            srt.anchoredPosition = Vector2.zero;
-            srt.sizeDelta = new Vector2(10f, 30f);
-            stick = s.AddComponent<Image>();
-            stick.raycastTarget = false;
-            return rt;
+            flaggerText = Label(parent, 8, 0, 180, 38, 13, FontStyle.Bold, TextAnchor.MiddleLeft);
+            flaggerObject = flaggerText.gameObject;
         }
 
         Image Lamp(RectTransform parent, float x, float y, float width, float height)

@@ -43,7 +43,7 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
-        public IEnumerator トンネルの中は雨が降らず_路面もぬれない()
+        public IEnumerator トンネルの中は雨が降らず_路面もぬれず_周りの光が橙色になる()
         {
             yield return Load("Touge");
             var runtime = Object.FindAnyObjectByType<TrackRuntime>();
@@ -58,6 +58,8 @@ namespace Mocer.Tests
             yield return null;
             bool shelteredInside = weather.Sheltered;
             float waterInside = car.RearSurfaceWater;
+            float blendInside = weather.TunnelBlend;
+            Color ambientInside = RenderSettings.ambientEquatorColor;
 
             // トンネルの手前（外）へ
             PlaceCar(car, runtime.Path, tunnel.from - 40f);
@@ -65,13 +67,19 @@ namespace Mocer.Tests
             yield return null;
             bool shelteredOutside = weather.Sheltered;
             float waterOutside = car.RearSurfaceWater;
-            Debug.Log($"[SCENARIO] トンネルと雨: 中 雨なし={shelteredInside} 路面の水{waterInside:0.0} / 外 雨なし={shelteredOutside} 路面の水{waterOutside:0.0}");
+            float blendOutside = weather.TunnelBlend;
+            Color ambientOutside = RenderSettings.ambientEquatorColor;
+            Debug.Log($"[SCENARIO] トンネルと雨: 中 雨なし={shelteredInside} 路面の水{waterInside:0.0} 橙色の光{blendInside:0.00} 周りの光{ambientInside} / 外 雨なし={shelteredOutside} 路面の水{waterOutside:0.0} 橙色の光{blendOutside:0.00} 周りの光{ambientOutside}");
             yield return Unload();
 
             Assert.IsTrue(shelteredInside, "トンネルの中では雨を降らせない");
             Assert.AreEqual(0f, waterInside, 1e-4f, "トンネルの中の路面はぬれない");
             Assert.IsFalse(shelteredOutside, "トンネルの外では雨が降る");
             Assert.Greater(waterOutside, 0.5f, "トンネルの外の路面はぬれる");
+            // トンネルの中の周りからの光は、橙色の照明の照り返し（空の青い光は届かない）
+            Assert.AreEqual(1f, blendInside, 1e-3f, "トンネルの真ん中では、周りからの光がすべて照明の光");
+            Assert.Greater(ambientInside.r, ambientInside.b * 3f, "トンネルの中の周りからの光は橙色");
+            Assert.AreEqual(0f, blendOutside, 1e-3f, "トンネルの外では、ふつうの空の光");
         }
 
         [UnityTest]
@@ -112,17 +120,21 @@ namespace Mocer.Tests
             }
 
             // 運転席くらいの高さから、少し先を見る
+            // （撮る前に、天気の見た目をいまのカメラの場所で更新する。トンネルの中の光は、カメラの場所で決まるため）
+            var weather = Object.FindAnyObjectByType<WeatherSystem>();
             void Driver(string name, float at, float lookAt, float lookUp = 1.5f)
             {
                 TrackFrame f = path.Evaluate(at), g = path.Evaluate(lookAt);
                 cam.transform.position = f.position + Vector3.up * 1.3f;
                 cam.transform.LookAt(g.position + Vector3.up * lookUp);
+                if (weather != null) weather.UpdateVisuals(0f);
                 SkidPadSceneTestsCapture.Save(cam, $"Logs/landmark_{name}.png", 1280, 720);
             }
             void From(string name, Vector3 position, Vector3 target)
             {
                 cam.transform.position = position;
                 cam.transform.LookAt(target);
+                if (weather != null) weather.UpdateVisuals(0f);
                 SkidPadSceneTestsCapture.Save(cam, $"Logs/landmark_{name}.png", 1280, 720);
             }
 
@@ -130,6 +142,14 @@ namespace Mocer.Tests
             Driver("tunnel_approach", tunnel.from - 60f, tunnel.from + 10f, 3f);
             Driver("tunnel_inside", tunnelMid - 20f, tunnelMid + 25f);
             Driver("tunnel_exit", tunnel.to - 50f, tunnel.to + 20f);
+            // 夜のトンネル（照明は昼も夜も点いている）
+            if (weather != null)
+            {
+                weather.SetWeather(WeatherPresets.Night, true);
+                Driver("tunnel_inside_night", tunnelMid - 20f, tunnelMid + 25f);
+                Driver("tunnel_approach_night", tunnel.from - 60f, tunnel.from + 10f, 3f);
+                weather.SetWeather(WeatherPresets.Sunny, true);
+            }
             TrackFrame tm = path.Evaluate(tunnelMid);
             From("tunnel_above", tm.position - tm.right * 160f + Vector3.up * 70f, tm.position + Vector3.up * 10f);
             From("tunnel_portal_side", path.Evaluate(tunnel.from - 30f).position + path.Evaluate(tunnel.from - 30f).right * 25f + Vector3.up * 6f,

@@ -131,10 +131,15 @@ namespace Mocer.Tests
             yield return null;
             FindButton("合図: 信号の柱").onClick.Invoke();
             yield return null;
+            Assert.AreEqual(0, GameProfile.Current.dragShift, "ゼロヨンの変速は、はじめは MT");
+            FindButton("変速: MT").onClick.Invoke();
+            yield return null;
             Assert.AreEqual(1, GameProfile.Current.dragFormat, "3本勝負に切り替わる");
             Assert.AreEqual(1, GameProfile.Current.dragSignal, "振り下ろしに切り替わる");
+            Assert.AreEqual(1, GameProfile.Current.dragShift, "AT に切り替わる");
             Assert.IsNotNull(FindButton("勝負: 3本勝負"), "ボタンの字も変わる");
             Assert.IsNotNull(FindButton("合図: 振り下ろし"));
+            Assert.IsNotNull(FindButton("変速: AT"));
             Capture(ui, "Logs/garage_courses.png");
 
             // セーブを読み直して確かめる

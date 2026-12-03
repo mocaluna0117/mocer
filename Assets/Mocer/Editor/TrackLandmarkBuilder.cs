@@ -71,7 +71,10 @@ namespace Mocer.EditorTools
                 arch.Add(new Vector2(w * Mathf.Cos(a), TunnelWallTop + (TunnelCrown - TunnelWallTop) * Mathf.Sin(a)));
             }
             Mesh archMesh = TrackMeshBuilder.Sweep(path, tunnel.from - 0.2f, tunnel.to + 0.2f, arch, 4f, $"{sceneName}_TunnelArch");
-            TrackSceneBuilder.MeshObject(root, "Arch", archMesh, palette.concrete, false, store);
+            GameObject archObject = TrackSceneBuilder.MeshObject(root, "Arch", archMesh, palette.concrete, false, store);
+            // 天井は内側だけが表の板なので、ふつうの影の作り方だと、外から来る日光・月光をさえぎらない
+            // （夜、月の光がトンネルの中の壁に差し込んで、紫っぽく見えた）。両面で影を作る
+            archObject.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.TwoSided;
 
             // 照明: 天井の左右に、オレンジ色の灯りを 8m ごとに並べる（下から見える板）
             var lampVerts = new List<Vector3>();
@@ -94,8 +97,9 @@ namespace Mocer.EditorTools
             GameObject lampObject = TrackSceneBuilder.MeshObject(root, "Lamps", lamps, palette.lamp, false, store);
             lampObject.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
-            // 本物の明かりも少しだけ（多すぎると重いので、約35mごと）
-            int lightCount = Mathf.Max(2, Mathf.RoundToInt((tunnel.to - tunnel.from) / 35f));
+            // 本物の明かりも置く（約 20m ごと）。トンネルの中の全体の橙色は、周りからの光で出す（WeatherSystem の TunnelBlend）。
+            // ここの明かりは、照明の下が少し明るくなる「光だまり」を作る。描き方が Forward+ なので、明かりの数の上限は気にしなくてよい
+            int lightCount = Mathf.Max(2, Mathf.RoundToInt((tunnel.to - tunnel.from) / 20f));
             for (int i = 0; i < lightCount; i++)
             {
                 float d = Mathf.Lerp(tunnel.from + 12f, tunnel.to - 12f, (i + 0.5f) / lightCount);
@@ -104,9 +108,9 @@ namespace Mocer.EditorTools
                 light.transform.SetParent(root, false);
                 light.transform.position = f.position + Vector3.up * (TunnelCrown - 1f);
                 light.type = LightType.Point;
-                light.color = new Color(1f, 0.62f, 0.28f); // 照明と同じ橙色（トンネルの中が橙色に照らされる）
-                light.range = 26f;
-                light.intensity = 3f;
+                light.color = new Color(1f, 0.55f, 0.2f); // 照明と同じ橙色（ナトリウム灯）
+                light.range = 22f;
+                light.intensity = 6f;
                 light.shadows = LightShadows.None;
             }
 

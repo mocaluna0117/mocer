@@ -478,9 +478,11 @@ namespace Mocer.Garage
             Mocer.Race.DragFormat format = profile.dragFormat == 1 ? Mocer.Race.DragFormat.BestOfThree : Mocer.Race.DragFormat.Single;
             ButtonAt(dragRow, 150, 3, 126, 22, format == Mocer.Race.DragFormat.Single ? "勝負: 1本勝負" : "勝負: 3本勝負", garage.ToggleDragFormat);
             ButtonAt(dragRow, 282, 3, 126, 22, profile.dragSignal == 1 ? "合図: 振り下ろし" : "合図: 信号の柱", garage.ToggleDragSignal);
-            Text dragRule = Label(dragRow, 10, 28, 400, 18, 12);
-            dragRule.text = "先にゴールした方の勝ち。フライングとはみ出しは、その場で負け";
+            Text dragRule = Label(dragRow, 10, 28, 300, 18, 12);
+            dragRule.text = "先にゴールで勝ち。フライング・はみ出しは負け";
             dragRule.color = Grey;
+            // 変速: ゼロヨンはふだん MT（自分でシフト）。AT にもできる（走っている間も M で切り替えられる）
+            ButtonAt(dragRow, 314, 26, 94, 21, profile.dragShift == 1 ? "変速: AT" : "変速: MT", garage.ToggleDragShift);
             for (int i = 0; i < Mocer.AI.DragSkill.Levels.Length; i++)
             {
                 int level = i;

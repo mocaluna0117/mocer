@@ -189,7 +189,9 @@ namespace Mocer.EditorTools
                         TrackMeshBuilder.Wall(path, idx, -def.WallDistance, -0.8f, TrackLandmarkBuilder.TunnelWallTop, 4f, "Wall", inTunnel),
                         TrackMeshBuilder.Wall(path, idx, def.WallDistance, -0.8f, TrackLandmarkBuilder.TunnelWallTop, 4f, "Wall", inTunnel)
                     }, $"{sceneName}_TunnelWalls_{c:00}");
-                    MeshObject(section.transform, "TunnelWalls", tunnelWalls, palette.tunnelWall, true, meshes);
+                    GameObject tunnelWallObject = MeshObject(section.transform, "TunnelWalls", tunnelWalls, palette.tunnelWall, true, meshes);
+                    // 壁は内側だけが表の板なので、ふつうの影の作り方だと、外から来る日光・月光をさえぎらない。両面で影を作る
+                    tunnelWallObject.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.TwoSided;
                 }
                 if (HasAny(path, idx, onBridge))
                 {
@@ -342,6 +344,8 @@ namespace Mocer.EditorTools
                 dragRace.player = car;
                 dragRace.opponent = rival;
                 new GameObject("DragHUD").AddComponent<DragHUD>().race = dragRace;
+                // スタートの合図の物（信号の柱と、振り下ろす人）を、車線の間に置く
+                DragPropsBuilder.Build(path, def, dragRace);
             }
             else if (race)
             {
