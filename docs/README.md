@@ -11,6 +11,7 @@
 | [design.md](design.md) | フォルダの構成、しくみ（物理・タイヤ・天候・走行ライン・AI・音・セーブ）、ゲームの細かい決まり、最初の計画と変えたところ | コードを直す前 |
 | [testing.md](testing.md) | テストとビルドのやり方、テストを書くときの注意 | テストを流す・書くとき |
 | [pitfalls.md](pitfalls.md) | ハマりどころ、わかっている弱点 | 何かがおかしいとき。新しい仕組みを作る前 |
+| [drag-race.md](drag-race.md) | ドラッグレースの基本設計（案） | ドラッグレースを作るとき |
 | [history.md](history.md) | これまでの流れ | 経緯を知りたいとき |
 | [images/](images/) | README の画像 | — |
 
