@@ -109,7 +109,7 @@ namespace Mocer.Hud
 
             goText.gameObject.SetActive(go || jumped);
             goText.text = jumped ? "フライング" : "GO";
-            goText.fontSize = jumped ? 12 : 26;
+            goText.fontSize = jumped ? 13 : 26;
             goText.color = jumped ? Red : Green;
 
             // 待ち方の説明（キー配置に合わせる。キーが 2 つあるときは 1 つ目だけ出す）
