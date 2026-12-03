@@ -125,8 +125,17 @@ namespace Mocer.Tests
             Capture(ui, "Logs/garage_tires.png");
             FindButton("コースへ").onClick.Invoke();
             yield return null;
-            Capture(ui, "Logs/garage_courses.png");
             Assert.IsNotNull(FindButton("峠「霧坂」（下り）"), "峠へ行くボタンがある");
+            // ゼロヨン: 勝負の形と合図をボタンで切り替えられる（セーブに残る）
+            FindButton("勝負: 1本勝負").onClick.Invoke();
+            yield return null;
+            FindButton("合図: 信号の柱").onClick.Invoke();
+            yield return null;
+            Assert.AreEqual(1, GameProfile.Current.dragFormat, "3本勝負に切り替わる");
+            Assert.AreEqual(1, GameProfile.Current.dragSignal, "振り下ろしに切り替わる");
+            Assert.IsNotNull(FindButton("勝負: 3本勝負"), "ボタンの字も変わる");
+            Assert.IsNotNull(FindButton("合図: 振り下ろし"));
+            Capture(ui, "Logs/garage_courses.png");
 
             // セーブを読み直して確かめる
             GameProfile.Reload();

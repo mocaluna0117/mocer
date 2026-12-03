@@ -127,7 +127,7 @@ namespace Mocer.Hud
         static bool FindRestartable()
         {
             return FindAnyObjectByType<TougeBattle>() != null || FindAnyObjectByType<CircuitRace>() != null
-                   || FindAnyObjectByType<CourseSession>() != null;
+                   || FindAnyObjectByType<DragRace>() != null || FindAnyObjectByType<CourseSession>() != null;
         }
 
         void Restart()
@@ -137,6 +137,8 @@ namespace Mocer.Hud
             if (battle != null) { battle.BeginBattle(); return; }
             CircuitRace race = FindAnyObjectByType<CircuitRace>();
             if (race != null) { race.BeginRace(); return; }
+            DragRace drag = FindAnyObjectByType<DragRace>();
+            if (drag != null) { drag.BeginMatch(); return; }
             CourseSession session = FindAnyObjectByType<CourseSession>();
             if (session != null) session.Restart();
         }

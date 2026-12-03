@@ -290,6 +290,45 @@ namespace Mocer.Tracks
             };
         }
 
+        /// <summary>ドラッグレース「埠頭ゼロヨン」の識別名（記録の名前に使う）。</summary>
+        public const string DragId = "drag_futo";
+
+        /// <summary>ゼロヨンの左右の車線の中心が、センターラインから何 m 離れているか。</summary>
+        public const float DragLaneOffset = 3f;
+
+        /// <summary>
+        /// ドラッグレース「埠頭ゼロヨン」: 夜の埠頭の、まっすぐで平らな 2 車線の道（全長 1.1km）。
+        /// 道幅 12m（1 車線 6m）、真ん中に実線のセンターライン。
+        /// スタートの後ろに 60m、スタートから 400m でゴール、ゴールのあとに止まるための 640m（185km/h からでも余裕を持って止まれる）。
+        /// 車は、前輪がスタートラインに乗るように並ぶ（gridBehind = 0。場所は DragRace が決める）。
+        /// </summary>
+        public static TrackDefinition CreateDragStrip()
+        {
+            const float start = 60f;
+            return new TrackDefinition
+            {
+                id = DragId,
+                displayName = "埠頭ゼロヨン",
+                kind = TrackKind.Drag,
+                closed = false,
+                controlPoints = new List<Vector3> { new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 550f), new Vector3(0f, 0f, 1100f) },
+                roadWidth = 12f,
+                shoulderWidth = 1f,
+                wallOffset = 1.5f,
+                wallHeight = 1.0f,
+                paveToWall = true,
+                wallStyle = WallStyle.Guardrail,
+                curbs = false,
+                centerLine = true,
+                terrainDrop = 0.05f,
+                startDistance = start,
+                gridBehind = 0f,
+                finishDistance = start + 400f,
+                sectors = 1,
+                offTrackMargin = 2.5f
+            };
+        }
+
         /// <summary>i番目の点で、向きが大きく変わるか（ヘアピンの一部か）。</summary>
         static bool IsSharpTurn(Vector2[] plan, int i)
         {

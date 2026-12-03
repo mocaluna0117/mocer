@@ -77,6 +77,12 @@ namespace Mocer.Vehicle
         /// </summary>
         public System.Func<Pose> resetPoseProvider;
 
+        /// <summary>
+        /// AT のとき、止まってブレーキを踏み続けるとバックに入るか（ふだんは true）。
+        /// ドラッグレースのスタートで、ブレーキを踏んで待っているうちにバックへ走り出さないよう、false にする。
+        /// </summary>
+        [System.NonSerialized] public bool autoReverse = true;
+
         // ---- ドライバーからの指示（入力スクリプトやAIが毎フレーム書き込む） ----
         [HideInInspector] public DriverCommand command;
 
@@ -538,7 +544,7 @@ namespace Mocer.Vehicle
         /// </summary>
         void HandleAutoReverse(ref float throttle, ref float brake, float dt)
         {
-            if (!Powertrain.AutoShift) return;
+            if (!Powertrain.AutoShift || !autoReverse) return;
 
             int gear = Powertrain.IsShifting ? 0 : Powertrain.Gear;
             if (Powertrain.Gear == -1 && !Powertrain.IsShifting)

@@ -13,19 +13,19 @@
 ```text
 Assets/Mocer/
   Scripts/Vehicle/      車の物理（VehicleController、Powertrain、TireModel、TireParams、TireThermalModel、
-                        CarSpec、CarCatalog、CarFactory など）
+                        CarSpec、CarCatalog、CarFactory、ShiftPoint（いちばん速いシフトの回転）など）
   Scripts/Input/        PlayerDriverInput（キーボード・ゲームパッド）、DriveAssist（補助）、KeyboardLayout、SteeringFilter、
                         DriveRecorder（走りの記録）
-  Scripts/AI/           AIDriver
+  Scripts/AI/           AIDriver（峠・サーキット）、DragDriver / DragSkill（ゼロヨン）
   Scripts/Environment/  WeatherSystem / WeatherSimulation（天候）、TrackWater（水たまり）、TrackSurface（路面のグリップ）、
                         EffectMaterials、WorldLabel（看板の文字）
   Scripts/Track/        TrackDefinition / TrackLibrary（コースの形）、TrackPath、TrackMeshBuilder、TrackTerrain（地形の高さ）、
                         RacingLine（走行ラインの計算）
   Scripts/Race/         CourseSession（タイムアタック・ドリフト採点）、DriftScorer、TougeBattle / BattleRules、
-                        CircuitRace / RaceRules、LapTimer
+                        CircuitRace / RaceRules、DragRace / DragRules（ゼロヨン）、LapTimer
   Scripts/Garage/       GarageLogic、GarageUI、PartCatalog、TuningSetup、CarBuild（素の性能＋パーツ＋セッティング → 物理の値）
   Scripts/Save/         PlayerProfile（セーブの中身）、SaveSystem（読み書き・旧セーブの引き継ぎ）、TireShop
-  Scripts/UI/           TelemetryHUD、RaceHUD、BattleHUD、DrivingLine（走行ラインの表示）、TitleMenu、PauseMenu、
+  Scripts/UI/           TelemetryHUD、RaceHUD、BattleHUD、DragHUD、DrivingLine（走行ラインの表示）、TitleMenu、PauseMenu、
                         SettingsPanel、MenuKit
   Scripts/Audio/        CarSoundSynth（音の合成）、CarAudio、GameAudio（消音のフラグ）
   Scripts/Effects/      CarEffects、TireEffects（煙）、SkidMarks（タイヤの跡）
@@ -73,6 +73,7 @@ docs/                   この資料と README の画像
 
 - ブレーキを強く踏んでいて（30% 以上）アクセルを離しているあいだは、1 段下げても「シフトアップする回転 − 1000rpm」を超えない速さまで落ちたら、すぐに 1 段下げる（`Powertrain.BrakeDownshift`）。上手な人がブレーキしながら行う「ヒール・アンド・トウ」の代わり。回転が下がったまま（ターボが効かない回転のまま）コーナーに入ると、アクセルを踏んでも力が出るまで時間がかかるため。ただし、テストのブレーキングドリフトでは、ドリフトが始まるのが 0.1 秒ほど早くなる程度
 - シフトアップは、ふだんは車速から求めた回転で判断し、クラッチがつながっていてエンジンが回転の上限のすぐ手前（上限 − 100rpm）まで来ていたら、それでも上げる。車速だけで判断していたときは、後輪が少し空転している（滑り率 0.25 未満）と、エンジンは回転の上限に当たっているのにシフトアップの回転に届かず、ヘアピンの立ち上がりで 1 速・58km/h のまま加速しなくなった。滑り率 0.25 以上（ドリフト中など）は、これまでどおり変速しない。回転の上限に当たったらドリフト中でも上げる案は、峠のドリフトでスピンや壁が増えたのでやめた。エンジンの回転がシフトアップの回転を超えたら上げる案は、発進でわずかに空転しただけで早めに上がり、0-100km/h が最大 0.26 秒遅くなったのでやめた
+- AT は、止まってブレーキを踏み続けると 0.3 秒でバックに入る（多くのレースゲームと同じ）。ゼロヨンの間だけは、これを止める（`VehicleController.autoReverse` を false。ブレーキを踏んで合図を待っているうちに、バックで走り出してしまうため）
 - このブレーキ中のシフトダウンでは、クラッチが切れているあいだに、新しいギアで回るはずの回転まで自動で空ぶかしする（回転合わせ）。合わせないと、つながった瞬間に強いエンジンブレーキがかかり、後輪がロックしかける。ふつうのシフトダウン（キックダウンなど）では空ぶかししない。MT では何もしない（自分で操作する前提）
 
 ## タイヤの摩耗と温度
@@ -130,6 +131,17 @@ docs/                   この資料と README の画像
 - 止まってしまったら横へ寄せて抜け出し、4 秒動けなければ（R キーと同じように）12m 先へ置き直す。バックで切り返す方式は不安定だったのでやめた
 - ゴールしたあとも、峠バトルの AI は 0.35G でゆっくり減速し、サーキットレースの AI は周回を続ける（止まると邪魔になるため）
 
+## ドラッグレース（ゼロヨン）
+
+設計と測った数値は [drag-race.md](drag-race.md) にまとめてある。しくみの要点:
+
+- シーン `DragRace`（`TrackSceneBuilder.Build(..., drag: true)`）。コースは `TrackLibrary.CreateDragStrip`（`TrackKind.Drag`。1100m の直線、2 車線、実線のセンターライン、木と走行ラインはなし）
+- 進行は `DragRace`: 並ぶ（1 秒）→ 合図（`DragStartSignal`。信号の柱か、人が振り下ろす形）→ 走る → 1 本の結果 → 次の本（3 本勝負は車線を入れ替える）→ 勝負の結果。時間はすべて合図の瞬間を 0 として数え、線を越えた瞬間は前後の位置から割り出す
+- 勝ち負け・反則・賞金・記録の名前は `DragRules`（Unity に頼らない計算。EditMode のテストで確かめる）。フライング（合図の前に 0.3m 動く）とセンターラインのはみ出し（タイヤの接地点が越える）は、その場で負け
+- 相手は `DragDriver`（強さは `DragSkill`: 反応の遅れ・待つ回転・シフトのずれ）。待つ間はクラッチを切って回転を保ち、合図のあとクラッチをつなぎ、MT でいちばん速い回転（`ShiftPoint`）で上げる
+- プレイヤーはサイドブレーキ＋アクセルで待つ（サイドブレーキでクラッチが切れる）。ゼロヨンの間は、AT のバック（`autoReverse`）と発進の空転抑制（`launchTraction`）を止める。ゴールしたら自動でゆっくり止まる
+- シフトのランプ（`DragHUD`）は「車速から求めた回転」（`ShiftPoint.RoadRpm`）で点く。発進で空転していると、エンジンの回転だけが上限に当たるので、エンジンの回転で判断すると早く上げすぎる
+
 ## 音
 
 - 録音は使わず、`CarSoundSynth` でエンジン・ターボ・ブローオフ・タイヤのスキール音・濡れた路面・風・衝突の音を合成している（`OnAudioFilterRead`）。音量の初期値は 60%（合成した音が大きめだったため）
@@ -150,7 +162,7 @@ docs/                   この資料と README の画像
 
 ## セーブ
 
-- 場所は `~/Library/Application Support/DefaultCompany/MOCER/save.json`（JSON）。中身は `PlayerProfile`（所持金、記録、いま乗っている車とそのパーツ・セッティング・タイヤ、ほかの車 `storedCars`、キー配置、ドリフト補助、走行ライン、音量、AI の強さ）
+- 場所は `~/Library/Application Support/DefaultCompany/MOCER/save.json`（JSON）。中身は `PlayerProfile`（所持金、記録、いま乗っている車とそのパーツ・セッティング・タイヤ、ほかの車 `storedCars`、キー配置、ドリフト補助、走行ライン、音量、AI の強さ、ゼロヨンの強さ・勝負の形・合図 `dragLevel` / `dragFormat` / `dragSignal`）
 - 車を乗り換えると、いま乗っている車の中身と `storedCars` の中身を入れ替える
 - 名前を変える前の `DefaultCompany/RaceGame/save.json` は、新しい場所にセーブが無いときだけ1回コピーする（`SaveSystem.MigrateLegacy`、元のファイルは残す）。テストの一時セーブでは動かない
 - テストは `GameProfile.PathOverride` で一時ファイルに書く。本物のセーブには書かない
@@ -165,7 +177,8 @@ docs/                   この資料と README の画像
 - 峠バトル: 先行・後追いを2本走る。後追いは 10m 後ろから同時に出て、先行が 1.0 秒以上引き離せばその本は先行の勝ち。2本の結果を合わせて勝敗を決める（`BattleRules`）。同じ強さの AI が後追いだと約 2.4 秒遅れる（先行が有利。延ばす前の峠では約 1.6 秒）。賞金は勝つと 3万 / 6万 / 12万円（相手がルーキー / 中級 / 走り屋。峠を延ばしたときに 1.5 倍にした）、初めて勝つと 5 割増し
 - サーキットレース: 6台・3周・2列。止まった状態からスタートし、自分は最後尾。AI の強さはクラスを中心に ±0.06 ばらつかせ（上限は grip 0.91 / brakeG 0.82。超えるとスピンする）、速い順に並べる（遅い順にすると先頭の後ろに数珠つなぎになり、いつもポールの車が勝った）。賞金は優勝 3万 / 6万 / 12万円、2位はその 50% から順に減る。初優勝は +50%
 - 相手の AI の車は、いつもパーツなしの Kaze 200T
-- 相手の強さ（峠バトル）とクラス（サーキットレース）はガレージで選ぶ（セーブの `battleLevel` / `raceLevel`）
+- 相手の強さ（峠バトル）とクラス（サーキットレース）はガレージで選ぶ（セーブの `battleLevel` / `raceLevel`）。ゼロヨンの強さ・勝負の形（1 本 / 3 本）・合図（信号の柱 / 振り下ろし）もガレージで選ぶ
+- ゼロヨン: 賞金は勝つと 1万 / 2万 / 4万円（3 本勝負は 2.5 倍）、負けても 1000 円（3 本勝負は 2000 円）、初勝利は 5 割増し。勝った回数はコース・勝負の形・強さごと、ET（0.3m 動いてから 400m まで）は車ごとに記録する
 - 軽い2台（Kogarashi S・Hibari）は、サイドブレーキが強いと一瞬で回りすぎるので、サイドブレーキを 1500 / 1400 N·m、切れ角を 43° / 42° にしてある
 - キー配置は4種類（K キーか設定画面）。初期値は「Space=ブレーキ」（↓ がブレーキだとやりにくい、というユーザーの声から）
 - ゲームパッドの Start は「一時停止」（もとは「やり直し」だった。やり直しは一時停止メニューか Enter）

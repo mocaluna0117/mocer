@@ -9,7 +9,9 @@ namespace Mocer.Tracks
         /// <summary>周回するサーキット。</summary>
         Circuit,
         /// <summary>峠道。スタートからゴールまでの1本道。</summary>
-        Touge
+        Touge,
+        /// <summary>ドラッグレース（ゼロヨン）の直線。2 車線で、真ん中に実線のセンターライン。（セーブ済みの数値が変わらないよう、最後に足す）</summary>
+        Drag
     }
 
     public enum WallStyle

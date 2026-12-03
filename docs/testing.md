@@ -26,6 +26,7 @@
 - PC が忙しいとき（ユーザーがエディタで遊んでいるときなど）は、長いテストが上限の時間を超えて落ちることがある。2026-12-03 に、サーキットレースのテスト「速い車なら最後尾から優勝でき…」が、全部を流した中で 189 秒（上限 180 秒）かかって落ちた。単独で流すと 93 秒で合格した。落ちたら、まず単独で流して時間を見る
 - 複製を2つ使って同時に流すと、まれにビルドの道具が「bee_backend」のエラーで止まる（[pitfalls.md](pitfalls.md#unity-のハマりどころ)）
 - 峠の名所（トンネル・橋・展望台）の見た目は、`TougeLandmarkTests` の「峠の名所の見た目を撮る」で `Logs/landmark_*.png` に撮れる
+- ゼロヨンは `DragRaceTests`（AI どうしで走りきる・3 本勝負の車線の入れ替え・フライング・はみ出し・ブレーキで待っても AT がバックに入らない・6 台の ET）。画面は `Logs/drag_*.png`（信号の柱・振り下ろし・走っているところ・1 本の結果・勝負の結果・フライング）に撮れる。6 台の ET は 2026-12-03 に測った値から 0.3 秒より大きくずれたら落ちる（物理や車の性能をわざと変えたときは、測り直して `ExpectedEt` を書きかえる）。ゼロヨンのシーンだけを作り直すときは `Mocer.EditorTools.TrackSceneBuilder.BuildDragFromCommandLine` をバッチモードで呼んでから、`RACE_KEEP_SCENES=1 RACE_FILTER="DragRaceTests"` で流す
 - サーキット「湾岸」の景色は、`CircuitSceneryTests` の「サーキットの景色を撮る」で `Logs/circuit_*.png` に撮れる（スタート・1 周・ブレーキの目安の看板・横の設備・上から・夜）。景色の作り方だけを複製で手早く確かめるときは、`Mocer.EditorTools.TrackSceneBuilder.BuildCircuitFromCommandLine`（サーキットの 2 つのシーンだけを作り直す）をバッチモードで呼んでから、`RACE_KEEP_SCENES=1 RACE_FILTER="サーキットの景色"` で流す
 
 ## テストを書くときの注意

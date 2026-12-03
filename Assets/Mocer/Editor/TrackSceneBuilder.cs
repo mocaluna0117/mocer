@@ -43,7 +43,7 @@ namespace Mocer.EditorTools
         {
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             BuildAll();
-            EditorUtility.DisplayDialog("MOCER", "タイトル・ガレージ・テスト広場・峠・峠バトル・サーキット・サーキットレースのシーンを作成しました。\nいまはタイトルのシーンが開いています。▶で始められます。", "OK");
+            EditorUtility.DisplayDialog("MOCER", "タイトル・ガレージ・テスト広場・峠・峠バトル・サーキット・サーキットレース・ゼロヨンのシーンを作成しました。\nいまはタイトルのシーンが開いています。▶で始められます。", "OK");
         }
 
         /// <summary>コマンドラインから実行する用（-executeMethod で呼ぶ）。</summary>
@@ -59,6 +59,12 @@ namespace Mocer.EditorTools
             Build(TrackLibrary.CreateCircuit(), "CircuitRace", race: true);
         }
 
+        /// <summary>ゼロヨンのシーン（DragRace）だけを作り直す（-executeMethod で呼ぶ）。</summary>
+        public static void BuildDragFromCommandLine()
+        {
+            Build(TrackLibrary.CreateDragStrip(), "DragRace", drag: true);
+        }
+
         static void BuildAll()
         {
             SkidPadBuilder.BuildFromCommandLine();
@@ -66,6 +72,7 @@ namespace Mocer.EditorTools
             Build(TrackLibrary.CreateTouge(), "TougeBattle", battle: true);
             Build(TrackLibrary.CreateCircuit(), "Circuit");
             Build(TrackLibrary.CreateCircuit(), "CircuitRace", race: true);
+            Build(TrackLibrary.CreateDragStrip(), "DragRace", drag: true);
             GarageSceneBuilder.Build();
             TitleSceneBuilder.Build(); // 最後に作ったシーンが開いたままになる
             SkidPadBuilder.RegisterScenes();
@@ -73,7 +80,8 @@ namespace Mocer.EditorTools
 
         /// <param name="battle">true なら、AIの車を置いて峠バトル（先行・後追い）のシーンにする</param>
         /// <param name="race">true なら、AIの車5台を並べてサーキットレース（3周）のシーンにする</param>
-        static void Build(TrackDefinition def, string sceneName, bool battle = false, bool race = false)
+        /// <param name="drag">true なら、AIの車を隣の車線に並べてドラッグレース（ゼロヨン）のシーンにする</param>
+        static void Build(TrackDefinition def, string sceneName, bool battle = false, bool race = false, bool drag = false)
         {
             SkidPadBuilder.EnsureFolder(SceneDir);
             SkidPadBuilder.EnsureFolder(TrackAssetDir);
@@ -141,7 +149,10 @@ namespace Mocer.EditorTools
                     TrackMeshBuilder.Strip(path, idx, -(def.HalfWidth - 0.1f), -(def.HalfWidth - 0.25f), 0.012f, 10f),
                     TrackMeshBuilder.Strip(path, idx, def.HalfWidth - 0.25f, def.HalfWidth - 0.1f, 0.012f, 10f)
                 };
-                if (def.centerLine)
+                // ゼロヨンは、越えたら負けのセンターラインなので、途切れない実線（スタートの後ろからゴールの先まで）
+                if (def.centerLine && def.kind == TrackKind.Drag)
+                    lineParts.Add(TrackMeshBuilder.Strip(path, idx, -0.1f, 0.1f, 0.012f, 10f));
+                else if (def.centerLine)
                     lineParts.Add(TrackMeshBuilder.Strip(path, idx, -0.075f, 0.075f, 0.012f, 10f, d => Mathf.Repeat(d, 8f) < 4f));
                 Mesh lines = Combine(lineParts, $"{sceneName}_Lines_{c:00}");
                 wetRenderers.Add(MeshObject(section.transform, "Lines", lines, line, false, meshes).GetComponent<Renderer>());
@@ -250,7 +261,9 @@ namespace Mocer.EditorTools
             };
             // サーキットの景色（海辺・コースの設備・海の向こう）。木を植えない所を決めるので、木より先に作る
             if (bay != null) CircuitSceneryBuilder.Build(def, path, bay, origin, size, heights, sceneName, meshes);
-            CreateTrees(def, path, index, landmarks, hill, terrain, heights, origin, size, sceneName, treeMaterials, bay, meshes);
+            // ゼロヨン（夜の埠頭）には木を植えない
+            if (def.kind != TrackKind.Drag)
+                CreateTrees(def, path, index, landmarks, hill, terrain, heights, origin, size, sceneName, treeMaterials, bay, meshes);
 
             // メッシュをアセットとして保存する（シーンから参照できるように、シーンより先に保存する）
             string meshAssetPath = $"{TrackAssetDir}/{sceneName}Meshes.asset";
@@ -268,7 +281,9 @@ namespace Mocer.EditorTools
             }
             VehicleController car = CarFactory.Create(spec, true, CarMaterials());
             TrackFrame grid = path.Evaluate(def.startDistance - def.gridBehind);
-            car.transform.SetPositionAndRotation(grid.position + grid.up * 0.05f, grid.Rotation);
+            // ゼロヨンは左の車線に並ぶ（走るときの場所は DragRace が決め直す）
+            Vector3 lane = drag ? -grid.right * TrackLibrary.DragLaneOffset : Vector3.zero;
+            car.transform.SetPositionAndRotation(grid.position + lane + grid.up * 0.05f, grid.Rotation);
             car.gameObject.AddComponent<PlayerDriverInput>();
 
             // ---- カメラ・ライト ----
@@ -315,6 +330,19 @@ namespace Mocer.EditorTools
                 tougeBattle.opponent = rival;
                 new GameObject("BattleHUD").AddComponent<BattleHUD>().battle = tougeBattle;
             }
+            else if (drag)
+            {
+                // ---- ゼロヨン: 右の車線に相手の AI の車（青）と、勝負の進行・表示 ----
+                VehicleController rival = CarFactory.Create(spec, true, CarMaterials(new Color(0.12f, 0.32f, 0.85f), "CarBodyRival"));
+                rival.gameObject.name = "RivalCar";
+                rival.transform.SetPositionAndRotation(grid.position - lane + grid.up * 0.05f, grid.Rotation);
+                rival.gameObject.AddComponent<Mocer.AI.DragDriver>();
+                var dragRace = new GameObject("DragRace").AddComponent<DragRace>();
+                dragRace.track = runtime;
+                dragRace.player = car;
+                dragRace.opponent = rival;
+                new GameObject("DragHUD").AddComponent<DragHUD>().race = dragRace;
+            }
             else if (race)
             {
                 // ---- サーキットレース: 相手のAIの車5台（色違い）と、レースの進行・表示 ----
@@ -349,11 +377,14 @@ namespace Mocer.EditorTools
             hud.vehicle = car;
             hud.showHelp = false; // コースではタイム表示を見やすくするため、操作説明は H で出す
 
-            // ---- 走行ライン（路面の矢印。緑=そのまま / 赤=ブレーキ）----
-            var drivingLine = new GameObject("DrivingLine").AddComponent<DrivingLine>();
-            drivingLine.vehicle = car;
-            drivingLine.track = runtime;
-            drivingLine.material = SkidPadBuilder.GetOrCreateParticleMaterial("DrivingLine", Color.white, SkidPadBuilder.GetOrCreateChevronTexture());
+            // ---- 走行ライン（路面の矢印。緑=そのまま / 赤=ブレーキ）。まっすぐ走るだけのゼロヨンには出さない ----
+            if (!drag)
+            {
+                var drivingLine = new GameObject("DrivingLine").AddComponent<DrivingLine>();
+                drivingLine.vehicle = car;
+                drivingLine.track = runtime;
+                drivingLine.material = SkidPadBuilder.GetOrCreateParticleMaterial("DrivingLine", Color.white, SkidPadBuilder.GetOrCreateChevronTexture());
+            }
 
             EditorSceneManager.SaveScene(scene, $"{SceneDir}/{sceneName}.unity");
             SkidPadBuilder.RegisterScenes();

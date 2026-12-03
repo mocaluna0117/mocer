@@ -194,7 +194,7 @@ namespace Mocer.EditorTools
         {
             BuildScript.ApplyProductName(); // シーンを作るときに、製品名もゲームの名前にそろえる
             var scenes = new System.Collections.Generic.List<EditorBuildSettingsScene>();
-            foreach (string name in new[] { "Title", "Garage", "SkidPad", "Circuit", "Touge", "TougeBattle", "CircuitRace" }) // 先頭のシーンが、ゲームを起動したときに最初に開く
+            foreach (string name in new[] { "Title", "Garage", "SkidPad", "Circuit", "Touge", "TougeBattle", "CircuitRace", "DragRace" }) // 先頭のシーンが、ゲームを起動したときに最初に開く
             {
                 string path = $"{Root}/Scenes/{name}.unity";
                 if (File.Exists(path)) scenes.Add(new EditorBuildSettingsScene(path, true));

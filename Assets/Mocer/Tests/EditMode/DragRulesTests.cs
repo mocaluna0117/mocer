@@ -1,5 +1,6 @@
 using NUnit.Framework;
 using Mocer.Race;
+using Mocer.Tracks;
 using Mocer.Vehicle;
 using UnityEngine;
 
@@ -92,6 +93,24 @@ namespace Mocer.Tests
                 Assert.AreEqual(0f, s.FlaggerArms(s.goTime + DragStartSignal.FlaggerSwing), 1e-4f, "0.1 秒で振り下ろしきる");
             }
             Assert.Greater(max - min, 1.0f, "待つ長さが毎回違う（読めない）");
+        }
+
+        [Test]
+        public void ゼロヨンのコースはまっすぐで_スタートから400mでゴール_そのあと止まれる長さがある()
+        {
+            TrackDefinition def = TrackLibrary.CreateDragStrip();
+            var path = new TrackPath(def.controlPoints, def.closed, def.sampleSpacing);
+            Assert.AreEqual(TrackKind.Drag, def.kind);
+            Assert.AreEqual(1100f, path.Length, 1f, "全長");
+            Assert.AreEqual(DragRules.ZeroYon, def.RunLength(path), 1e-3f, "スタートからゴールまで 400m");
+            Assert.GreaterOrEqual(path.Length - (def.startDistance + def.RunLength(path)), 500f, "ゴールのあとに止まる区間が 500m 以上");
+            Assert.Greater(def.HalfWidth, TrackLibrary.DragLaneOffset + 1.5f, "車線の中心から路面の端まで、車の幅より余裕がある");
+            foreach (TrackFrame f in path.frames)
+            {
+                Assert.IsFalse(float.IsNaN(f.position.x) || float.IsNaN(f.position.z) || float.IsNaN(f.right.x), "点の位置と向きが数になっている");
+                Assert.AreEqual(0f, f.curvature, 1e-4f, "まっすぐ");
+                Assert.AreEqual(0f, f.position.x, 1e-3f, "横にずれない");
+            }
         }
 
         [Test]

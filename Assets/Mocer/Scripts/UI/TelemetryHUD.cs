@@ -73,7 +73,9 @@ namespace Mocer.Hud
         {
             Build();
             // コースのシーンなら走行ラインも出す（シーン作成メニューが置いていない古いシーン用）
-            if (vehicle != null && FindAnyObjectByType<DrivingLine>() == null && FindAnyObjectByType<Mocer.Tracks.TrackRuntime>() != null)
+            // （まっすぐ走るだけのゼロヨンには出さない）
+            if (vehicle != null && FindAnyObjectByType<DrivingLine>() == null && FindAnyObjectByType<Mocer.Tracks.TrackRuntime>() != null
+                && FindAnyObjectByType<Mocer.Race.DragRace>() == null)
                 new GameObject("DrivingLine").AddComponent<DrivingLine>().vehicle = vehicle;
             // 一時停止メニュー（Esc / Start）。古いシーンでも使えるように、ここで付ける
             if (vehicle != null && GetComponent<PauseMenu>() == null) gameObject.AddComponent<PauseMenu>();

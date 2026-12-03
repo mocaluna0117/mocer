@@ -83,6 +83,15 @@ namespace Mocer.Save
         [Tooltip("サーキットレースのクラス（0=ルーキー, 1=中級, 2=走り屋）")]
         public int raceLevel = 1;
 
+        [Tooltip("ドラッグレースの相手の強さ（0=ルーキー, 1=中級, 2=走り屋）")]
+        public int dragLevel = 0;
+
+        [Tooltip("ドラッグレースの勝負の形（0=1本勝負, 1=3本勝負）")]
+        public int dragFormat = 0;
+
+        [Tooltip("ドラッグレースのスタートの合図（0=信号の柱, 1=人が振り下ろす）")]
+        public int dragSignal = 0;
+
         [Tooltip("持っているパーツ（パーツの識別名）")]
         public List<string> ownedParts = new List<string>();
 

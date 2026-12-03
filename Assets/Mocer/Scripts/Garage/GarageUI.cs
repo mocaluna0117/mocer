@@ -424,15 +424,16 @@ namespace Mocer.Garage
             float y = 8f;
             Label(content, 12, y, 400, 26, 18, FontStyle.Bold).text = "コースへ出発";
             y += 34f;
+            // 自由に走るコース（ゼロヨンの欄が入るように、1 行を低めにしている）
             foreach (var d in GarageController.Destinations)
             {
-                RectTransform row = Row(content, y, 92);
+                RectTransform row = Row(content, y, 66);
                 string scene = d.scene;
-                ButtonAt(row, 10, 8, 400, 36, d.name, () => garage.Go(scene));
-                Text record = Label(row, 14, 48, 400, 40, 12);
+                ButtonAt(row, 10, 6, 400, 30, d.name, () => garage.Go(scene));
+                Text record = Label(row, 14, 40, 400, 22, 11);
                 record.color = Grey;
                 record.text = string.IsNullOrEmpty(d.trackId) ? "自由に走れる広場（タイムや賞金はなし）" : RecordText(profile, d.trackId);
-                y += 100f;
+                y += 72f;
             }
 
             // 峠バトル: 相手の強さを選んで出発する
@@ -469,6 +470,27 @@ namespace Mocer.Garage
                 best.text = rec == null || rec.bestPosition <= 0 ? "まだ走っていない" : rec.bestScore > 0 ? $"優勝 {rec.bestScore}回" : $"最高 {rec.bestPosition}位";
                 best.color = rec != null && rec.bestScore > 0 ? Green : Grey;
             }
+            y += 126f;
+
+            // ゼロヨン: 勝負の形と合図を切り替えて、相手の強さを選んで出発する
+            RectTransform dragRow = Row(content, y, 118);
+            Label(dragRow, 10, 4, 140, 22, 15, FontStyle.Bold).text = "ゼロヨン（400m）";
+            Mocer.Race.DragFormat format = profile.dragFormat == 1 ? Mocer.Race.DragFormat.BestOfThree : Mocer.Race.DragFormat.Single;
+            ButtonAt(dragRow, 150, 3, 126, 22, format == Mocer.Race.DragFormat.Single ? "勝負: 1本勝負" : "勝負: 3本勝負", garage.ToggleDragFormat);
+            ButtonAt(dragRow, 282, 3, 126, 22, profile.dragSignal == 1 ? "合図: 振り下ろし" : "合図: 信号の柱", garage.ToggleDragSignal);
+            Text dragRule = Label(dragRow, 10, 28, 400, 18, 12);
+            dragRule.text = "先にゴールした方の勝ち。フライングとはみ出しは、その場で負け";
+            dragRule.color = Grey;
+            for (int i = 0; i < Mocer.AI.DragSkill.Levels.Length; i++)
+            {
+                int level = i;
+                float x = 10f + i * 134f;
+                ButtonAt(dragRow, x, 50, 128, 34, Mocer.AI.DragSkill.Levels[i].name, () => garage.GoDrag(level));
+                EventRecord rec = profile.FindRecord(Mocer.Race.DragRules.RecordId(Mocer.Tracks.TrackLibrary.DragId, format, i));
+                Text wins = Label(dragRow, x, 88, 128, 20, 12, FontStyle.Normal, TextAnchor.MiddleCenter);
+                wins.text = rec != null && rec.bestScore > 0 ? $"勝ち {rec.bestScore}回" : "まだ勝っていない";
+                wins.color = rec != null && rec.bestScore > 0 ? Green : Grey;
+            }
         }
 
         static string RecordText(PlayerProfile profile, string trackId)
@@ -477,7 +499,7 @@ namespace Mocer.Garage
             EventRecord drift = profile.FindRecord(trackId + "_drift");
             string taText = ta != null && ta.bestTime >= 0f ? $"{Mocer.Race.LapTimer.Format(ta.bestTime)}（{ta.bestRank}）" : "記録なし";
             string driftText = drift != null && drift.bestScore >= 0 ? $"{drift.bestScore:N0}点（{drift.bestRank}）" : "記録なし";
-            return $"タイムアタック 自己ベスト {taText}\nドリフト 自己ベスト {driftText}";
+            return $"タイムアタック {taText}   ドリフト {driftText}";
         }
 
         // ---- 画面の組み立て -----------------------------------------------------------

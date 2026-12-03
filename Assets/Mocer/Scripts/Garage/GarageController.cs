@@ -224,6 +224,34 @@ namespace Mocer.Garage
             Go("CircuitRace");
         }
 
+        /// <summary>ゼロヨン（ドラッグレース）へ。level は相手の強さ（0=ルーキー, 1=中級, 2=走り屋）。</summary>
+        public void GoDrag(int level)
+        {
+            if (!Application.CanStreamedLevelBeLoaded("DragRace"))
+            {
+                GameMessages.Post("ゼロヨンのシーンがありません（メニューの「すべてのシーンを作成」で作れます）", new Color(1f, 0.5f, 0.4f));
+                return;
+            }
+            Profile.dragLevel = level;
+            Go("DragRace");
+        }
+
+        /// <summary>ゼロヨンの勝負の形（1 本勝負 ⇔ 3 本勝負）を切り替える。</summary>
+        public void ToggleDragFormat()
+        {
+            Profile.dragFormat = Profile.dragFormat == 1 ? 0 : 1;
+            GameProfile.Save();
+            Changed?.Invoke();
+        }
+
+        /// <summary>ゼロヨンのスタートの合図（信号の柱 ⇔ 人が振り下ろす）を切り替える。</summary>
+        public void ToggleDragSignal()
+        {
+            Profile.dragSignal = Profile.dragSignal == 1 ? 0 : 1;
+            GameProfile.Save();
+            Changed?.Invoke();
+        }
+
         /// <summary>峠バトルへ。level は相手の強さ（0=ルーキー, 1=中級, 2=走り屋）。</summary>
         public void GoBattle(int level)
         {
