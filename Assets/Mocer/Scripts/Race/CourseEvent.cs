@@ -84,9 +84,10 @@ namespace Mocer.Race
     public static class EventCatalog
     {
         // 峠（約3.5km）のタイムアタックのランクの基準 [秒]。
-        // AI の単独走行（2026-12-02）: 走り屋 2:24.3 / 中級 2:32.9 / ルーキー 2:44.6 から決めた
-        // （S = 走り屋より約3秒速い、A = 中級より約3秒速い、B = ルーキーと同じくらい）
-        const float TougeThresholdS = 141f, TougeThresholdA = 150f, TougeThresholdB = 165f;
+        // AI の単独走行から決めた（S = 走り屋より約3秒速い、A = 中級より約3秒速い、B = ルーキーと同じくらい）。
+        // 2026-12-02: 走り屋 2:24.3 / 中級 2:32.9 / ルーキー 2:44.6 → S 141 / A 150 / B 165。
+        // 2026-12-05: 駆動ロスを入れて AI が約 1.3 秒遅くなった（走り屋 2:25.7 / 中級 2:34.2 / ルーキー 2:45.7）ので、それぞれ 1 秒ゆるめた
+        const float TougeThresholdS = 142f, TougeThresholdA = 151f, TougeThresholdB = 166f;
 
         /// <summary>
         /// そのコースのイベント（タイムアタックとドリフト）。
@@ -141,7 +142,9 @@ namespace Mocer.Race
                 new CourseEvent
                 {
                     id = id + "_ta", displayName = "タイムアタック（3周・ベストラップ）", mode = EventMode.TimeAttack, laps = 3,
-                    thresholdS = 84f, thresholdA = 89f, thresholdB = 96f,
+                    // AI のベストラップ（2026-12-05、駆動ロスを入れたあと）: 走り屋 1:27.1 / 中級 1:32.1 / ルーキー 1:38.7。
+                    // 入れる前（走り屋 1:25.8 / 中級 1:30.8 / ルーキー 1:37.4）の 84 / 89 / 96 から、AI と同じだけ（約 1.3 秒）ゆるめた
+                    thresholdS = 85f, thresholdA = 90f, thresholdB = 97f,
                     prizeS = 60000, prizeA = 36000, prizeB = 22000, prizeC = 10000
                 },
                 new CourseEvent

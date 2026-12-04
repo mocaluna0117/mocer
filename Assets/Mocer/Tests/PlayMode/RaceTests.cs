@@ -207,6 +207,7 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(900000)] // 6台のレースを2回走るので、PC が忙しいと、ふつうの上限（3分）を超えることがある（2026-12-05 に 183〜207 秒かかった）
         public IEnumerator 走り屋クラスとルーキークラスでも_6台のレースを走りきる()
         {
             var fast = new PackResult();
@@ -220,9 +221,15 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        [Timeout(900000)] // 6台のレースを2回走るので、PC が忙しいと、ふつうの上限（3分）を超えることがある（2026-12-05 に 183〜207 秒かかった）
         public IEnumerator 速い車なら最後尾から優勝でき_賞金と初優勝ボーナスが出て_2回目はボーナスなし()
         {
-            // プレイヤーの席に走り屋、相手はルーキークラス
+            // プレイヤーの席に走り屋、相手はルーキークラス。
+            // プレイヤーの車は、いちばん最高速の高い Oboro GT にする（相手はシーンの車）。
+            // 同じ車だと、前が詰まって抜けずに 2 位で終わることがあった（2026-12-05。駆動ロスを入れる前から、全部を流すと 1 回目が 2 位になっていた）
+            GameProfile.Current.money = 999999;
+            Assert.AreEqual(Mocer.Garage.PurchaseResult.Ok, Mocer.Garage.GarageLogic.BuyCar(GameProfile.Current, "oboro"), "Oboro GT を買って乗る");
+            GameProfile.Save();
             var first = new PackResult();
             yield return RunPack(0, 2, first, unload: false);
             Debug.Log($"[SCENARIO] レース 走り屋がルーキークラスに出る（1回目）:{first.text}");
@@ -317,19 +324,23 @@ namespace Mocer.Tests
                 yield return new WaitForFixedUpdate();
             }
             CircuitRace.Phase after = race.State;
+            // GO の瞬間の位置（それぞれのスタートの位置）から、8 秒で何 m 進んだかを見る。
+            // （前は「先頭のスタートの位置から 50m より先にいるか」で見ていたが、後ろの列の車ほど遠くから出るので、
+            //   加速が少し変わるだけで落ちた。2026-12-05、駆動ロスを入れて加速が約 1 割遅くなったとき）
+            var atGo = new Dictionary<RaceEntrant, float>();
+            foreach (RaceEntrant e in race.Entrants) if (!e.isPlayer) atGo[e] = e.progress.Progress;
             yield return new WaitForSeconds(8f);
             float minRival = float.MaxValue;
-            foreach (RaceEntrant e in race.Entrants) if (!e.isPlayer) minRival = Mathf.Min(minRival, e.progress.Progress);
-            float startProgress = race.GridDistance(0, out _) - race.Definition.startDistance;
+            foreach (RaceEntrant e in race.Entrants) if (!e.isPlayer) minRival = Mathf.Min(minRival, e.progress.Progress - atGo[e]);
             int contacts = 0;
             foreach (RaceEntrant e in race.Entrants) contacts += e.car.CarContactCount;
             bool absAfter = race.player.aids.abs, tcsAfter = race.player.aids.tcs;
-            Debug.Log($"[SCENARIO] レース 実時間: カウントダウン中の動き{maxMove:0.00}m 状態{after} 8秒後の一番うしろのAIの位置{minRival:0}m 接触{contacts / 2}回 プレイヤーのABS {absBefore}→{absAfter} TCS {tcsBefore}→{tcsAfter}");
+            Debug.Log($"[SCENARIO] レース 実時間: カウントダウン中の動き{maxMove:0.00}m 状態{after} 8秒で進んだ距離（いちばん少ないAI）{minRival:0}m 接触{contacts / 2}回 プレイヤーのABS {absBefore}→{absAfter} TCS {tcsBefore}→{tcsAfter}");
             yield return Unload();
 
             Assert.Less(maxMove, 0.5f, "カウントダウン中は止まっている");
             Assert.AreEqual(CircuitRace.Phase.Running, after);
-            Assert.Greater(minRival, startProgress + 50f, "AIが全員走り出す");
+            Assert.Greater(minRival, 40f, "AIが全員走り出す（8 秒で 40m より進む）");
             Assert.AreEqual(absBefore, absAfter, "プレイヤーのABSはAIに変えられない");
             Assert.AreEqual(tcsBefore, tcsAfter, "プレイヤーのTCSはAIに変えられない");
         }

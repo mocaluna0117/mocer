@@ -209,12 +209,12 @@ namespace Mocer.Tests
         }
 
         /// <summary>
-        /// 6 台を、走り屋の AI（反応 0.18 秒・回転 6000rpm で発進）で 1 本ずつ走らせたときの ET [秒]（2026-12-03 に測った値）。
+        /// 6 台を、走り屋の AI（反応 0.18 秒・回転 6000rpm で発進）で 1 本ずつ走らせたときの ET [秒]（2026-12-05、駆動ロスを入れたあとに測った値）。
         /// 物理や車の性能を変えて、ここから大きくずれたら知らせる（変えたのがわざとなら、値を測り直して書きかえる）。
         /// </summary>
         static readonly (string id, float et)[] ExpectedEt =
         {
-            ("kaze200t", 13.81f), ("tsumuji16v", 14.54f), ("kogarashi", 14.24f), ("hibari", 13.16f), ("ikazuchi", 12.23f), ("oboro", 13.24f)
+            ("kaze200t", 14.21f), ("tsumuji16v", 14.95f), ("kogarashi", 14.71f), ("hibari", 13.67f), ("ikazuchi", 12.94f), ("oboro", 13.57f)
         };
 
         [UnityTest]

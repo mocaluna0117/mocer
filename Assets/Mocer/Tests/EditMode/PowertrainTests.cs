@@ -98,6 +98,67 @@ namespace Mocer.Tests
             Assert.Greater(carrier, 10f, "車輪が回っている");
         }
 
+        /// <summary>
+        /// 後輪を浮かせて、回転の上限まで回したエンジンを 1 速につなぐ（クラッチは滑っていて、伝えるトルクは上限で決まる）。
+        /// 1 ステップのあとの後輪の回転の速さを返す。efficiency は駆動系の伝達効率（0 なら駆動方式の標準）。
+        /// </summary>
+        float WheelSpeedAfterDump(float efficiency)
+        {
+            spec.drivetrain.efficiency = efficiency;
+            powertrain = new Powertrain(spec) { AutoShift = false };
+            for (int i = 0; i < 4; i++) wheels[i].omega = 0f;
+            powertrain.SetGearImmediate(0);
+            Run(1f, 1f);
+            powertrain.SetGearImmediate(1);
+            powertrain.Simulate(wheels, 1f, 0f, 0f, Dt, Substeps);
+            return 0.5f * (wheels[2].omega + wheels[3].omega);
+        }
+
+        [Test]
+        public void 駆動ロスの分だけ_駆動輪に届く力が減る()
+        {
+            Assert.AreEqual(DrivetrainSpec.TwoWheelDriveEfficiency, spec.drivetrain.Efficiency, 1e-6f, "後輪駆動の標準は 2 輪駆動の値");
+            float lossless = WheelSpeedAfterDump(1f);
+            float withLoss = WheelSpeedAfterDump(0f);
+            Assert.Greater(lossless, 5f, "クラッチから後輪へ力が届いている");
+            Assert.AreEqual(DrivetrainSpec.TwoWheelDriveEfficiency, withLoss / lossless, 0.01f,
+                "クラッチが同じトルクを伝えても、後輪に届くのは 87%");
+        }
+
+        [Test]
+        public void 駆動ロスがあっても_エンジンブレーキの強さは変わらない()
+        {
+            // 後輪を浮かせて、アイドリングのエンジンを、速く回っている後輪に 3 速でつなぐ（アクセルは離したまま）。
+            // 後輪がエンジンを回す向き（エンジンブレーキ）だけなので、駆動ロスがあっても無くても同じになるはず
+            float[] after = new float[2];
+            float[] efficiencies = { 1f, 0f };
+            for (int k = 0; k < 2; k++)
+            {
+                spec.drivetrain.efficiency = efficiencies[k];
+                powertrain = new Powertrain(spec) { AutoShift = false };
+                powertrain.SetGearImmediate(3);
+                for (int i = 0; i < 4; i++) wheels[i].omega = 0f;
+                for (int i = 2; i < 4; i++) wheels[i].omega = 120f;
+                Run(0.5f, 0f);
+                after[k] = 0.5f * (wheels[2].omega + wheels[3].omega);
+            }
+            Assert.Less(after[0], 120f - 5f, "エンジンブレーキで後輪の回転が落ちる");
+            Assert.AreEqual(after[0], after[1], 0.5f, "エンジンブレーキは駆動ロスで弱くならない");
+        }
+
+        [Test]
+        public void 四輪駆動の標準の駆動ロスは二輪駆動より大きい()
+        {
+            CarSpec awd = CarSpecFactory.CreateAWDSedan();
+            try
+            {
+                Assert.AreEqual(DriveLayout.AllWheelDrive, awd.drivetrain.layout);
+                Assert.AreEqual(DrivetrainSpec.AllWheelDriveEfficiency, awd.drivetrain.Efficiency, 1e-6f);
+                Assert.Less(awd.drivetrain.Efficiency, spec.drivetrain.Efficiency);
+            }
+            finally { Object.DestroyImmediate(awd); }
+        }
+
         [Test]
         public void クラッチを切ると駆動輪に力が伝わらない()
         {

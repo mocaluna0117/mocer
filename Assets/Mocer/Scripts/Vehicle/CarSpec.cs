@@ -214,6 +214,24 @@ namespace Mocer.Vehicle
         [Tooltip("前輪のデフ（FF・4WD）")]
         public DifferentialSpec frontDifferential = new DifferentialSpec { type = DifferentialType.Open, preloadTorque = 0f, lockPower = 0f, lockCoast = 0f };
 
+        [Tooltip("駆動系の伝達効率（エンジンの力のうち、タイヤまで届く割合）。0 なら駆動方式の標準の値を使う（2 輪駆動 0.87、4WD 0.82）。\n" +
+                 "本物の車では、ギア・プロペラシャフト・デフの摩擦で力の一部が熱になって失われる（駆動ロス）。")]
+        [Range(0f, 1f)] public float efficiency = 0f;
+
+        /// <summary>2 輪駆動（FR・MR・FF）の標準の伝達効率（駆動ロス 13%）。</summary>
+        public const float TwoWheelDriveEfficiency = 0.87f;
+        /// <summary>4WD の標準の伝達効率（駆動ロス 18%。前後に力を分ける部品が多いぶん、失われる力が多い）。</summary>
+        public const float AllWheelDriveEfficiency = 0.82f;
+
+        /// <summary>
+        /// 実際に使う伝達効率 0〜1。efficiency が 0（決めていない。古いシーンに残った車もこうなる）なら、駆動方式の標準の値。
+        /// </summary>
+        public float Efficiency => efficiency > 0f ? Mathf.Clamp01(efficiency) : DefaultEfficiency(layout);
+
+        /// <summary>駆動方式ごとの標準の伝達効率。</summary>
+        public static float DefaultEfficiency(DriveLayout layout)
+            => layout == DriveLayout.AllWheelDrive ? AllWheelDriveEfficiency : TwoWheelDriveEfficiency;
+
         /// <summary>前輪に配る力の割合。</summary>
         public float FrontShare => layout == DriveLayout.FrontWheelDrive ? 1f : layout == DriveLayout.AllWheelDrive ? frontTorqueShare : 0f;
 

@@ -271,6 +271,12 @@ namespace Mocer.Vehicle
 
             UpdateBoost(LimiterActive ? 0f : engineThrottle, dt);
 
+            // 駆動ロス: エンジンの力がギア・シャフト・デフを通る間に、一部が摩擦で失われる。
+            // エンジンがタイヤを押しているとき（クラッチのトルクが正）だけ、タイヤに届く力を efficiency 倍にする。
+            // タイヤ側からエンジンを回しているとき（エンジンブレーキ）は割り引かない
+            // （本物では、こちらでも摩擦が少し足されるが、ブレーキからのドリフトの手応えが変わるので、いまは入れていない）
+            float efficiency = spec.drivetrain != null ? spec.drivetrain.Efficiency : DrivetrainSpec.DefaultEfficiency(DriveLayout.RearWheelDrive);
+
             // サブステップ開始時点のタイヤ力
             var curFx = s_curFx;
             var effInertia = s_effInertia;
@@ -305,6 +311,7 @@ namespace Mocer.Vehicle
                 for (int i = 0; i < n; i++)
                     if (wheels[i].driveShare > 0f) carrierOmega += wheels[i].driveShare * wheels[i].omega;
                 float clutchTorque = 0f;
+                float transfer = 1f; // クラッチのトルクのうち、駆動輪まで届く割合（駆動ロス）
                 float engagement = ComputeClutchEngagement(carrierOmega, ratio, clutchPedal, handbrake);
                 lastEngagement = engagement;
                 if (ratio != 0f && engagement > 0f)
@@ -321,8 +328,11 @@ namespace Mocer.Vehicle
                     }
                     // クラッチが無かった場合の、エンジンの回転の加速度
                     float engineAccel = engineTorque / spec.engine.inertia;
-                    float syncTorque = ((EngineOmega - ratio * carrierOmega) / h + engineAccel - ratio * carrierAccel)
-                                       / (1f / spec.engine.inertia + ratio * ratio * invCarrierInertia);
+                    // 回転を一致させるのに要るトルク。分子の向き（正 = エンジンがタイヤを押す）で、駆動ロスがかかるかが決まる。
+                    // 駆動ロスがかかると、タイヤ側に届く力が efficiency 倍になるので、分母の「タイヤ側の回りやすさ」の項も efficiency 倍になる
+                    float mismatch = (EngineOmega - ratio * carrierOmega) / h + engineAccel - ratio * carrierAccel;
+                    transfer = mismatch >= 0f ? efficiency : 1f;
+                    float syncTorque = mismatch / (1f / spec.engine.inertia + transfer * ratio * ratio * invCarrierInertia);
                     float capacity = spec.gearbox.clutchMaxTorque * engagement;
                     clutchTorque = Mathf.Clamp(syncTorque, -capacity, capacity);
                 }
@@ -331,7 +341,7 @@ namespace Mocer.Vehicle
                 if (EngineOmega < 0f) EngineOmega = 0f;
 
                 // 4. 車輪の回転を進める（駆動トルク − タイヤが路面から受ける反力）
-                float driveTorque = clutchTorque * ratio; // デフに入るトルク。駆動輪に、決まった割合で配る
+                float driveTorque = clutchTorque * ratio * transfer; // デフに入るトルク（駆動ロスを引いたあと）。駆動輪に、決まった割合で配る
                 for (int i = 0; i < n; i++)
                 {
                     WheelState w = wheels[i];
