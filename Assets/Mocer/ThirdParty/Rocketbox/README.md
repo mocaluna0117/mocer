@@ -1,6 +1,6 @@
 # Microsoft Rocketbox（人の 3D モデル）
 
-ゼロヨンのスタートの合図をする人（スターター）に使っている、人の 3D モデルです。コースに入るたびに、どちらか 1 人が出ます。
+ゼロヨンのスタートの合図をする人（スターター）に使っている、人の 3D モデルです。勝負を始めるたびに、どちらか 1 人が出ます。
 
 - 出どころ: [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox)
   - `Female_Adult_05`（元の場所 `Assets/Avatars/Adults/Female_Adult_05`。2026-12-05 に取ってきた）

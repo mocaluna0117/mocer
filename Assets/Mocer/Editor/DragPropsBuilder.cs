@@ -13,7 +13,7 @@ namespace Mocer.EditorTools
     /// 信号の柱と光る棒は Unity の基本の形（箱・円柱）の組み合わせ。当たり判定はない。
     /// 振り下ろす人は、2026-12-05 から Microsoft Rocketbox の人の 3D モデル（MIT ライセンス。ユーザーの希望
     /// 「のっぺらぼうではなく、リアル感のある女性」）。ユーザーが Rocketbox で OK（「女性のモデルはそれでいいと思います」）。
-    /// 2026-12-06 から、服の違う 2 人（Female_Adult_05・Pilot_Female_01）を置き、コースに入るたびにランダムに 1 人出す
+    /// 2026-12-06 から、服の違う 2 人（Female_Adult_05・Pilot_Female_01）を置き、勝負を始めるたびにランダムに 1 人出す
     /// （ユーザーの希望「バリエーションを出す感じでランダムに」）。
     /// 見た目の切り替え（ランプ・腕）は、走っている間に DragStartProps がする。
     /// </summary>
@@ -121,7 +121,7 @@ namespace Mocer.EditorTools
 
         /// <summary>
         /// 振り下ろす人の候補（Rocketbox のモデルのフォルダ名と、作る材料の名前の頭）。
-        /// コースに入るたびに、DragStartProps がこの中からランダムに 1 人出す（2026-12-06、ユーザーの希望「バリエーションを出す感じでランダムに」）。
+        /// 勝負を始めるたびに（コースに入ったとき・Enter でやり直したとき）、DragStartProps がこの中からランダムに 1 人出す（2026-12-06、ユーザーの希望「バリエーションを出す感じでランダムに」）。
         /// 骨組みはどのモデルも同じ（3ds Max の Biped）なので、増やすときはモデルをフォルダごと入れて、ここに 1 行足す。
         /// </summary>
         public static readonly (string model, string material)[] Starters =
@@ -168,7 +168,7 @@ namespace Mocer.EditorTools
                 // 作っている間は合図がまだ無く、Refresh では腕が動かないため、ここで決める
                 props.Pose(DragStartProps.ArmDown, -1f);
             }
-            // シーンには 1 人目を出した形で保存する（走るときは、コースに入ったときにランダムに選び直す）
+            // シーンには 1 人目を出した形で保存する（走るときは、勝負を始めるたびにランダムに選び直す）
             props.UseStarter(0);
         }
 

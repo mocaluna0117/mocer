@@ -7,7 +7,7 @@ namespace Mocer.Race
     ///  ・信号の柱（クリスマスツリー）: 2 つの車線の間に立つ柱。車線ごとに、上から
     ///    「並ぶ準備（プリステージ）」「並んだ（ステージ）」の小さなランプ 2 つ、黄色 3 つ、緑、赤（フライング）が縦に並ぶ
     ///  ・振り下ろす人（スターター）: 車線の間に立ち、両手に光る棒を持って、上に構えてから一気に振り下ろす。
-    ///    服の違う人の候補をシーンに置いておき、コースに入るたびにランダムに 1 人だけ出す（2026-12-06 から）
+    ///    服の違う人の候補をシーンに置いておき、勝負を始めるたびに（コースに入ったとき・Enter でやり直したとき）ランダムに 1 人だけ出す（2026-12-06 から）
     /// 形はシーンを作るエディタスクリプト（DragPropsBuilder）が作り、ここは見た目を毎フレーム切り替えるだけ。
     /// 時間は勝負の判定と同じ DragRace の時計（SignalClock）で動かすので、見た目と判定がずれない。
     /// 当たり判定はない（車がぶつかって止まることはない。センターラインを越えた時点で負けになる）。
@@ -30,7 +30,7 @@ namespace Mocer.Race
 
         /// <summary>
         /// 振り下ろす人の候補 1 人分（2026-12-06 から。ユーザーの希望「バリエーションを出す感じでランダムに」）。
-        /// 服の違う人を何人かシーンに置いておき、コースに入るたびに 1 人だけ出す。
+        /// 服の違う人を何人かシーンに置いておき、勝負を始めるたびに 1 人だけ出す。
         /// 「[System.Serializable]」を付けると、Unity がこのまとまりをシーンに保存できる。
         /// </summary>
         [System.Serializable]
@@ -46,7 +46,7 @@ namespace Mocer.Race
         }
 
         [Header("振り下ろす人の候補（2026-12-06 から）")]
-        [Tooltip("コースに入るたびに、ここからランダムに 1 人選ぶ（空なら、下の骨をそのまま使う）")]
+        [Tooltip("勝負を始めるたびに、ここからランダムに 1 人選ぶ（空なら、下の骨をそのまま使う）")]
         public Starter[] starters;
 
         /// <summary>いま出している候補の番号（候補が無い古いシーンでは -1）。</summary>
@@ -134,12 +134,21 @@ namespace Mocer.Race
             if (starters != null && StarterIndex >= 0 && StarterIndex < starters.Length) starters[StarterIndex].restPose = restPose;
         }
 
-        void Awake()
+        /// <summary>
+        /// 人を選ぶ乱数。Unity の乱数（UnityEngine.Random）は、ほかの所が決まった順で使っていることがあるので、別の乱数を使う。
+        /// 1 つだけ作って使い回す（続けて作ると、同じ時刻から同じ並びの乱数になることがある）。
+        /// </summary>
+        static readonly System.Random picker = new System.Random();
+
+        /// <summary>人を選んだときの勝負の番号（DragRace.MatchNumber）。変わったら、新しい勝負なので選び直す。</summary>
+        int pickedForMatch = -1;
+
+        void Awake() => PickStarter();
+
+        /// <summary>候補から 1 人をランダムに選んで出す（候補が無い古いシーンでは何もしない）。</summary>
+        public void PickStarter()
         {
-            // コースに入るたびに、候補から 1 人をランダムに選ぶ。
-            // Unity の乱数（UnityEngine.Random）は、ほかの所が決まった順で使っていることがあるので、別の乱数（System.Random）を使う
-            if (starters != null && starters.Length > 0)
-                UseStarter(new System.Random().Next(starters.Length));
+            if (starters != null && starters.Length > 0) UseStarter(picker.Next(starters.Length));
         }
 
         /// <summary>
@@ -164,6 +173,7 @@ namespace Mocer.Race
             restPose = s.restPose;
             sticks = s.sticks;
             StarterIndex = index;
+            pickedForMatch = race != null ? race.MatchNumber : -1;
         }
 
         void LateUpdate() => Refresh();
@@ -172,6 +182,9 @@ namespace Mocer.Race
         public void Refresh()
         {
             if (race == null || race.Signal == null) return;
+            // 新しい勝負が始まったら（Enter のやり直しも）、振り下ろす人を選び直す。
+            // 3 本勝負の途中（1 本ごと）では替えない（同じ勝負の間は、同じ人が合図をする）
+            if (race.MatchNumber != pickedForMatch) PickStarter();
             DragStartSignal s = race.Signal;
             DragRace.Phase state = race.State;
             if (tree != null) tree.SetActive(s.kind == DragSignalKind.Tree);

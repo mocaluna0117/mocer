@@ -357,6 +357,17 @@ namespace Mocer.Tests
                 }
                 Assert.AreEqual(1, shown, "出しているのは 1 人だけ");
                 log.Append($"\n   振り下ろす人の候補 {starterCount} 人。コースに入ったときに選ばれたのは {props.StarterIndex} 番");
+
+                // 勝負を始めるたびに選び直す（Enter のやり直しと同じ BeginMatch を 30 回。2 人なら、片方しか出ないことはまず無い（約 10 億分の 2））
+                var seen = new HashSet<int>();
+                for (int m = 0; m < 30; m++)
+                {
+                    s.race.BeginMatch();
+                    props.Refresh();
+                    seen.Add(props.StarterIndex);
+                }
+                Assert.AreEqual(starterCount, seen.Count, "勝負を始めるたびに選び直し、どの人も出る");
+                log.Append($"\n   勝負を 30 回始めて、出た人 {seen.Count} 種類");
             }
 
             foreach (DragSignalKind kind in new[] { DragSignalKind.Tree, DragSignalKind.Flagger })
@@ -374,6 +385,12 @@ namespace Mocer.Tests
                     // 振り下ろす人は、本ごとに別の候補にして、どの人も腕が動くことを確かめる
                     if (!tree && starterCount > 0)
                     {
+                        if (heat > 0)
+                        {
+                            // 同じ勝負の次の本では、人を替えない（前の本でテストが選んだ人のまま）
+                            props.Refresh();
+                            Assert.AreEqual((heat - 1) % starterCount, props.StarterIndex, "同じ勝負の間は、同じ人が合図をする");
+                        }
                         props.UseStarter(heat % starterCount);
                         Assert.AreEqual(heat % starterCount, props.StarterIndex);
                         Assert.IsTrue(props.starters[props.StarterIndex].model.activeSelf, "選んだ人を出している");

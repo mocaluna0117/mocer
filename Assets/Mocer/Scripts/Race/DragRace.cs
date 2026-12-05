@@ -66,6 +66,12 @@ namespace Mocer.Race
         /// <summary>何本目か（0 = 1 本目）。</summary>
         public int Heat { get; private set; }
 
+        /// <summary>
+        /// この場所で始めた勝負の数（勝負を始めるたびに 1 増える。Enter のやり直しでも増える）。
+        /// 振り下ろす人（DragStartProps）が、新しい勝負に気づいて人を選び直すのに使う。
+        /// </summary>
+        public int MatchNumber { get; private set; }
+
         /// <summary>プレイヤーが左の車線か（1 本ごとに入れ替える）。</summary>
         public bool PlayerOnLeft => Heat % 2 == 0;
 
@@ -219,6 +225,7 @@ namespace Mocer.Race
         public void BeginMatch()
         {
             Initialize();
+            MatchNumber++;
             Heats.Clear();
             PlayerWins = OpponentWins = 0;
             Won = null;
