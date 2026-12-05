@@ -69,6 +69,8 @@ namespace Mocer.Race
         public string reason;
         /// <summary>ゴールの差 [秒]（＋ならプレイヤーが先。反則で決まったときは 0）。</summary>
         public float margin;
+        /// <summary>この本の、プレイヤーの走りの振り返り（DragRace が入れる。テストで Judge だけ使うときは null）。</summary>
+        public DragReview review;
     }
 
     /// <summary>

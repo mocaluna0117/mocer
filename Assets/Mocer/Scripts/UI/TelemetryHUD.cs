@@ -23,6 +23,9 @@ namespace Mocer.Hud
     {
         public VehicleController vehicle;
         public bool visible = true;
+
+        /// <summary>ほかの画面の結果（ゼロヨンの勝負の結果など）を出している間、左下のタイヤの欄を隠す。</summary>
+        [System.NonSerialized] public bool hideTirePanel;
         public bool showHelp = true;
 
         [Tooltip("表示を更新する間隔 [秒]。毎フレーム更新すると数字がちらついて読みにくい")]
@@ -242,6 +245,7 @@ namespace Mocer.Hud
             {
                 driftPanel.SetActive(false);
                 resultPanel.SetActive(false);
+                tirePanel.SetActive(!hideTirePanel);
                 return;
             }
 
@@ -332,7 +336,7 @@ namespace Mocer.Hud
         {
             RunResult r = session.Result;
             resultPanel.SetActive(r != null);
-            tirePanel.SetActive(r == null); // 横幅の狭い画面で結果と重ならないよう、結果の間はタイヤ欄を隠す
+            tirePanel.SetActive(r == null && !hideTirePanel); // 横幅の狭い画面で結果と重ならないよう、結果の間はタイヤ欄を隠す
             if (r == null) return;
             CourseEvent ev = r.courseEvent;
             resultTitle.text = $"{session.Definition.displayName}  {ev.displayName}";

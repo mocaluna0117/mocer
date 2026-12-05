@@ -14,7 +14,8 @@ namespace Mocer.Hud
     ///    コースの上の柱や人に重ならないよう、細い帯にしている
     ///  ・下の中央: 待ち方の説明
     ///  ・下の中央: シフトのランプ（その車でいちばん速くなる回転で点く）と、反応時間・60ft
-    ///  ・画面の中央: 1 本ごとの結果と、勝負の結果
+    ///  ・画面の中央: 1 本ごとの結果と、勝負の結果。勝負の結果には、最後の 1 本の振り返り（DragReview）を付ける:
+    ///    数字（反応・60ft・ET・発進の回転・空転・シフト・前の 1 本との差）と、直すと速くなるところ
     /// 速度・回転などの表示は TelemetryHUD がそのまま受け持つ。
     /// </summary>
     public class DragHUD : MonoBehaviour
@@ -31,6 +32,9 @@ namespace Mocer.Hud
         Canvas canvas;
         Text title, heatLine, gap, timer, hint, guide, goText, shiftLabel, runInfo, flaggerText;
         Text bannerTitle, bannerText, resultTitle, resultBody, resultPrize, resultHint;
+        Text reviewTitle, reviewFacts, adviceTitle, adviceBody;
+        RectTransform resultRect;
+        TelemetryHUD telemetry;
         GameObject signalPanel, guidePanel, treeObject, flaggerObject, bannerPanel, resultPanel, shiftPanel;
         Image[] ambers = new Image[3];
         Image greenLamp, redLamp;
@@ -113,9 +117,8 @@ namespace Mocer.Hud
             goText.color = jumped ? Red : Green;
 
             // 待ち方の説明（キー配置に合わせる。キーが 2 つあるときは 1 つ目だけ出す）
-            bool keyboard = input == null || input.UsingKeyboard;
-            string hold = keyboard && input != null && input.Layout.handbrake.Length > 0 ? KeyboardLayout.KeyName(input.Layout.handbrake[0]) : keyboard ? "Shift" : "A";
-            string gas = keyboard && input != null && input.Layout.throttle.Length > 0 ? KeyboardLayout.KeyName(input.Layout.throttle[0]) : keyboard ? "↑" : "RT";
+            string hold = HoldKey;
+            string gas = GasKey;
             // 発進の回転（ローンチコントロール）を決めてあれば、アクセルは踏みきってよい（エンジンがその回転で止まる）
             float launch = LaunchRpm;
             string wait = launch > 0f
@@ -151,9 +154,8 @@ namespace Mocer.Hud
                 shiftLamps[i].color = lit ? on : Off;
             }
             // 空転していると、エンジンの回転だけが上がる（車速から求めた回転で判断しているので、ランプは点かない）
-            float slip = 0f;
-            foreach (WheelState w in car.Wheels) if (w.driven) slip = Mathf.Max(slip, w.slipRatio);
-            bool spinning = state == DragRace.Phase.Running && slip > 0.3f && car.SpeedKmh > 3f;
+            // （振り返りの「空転していた時間」と同じ判断）
+            bool spinning = state == DragRace.Phase.Running && DragReview.IsSpinning(DragRace.MaxDrivenSlip(car), car.SpeedKmh);
             // MT なら、上げるキーも出す（AT は自分で上がるので「シフト！」は出さない）
             shiftLabel.text = shiftNow && !pt.AutoShift ? $"シフト！（{ShiftUpKey}）" : spinning ? "空転中"
                 : state == DragRace.Phase.Signal ? $"{(pt.AutoShift ? "AT" : "MT")}  {gear}速   {pt.EngineRpm:0}rpm{(pt.LaunchControlActive ? "  ローンチ" : "")}"
@@ -188,6 +190,10 @@ namespace Mocer.Hud
         }
 
         bool UsingKeyboard => input == null || input.UsingKeyboard;
+        /// <summary>合図まで押しておくキー（サイドブレーキ。キー配置に合わせる。キーが 2 つあるときは 1 つ目）。</summary>
+        string HoldKey => UsingKeyboard && input != null && input.Layout.handbrake.Length > 0 ? KeyboardLayout.KeyName(input.Layout.handbrake[0]) : UsingKeyboard ? "Shift" : "A";
+        /// <summary>アクセルのキー。</summary>
+        string GasKey => UsingKeyboard && input != null && input.Layout.throttle.Length > 0 ? KeyboardLayout.KeyName(input.Layout.throttle[0]) : UsingKeyboard ? "↑" : "RT";
         /// <summary>シフトアップのキー（キーボードは E、ゲームパッドは右側の B / ○）。</summary>
         string ShiftUpKey => UsingKeyboard ? "E" : "B";
         /// <summary>AT と MT を切り替えるキー（キーボードは M、ゲームパッドは Y / △）。</summary>
@@ -220,6 +226,9 @@ namespace Mocer.Hud
         void RefreshResult()
         {
             resultPanel.SetActive(race.Won.HasValue);
+            // 結果の間は、左下のタイヤの欄を隠す（結果の欄と重なるので）
+            if (telemetry == null) telemetry = FindAnyObjectByType<TelemetryHUD>();
+            if (telemetry != null) telemetry.hideTirePanel = race.Won.HasValue;
             if (!race.Won.HasValue) return;
             bool won = race.Won.Value;
             resultTitle.text = won ? "勝ち！" : "負け";
@@ -232,6 +241,61 @@ namespace Mocer.Hud
             resultBody.text = body.ToString();
             resultPrize.text = $"賞金 ¥{race.Prize:N0}" + (race.Bonus > 0 ? $"  ＋ 初勝利ボーナス ¥{race.Bonus:N0}" : "");
             resultHint.text = "Enter=もう一度   Tab=相手の強さを変える   G=ガレージ";
+            RefreshReview(race.LastHeat?.review);
+            LayoutResult();
+        }
+
+        /// <summary>勝負の結果の欄に、最後の 1 本の振り返りを出す。</summary>
+        void RefreshReview(DragReview review)
+        {
+            bool show = review != null && review.HasContent;
+            reviewTitle.gameObject.SetActive(show);
+            reviewFacts.gameObject.SetActive(show);
+            adviceTitle.gameObject.SetActive(show);
+            adviceBody.gameObject.SetActive(show);
+            if (!show) return;
+            string which = race.Heats.Count > 1 ? $"{review.heatNumber}本目" : "この 1 本";
+            reviewTitle.text = $"―― 振り返り（{which}） ――";
+            reviewFacts.text = string.Join("\n", review.FactLines());
+            reviewFacts.gameObject.SetActive(reviewFacts.text.Length > 0);
+            var advice = review.Advice(ShiftUpKey, ToggleKey, HoldKey);
+            adviceTitle.text = advice.Count > 0 ? "直すと速くなるところ" : "直すところは見つかりませんでした";
+            var body = new System.Text.StringBuilder();
+            // 多すぎると読まないので、大事な順に 3 つまで
+            for (int i = 0; i < advice.Count && i < MaxAdvice; i++) body.Append(i > 0 ? "\n" : "").Append("・").Append(advice[i]);
+            if (advice.Count == 0 && review.CleanFinish)
+                body.Append("発進の回転（ガレージの「セッティング」）を変えて、60ft と ET が縮むか比べてみよう");
+            adviceBody.text = body.ToString();
+            adviceBody.gameObject.SetActive(adviceBody.text.Length > 0);
+        }
+
+        const int MaxAdvice = 3;
+
+        /// <summary>
+        /// 勝負の結果の欄の中身を、上から順に詰めて並べ、欄の高さを中身に合わせる
+        /// （振り返りの文の長さは毎回ちがうので、決まった位置に置くと、はみ出したり空いたりする）。
+        /// </summary>
+        void LayoutResult()
+        {
+            float y = 8f;
+            void Place(Text t, float gapAfter)
+            {
+                if (!t.gameObject.activeSelf) return;
+                RectTransform rt = t.rectTransform;
+                float height = Mathf.Ceil(t.preferredHeight);
+                rt.anchoredPosition = new Vector2(rt.anchoredPosition.x, -y);
+                rt.sizeDelta = new Vector2(rt.sizeDelta.x, height);
+                y += height + gapAfter;
+            }
+            Place(resultTitle, 4f);
+            Place(resultBody, 4f);
+            Place(resultPrize, 10f);
+            Place(reviewTitle, 4f);
+            Place(reviewFacts, 8f);
+            Place(adviceTitle, 2f);
+            Place(adviceBody, 10f);
+            Place(resultHint, 6f);
+            resultRect.sizeDelta = new Vector2(resultRect.sizeDelta.x, y);
         }
 
         /// <summary>1 台ぶんの走りの数字（反応・60ft・ET・ゴールの速さ）。</summary>
@@ -304,21 +368,43 @@ namespace Mocer.Hud
             bannerText.horizontalOverflow = HorizontalWrapMode.Wrap;
             bannerText.lineSpacing = 1.15f;
 
-            // 勝負の結果
-            RectTransform result = Panel(root, new Vector2(0.5f, 0.5f), new Vector2(0f, -20f), new Vector2(560f, 280f), 0.84f);
+            // 勝負の結果と振り返り（上の欄のすぐ下から。高さは中身に合わせて LayoutResult で決める）
+            // 幅は、左上の速度の欄・右下のお金と天気の欄に重ならない大きさ
+            RectTransform result = Panel(root, new Vector2(0.5f, 1f), new Vector2(0f, -148f), new Vector2(ResultWidth, 300f), 0.86f);
+            resultRect = result;
             resultPanel = result.gameObject;
-            resultTitle = Label(result, 0, 12, 560, 60, 48, FontStyle.Bold, TextAnchor.MiddleCenter);
-            resultBody = Label(result, 20, 84, 520, 100, 14, FontStyle.Normal, TextAnchor.UpperLeft);
-            resultBody.horizontalOverflow = HorizontalWrapMode.Wrap;
-            resultBody.lineSpacing = 1.2f;
-            resultPrize = Label(result, 0, 196, 560, 30, 18, FontStyle.Bold, TextAnchor.MiddleCenter);
+            const float inner = ResultWidth - 40f;
+            resultTitle = Label(result, 0, 0, ResultWidth, 50, 40, FontStyle.Bold, TextAnchor.MiddleCenter);
+            resultBody = WrappedLabel(result, 20, inner, 13, FontStyle.Normal);
+            resultPrize = Label(result, 0, 0, ResultWidth, 26, 17, FontStyle.Bold, TextAnchor.MiddleCenter);
             resultPrize.color = Green;
-            resultHint = Label(result, 0, 240, 560, 24, 13, FontStyle.Normal, TextAnchor.MiddleCenter);
+            reviewTitle = Label(result, 0, 0, ResultWidth, 20, 14, FontStyle.Bold, TextAnchor.MiddleCenter);
+            reviewTitle.color = Amber;
+            reviewFacts = WrappedLabel(result, 20, inner, 13, FontStyle.Normal);
+            adviceTitle = Label(result, 20, 0, inner, 20, 14, FontStyle.Bold, TextAnchor.MiddleLeft);
+            adviceBody = WrappedLabel(result, 20, inner, 13, FontStyle.Normal);
+            resultHint = Label(result, 0, 0, ResultWidth, 22, 13, FontStyle.Normal, TextAnchor.MiddleCenter);
+            resultHint.color = Gray;
 
             signalPanel.SetActive(false);
             guidePanel.SetActive(false);
             bannerPanel.SetActive(false);
             resultPanel.SetActive(false);
+        }
+
+        /// <summary>
+        /// 勝負の結果の欄の幅。画面の中央に置くと、左上の速度の欄（右端 332）に重ならない。
+        /// 高さは中身で変わる。右下のお金の欄（上端 600）に届かないよう、448 より低く保つ（振り返りの「直すところ」は 3 つまで）。
+        /// </summary>
+        const float ResultWidth = 560f;
+
+        /// <summary>折り返す文の欄（高さは LayoutResult で中身に合わせる）。</summary>
+        Text WrappedLabel(RectTransform parent, float x, float width, int size, FontStyle style)
+        {
+            Text t = Label(parent, x, 0, width, 20, size, style, TextAnchor.UpperLeft);
+            t.horizontalOverflow = HorizontalWrapMode.Wrap;
+            t.lineSpacing = 1.15f;
+            return t;
         }
 
         /// <summary>信号の柱のランプを横に並べたもの: 黄・黄・黄・緑・赤（フライング）。</summary>

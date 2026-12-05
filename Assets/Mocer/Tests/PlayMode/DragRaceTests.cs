@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.Text;
 using NUnit.Framework;
 using Mocer.AI;
@@ -28,6 +29,7 @@ namespace Mocer.Tests
         {
             previousMode = Physics.simulationMode;
             TestProfileIsolation.ClearSave();
+            DragReview.ForgetAll(); // 振り返りの「前の 1 本」を、ほかのテストから持ち込まない
         }
 
         [TearDown]
@@ -35,6 +37,14 @@ namespace Mocer.Tests
         {
             Physics.simulationMode = previousMode;
             TestProfileIsolation.ClearSave();
+            DragReview.ForgetAll();
+        }
+
+        /// <summary>振り返りの数字と「直すところ」を 1 つの文にする（ログ用）。</summary>
+        static string ReviewText(DragReview review)
+        {
+            if (review == null) return "（振り返りなし）";
+            return string.Join(" / ", review.FactLines()) + " ｜直すところ: " + string.Join(" / ", review.Advice("E", "M", "左Shift"));
         }
 
         class Setup
@@ -122,6 +132,8 @@ namespace Mocer.Tests
                 c.planeDistance = 0.5f;
             }
             Object.FindAnyObjectByType<DragHUD>()?.Refresh();
+            // 速度などの欄は 0.05 秒ごとに更新される。結果の間にタイヤの欄を隠すのも、その更新で効くので、撮る前に更新する
+            Object.FindAnyObjectByType<TelemetryHUD>()?.Refresh();
             Canvas.ForceUpdateCanvases();
             SkidPadSceneTestsCapture.Save(Camera.main, path, width, height);
         }
@@ -150,6 +162,8 @@ namespace Mocer.Tests
             yield return null;
             Capture("Logs/drag_result.png");
             Debug.Log($"[SCENARIO] ゼロヨン 走り屋 vs ルーキー: {log} 結果 {(race.Won == true ? "勝ち" : "負け")} 賞金¥{race.Prize:N0}+¥{race.Bonus:N0} 車線のずれ最大 {maxLaneError:0.00}m");
+            DragReview review = race.LastHeat.review;
+            Debug.Log($"[SCENARIO] ゼロヨン 振り返り（走り屋の AI）: {ReviewText(review)}");
 
             Assert.AreEqual(DragRace.Phase.Finished, race.State, "勝負が終わる");
             Assert.AreEqual(1, race.Heats.Count, "1 本勝負は 1 本で終わる");
@@ -163,6 +177,14 @@ namespace Mocer.Tests
             Assert.Less(maxLaneError, 0.6f, "車線の真ん中をまっすぐ走る");
             Assert.AreEqual(moneyBefore + race.Prize + race.Bonus, GameProfile.Current.money, "賞金が所持金に入る");
             Assert.Greater(race.Bonus, 0, "初めて勝ったのでボーナスが出る");
+            // 振り返り: 走り屋の AI は、いちばん速い回転の 0〜120rpm 手前で上げるので、早すぎも遅れも無い
+            Assert.IsNotNull(review, "1 本ごとに振り返りが残る");
+            Assert.IsTrue(review.HasContent && review.manual, "MT で走った振り返り");
+            Assert.GreaterOrEqual(review.ManualUpshifts, 3, "400m までに 3 回以上上げる");
+            Assert.AreEqual(0, review.EarlyShifts, "早すぎたシフトは無い");
+            Assert.AreEqual(0, review.LateShifts, "遅れたシフトは無い");
+            Assert.AreEqual(6000f, review.rpmAtGo, 300f, "走り屋の AI は 6000rpm で待つ");
+            Assert.IsEmpty(review.Advice("E", "M", "左Shift"), "上手い走りには、直すところが無い");
 
             GameProfile.Reload();
             EventRecord wins = GameProfile.Current.FindRecord(DragRules.RecordId(TrackLibrary.DragId, DragFormat.Single, 0));
@@ -200,6 +222,10 @@ namespace Mocer.Tests
             var heats = new StringBuilder();
             foreach (DragHeatResult h in race.Heats) heats.Append($" [{(h.playerWon ? "プレイヤー" : "相手")} {h.reason}]");
             Debug.Log($"[SCENARIO] ゼロヨン 3本勝負 ルーキー vs 走り屋（振り下ろし）: 車線 {lanes}{heats} → {race.PlayerWins}-{race.OpponentWins}");
+            Debug.Log($"[SCENARIO] ゼロヨン 振り返り（ルーキーの AI・{race.Heats.Count}本目）: {ReviewText(race.LastHeat.review)}");
+            yield return null;
+            Capture("Logs/drag_result_bo3.png");
+            Assert.AreSame(race.Heats[0].review, race.LastHeat.review.previous, "2 本目は、1 本目と比べる");
             Assert.AreEqual(DragRace.Phase.Finished, race.State);
             Assert.IsTrue(race.Won == false, "反応も発進も遅いルーキーは、走り屋に勝てない");
             Assert.AreEqual(2, race.OpponentWins, "2 勝した方の勝ち");
@@ -238,7 +264,16 @@ namespace Mocer.Tests
                     DragRun run = s.race.PlayerRun;
                     Assert.IsTrue(run.finished && run.foul == DragFoul.None, $"{id} が反則なしでゴールする: {Describe(s.race)}");
                     if (automatic) at = run.Elapsed; else mt = run.Elapsed;
-                    if (!automatic) log.Append($"\n   {CarCatalog.Find(id).name,-13} 反応{run.startTime:0.000} 60ft{run.sixtyFootTime:0.000} 200m{run.halfTime:0.000} ET{run.Elapsed:0.000}秒 {run.trapSpeedKmh:0}km/h");
+                    DragReview review = s.race.LastHeat.review;
+                    if (!automatic)
+                    {
+                        log.Append($"\n   {CarCatalog.Find(id).name,-13} 反応{run.startTime:0.000} 60ft{run.sixtyFootTime:0.000} 200m{run.halfTime:0.000} ET{run.Elapsed:0.000}秒 {run.trapSpeedKmh:0}km/h");
+                        log.Append($" 空転{review.spinSeconds:0.00}秒(60ftまで{review.spinSecondsTo60:0.00}) シフト{review.ManualUpshifts}回");
+                        // 振り返りのシフトの判断が、どの車でも AI の上手いシフトを「早すぎ・遅れ」にしないこと
+                        if (review.EarlyShifts > 0 || review.LateShifts > 0)
+                            failures.Append($"\n{id}: 走り屋の AI のシフトが、振り返りで早すぎ {review.EarlyShifts}・遅れ {review.LateShifts} になった: {ReviewText(review)}");
+                    }
+                    else if (review.manual) failures.Append($"\n{id}: AT で走ったのに、振り返りが MT になっている");
                 }
                 log.Append($"  AT {at:0.000}秒（MT との差 {at - mt:+0.000;-0.000}）");
                 if (mt > at + 0.05f) failures.Append($"\n{id}: MT {mt:0.000} が AT {at:0.000} より遅い");
@@ -267,6 +302,13 @@ namespace Mocer.Tests
             Assert.Less(race.SinceGo, 0f, "合図を待たずに、その場で勝負が決まる");
             Assert.IsFalse(race.LastHeat.playerWon);
             StringAssert.Contains("フライング", race.LastHeat.reason);
+            // 振り返り: 合図の前に決まっても、フライングの直し方を出す
+            DragReview review = race.LastHeat.review;
+            Assert.IsTrue(review.HasContent);
+            StringAssert.Contains("フライング: 合図より", review.Advice("E", "M", "左Shift")[0]);
+            RunUntil(s, () => race.State == DragRace.Phase.Finished, 10f);
+            yield return null;
+            Capture("Logs/drag_review_jump.png");
         }
 
         [UnityTest]
@@ -477,6 +519,70 @@ namespace Mocer.Tests
             Assert.AreEqual(DragFoul.None, race.PlayerRun.foul, "フライングにならない");
             Assert.IsFalse(activeAfter, "走り出したら外れる");
             Assert.That(race.PlayerRun.sixtyFootTime, Is.InRange(1.5f, 3.5f), "ふつうに発進できる");
+        }
+
+        [UnityTest]
+        [Timeout(600000)]
+        public IEnumerator 振り返りは_早すぎたシフトと遅れたシフトを数え_前の1本と比べる()
+        {
+            var s = new Setup();
+            yield return Prepare(s, playerLevel: 2, rivalLevel: 0);
+            DragRace race = s.race;
+
+            // 1 本目: 走り屋の AI がそのまま走る（上手い走り）
+            RunUntil(s, () => race.State == DragRace.Phase.Finished, 60f);
+            DragReview first = race.LastHeat.review;
+            Assert.IsTrue(first.CleanFinish, "1 本目は反則なしでゴール");
+            Assert.IsNull(first.previous, "最初の 1 本には、比べる相手が無い");
+
+            // 2 本目: ハンドルとアクセルは AI のまま、シフトだけわざと失敗する。
+            // 1→2 速はいちばん速い回転の 2500rpm 手前で上げ（早すぎ）、ほかのギアはランプが緑になってから 0.6 秒待って上げる（遅れ）。
+            // AI が自分で上げないよう、AI のシフトの回転を届かない高さにしておく
+            s.playerAi.skill = new DragSkill { name = "テスト", reaction = 0.2f, reactionSpread = 0f, launchRpm = 6000f, shiftEarlyMin = -5000f, shiftEarlyMax = -5000f };
+            int greenGear = 0;
+            float greenAt = 0f;
+            s.manual = (r, car) =>
+            {
+                DriverCommand cmd = s.playerAi.Drive(Dt);
+                Powertrain pt = car.Powertrain;
+                if (r.State == DragRace.Phase.Running && r.PlayerRun.started && !r.PlayerRun.finished
+                    && !pt.IsShifting && pt.Gear >= 1 && pt.Gear < pt.GearCount)
+                {
+                    float best = ShiftPoint.BestUpshiftRpm(car.spec, pt.Gear);
+                    float road = ShiftPoint.RoadRpm(car);
+                    if (pt.Gear == 1)
+                    {
+                        if (road >= best - 2500f) car.ShiftUp();
+                    }
+                    else if (road >= best)
+                    {
+                        if (greenGear != pt.Gear) { greenGear = pt.Gear; greenAt = r.SinceGo; }
+                        else if (r.SinceGo - greenAt > 0.6f) car.ShiftUp();
+                    }
+                }
+                return cmd;
+            };
+            race.BeginMatch();
+            RunUntil(s, () => race.State == DragRace.Phase.Finished, 60f);
+            DragReview second = race.LastHeat.review;
+            yield return null;
+            Capture("Logs/drag_review_mistakes.png");
+            Debug.Log($"[SCENARIO] ゼロヨン 振り返り（1 本目・上手い）: {ReviewText(first)}");
+            Debug.Log($"[SCENARIO] ゼロヨン 振り返り（2 本目・シフトを失敗）: {ReviewText(second)}");
+            Assert.IsTrue(Object.FindAnyObjectByType<TelemetryHUD>().hideTirePanel, "勝負の結果を出している間は、タイヤの欄を隠す（結果の欄と重なるので）");
+
+            Assert.IsTrue(second.CleanFinish, $"2 本目もゴールする: {Describe(race)}");
+            Assert.AreEqual(1, second.EarlyShifts, "1→2 速が早すぎ");
+            Assert.AreEqual(1, second.shifts.FindAll(x => x.Early && x.fromGear == 1).Count, "早すぎたのは 1→2 速");
+            Assert.GreaterOrEqual(second.LateShifts, 2, "2 速から上は、緑から 0.6 秒遅れ");
+            foreach (DragShift x in second.shifts)
+                if (x.fromGear >= 2 && x.toGear > 0) Assert.AreEqual(0.6f, x.lateSeconds, 0.05f, $"{x.fromGear}→{x.toGear}速の遅れ");
+            List<string> advice = second.Advice("E", "M", "左Shift");
+            Assert.IsTrue(advice.Exists(a => a.Contains("1→2速を早く上げすぎた")), string.Join("\n", advice));
+            Assert.IsTrue(advice.Exists(a => a.Contains("緑の瞬間に E")), string.Join("\n", advice));
+            Assert.AreSame(first, second.previous, "前の 1 本（同じ車）と比べる");
+            Assert.Greater(second.run.Elapsed, first.run.Elapsed + 0.3f, "シフトの失敗で、ET が遅くなる");
+            StringAssert.Contains("前の1本との差", string.Join("\n", second.FactLines()));
         }
     }
 }

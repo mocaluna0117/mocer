@@ -104,6 +104,9 @@ namespace Mocer.Race
         /// <summary>この本の判定（結果を見せている間）。</summary>
         public DragHeatResult LastHeat => Heats.Count > 0 ? Heats[Heats.Count - 1] : null;
 
+        /// <summary>いま走っている本の、プレイヤーの振り返りの記録（走り終わったら、その本の DragHeatResult.review に入る）。</summary>
+        public DragReview PlayerReview => playerReview;
+
         /// <summary>この強さ・勝負の形で勝った回数（記録）。</summary>
         public long Wins => GameProfile.Current.FindRecord(DragRules.RecordId(def.id, Format, Level))?.bestScore is long w && w > 0 ? w : 0;
 
@@ -124,6 +127,8 @@ namespace Mocer.Race
         float pauseLeft;
         float firstFinishClock = -1f;
         bool initialized;
+        DragReview playerReview;
+        float[] bestShiftRpm; // ギアごとの、いちばん速くなるシフトの回転（毎ステップ計算しないよう、本の始めに出しておく）
 
         /// <summary>1 台ぶんの、走っている間の記録。</summary>
         class Lane
@@ -235,6 +240,7 @@ namespace Mocer.Race
             ApplyPlayerShift();
             PlayerRun = new DragRun();
             OpponentRun = new DragRun();
+            BeginReview();
             NewBestEt = false;
             firstFinishClock = -1f;
             SignalClock = 0f;
@@ -327,6 +333,7 @@ namespace Mocer.Race
                     }
                     Track(player, playerLane, PlayerRun);
                     Track(opponent, opponentLane, OpponentRun);
+                    SampleReview(dt);
                     CheckHeatEnd();
                     break;
 
@@ -439,6 +446,13 @@ namespace Mocer.Race
         void EndHeat()
         {
             DragHeatResult result = DragRules.Judge(PlayerRun, OpponentRun);
+            // 振り返り: 同じ車の前の 1 本と比べられるようにしてから、この 1 本を覚える
+            if (playerReview != null)
+            {
+                playerReview.Finish(PlayerRun, DragReview.PreviousFor(playerReview.carId));
+                DragReview.Remember(playerReview);
+                result.review = playerReview;
+            }
             Heats.Add(result);
             if (result.playerWon) PlayerWins++;
             else OpponentWins++;
@@ -486,6 +500,62 @@ namespace Mocer.Race
             GameProfile.Save();
             Won = won;
             State = Phase.Finished;
+        }
+
+        // ---- 振り返り（走り終わったあとに、何を直せば速くなるかを見せる。DragReview） ----
+
+        /// <summary>この本の、プレイヤーの振り返りの記録を始める。</summary>
+        void BeginReview()
+        {
+            playerReview = null;
+            if (!player.IsReady) return;
+            EngineSpec e = player.spec.engine;
+            playerReview = new DragReview
+            {
+                carId = GameProfile.Current.currentCar,
+                signal = SignalKind,
+                heatNumber = Heat + 1,
+                launchSetting = e.launchControlRpm > 0f && e.launchControlRpm < e.redlineRpm ? e.launchControlRpm : 0f
+            };
+            int gears = player.Powertrain.GearCount;
+            bestShiftRpm = new float[gears + 1];
+            for (int g = 1; g <= gears; g++) bestShiftRpm[g] = ShiftPoint.BestUpshiftRpm(player.spec, g);
+        }
+
+        /// <summary>プレイヤーの車の、いまの状態を振り返りに記録する（合図を待つ間と、走っている間）。</summary>
+        void SampleReview(float dt)
+        {
+            if (playerReview == null || !player.IsReady) return;
+            Powertrain pt = player.Powertrain;
+            int gear = pt.Gear;
+            var sample = new DragSample
+            {
+                sinceGo = SinceGo,
+                moving = PlayerRun.started && !playerLane.done,
+                distance = PlayerRun.distance,
+                gear = gear,
+                gearCount = pt.GearCount,
+                shifting = pt.IsShifting,
+                autoShift = pt.AutoShift,
+                roadRpm = ShiftPoint.RoadRpm(player),
+                engineRpm = pt.EngineRpm,
+                bestUpshiftRpm = bestShiftRpm[Mathf.Clamp(gear, 1, bestShiftRpm.Length - 1)],
+                drivenSlip = MaxDrivenSlip(player),
+                speedKmh = player.SpeedKmh,
+                throttle = player.command.throttle,
+                launchControl = pt.LaunchControlActive,
+                tcs = player.aids.tcs
+            };
+            playerReview.Sample(sample, dt);
+        }
+
+        /// <summary>駆動輪の滑り率のいちばん大きい値（空転の判断に使う。画面の「空転中」と同じ値）。</summary>
+        public static float MaxDrivenSlip(VehicleController car)
+        {
+            float slip = 0f;
+            if (car == null || car.Wheels == null) return slip;
+            foreach (WheelState w in car.Wheels) if (w.driven) slip = Mathf.Max(slip, w.slipRatio);
+            return slip;
         }
 
         /// <summary>R で戻すときの置き場所: 自分の車線の、いまいる場所。</summary>
