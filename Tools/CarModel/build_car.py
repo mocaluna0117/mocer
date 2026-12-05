@@ -78,13 +78,27 @@ def smoothstep(a, b, x):
     return t * t * (3 - 2 * t)
 
 
+def fender(y, z):
+    """タイヤの近くで、どれだけフェンダーを張り出すか（0〜1）。タイヤの上の端より少し上まで、タイヤを覆う幅にする。"""
+    arch_r = PHYS["tireRadius"] + ARCH_GAP
+    arch_top = PHYS["tireRadius"] + arch_r
+    best = 0.0
+    for yw in (PHYS["wheelbase"] / 2, -PHYS["wheelbase"] / 2):
+        along_y = smoothstep(arch_r + 0.22, arch_r - 0.02, abs(y - yw))
+        below_top = smoothstep(arch_top + 0.10, arch_top - 0.02, z)
+        best = max(best, along_y * below_top)
+    return best
+
+
 def section_width(y, z):
     """前後の位置 y・高さ z での、右半分の幅 [m]。"""
     t = z / HEIGHT
     front = float(np.interp(t, tf, wf))
     rear = float(np.interp(t, tr, wr))
     k = smoothstep(0.3, -0.8, y)  # 前の方は前の図、後ろの方は後ろの図の形（真ん中でまぜる）
-    return HALF_W * plan(y) * (front * (1 - k) + rear * k)
+    w = HALF_W * plan(y) * (front * (1 - k) + rear * k)
+    # タイヤの所は、上から見てタイヤがはみ出さないように、フェンダーを張り出す（ワイドボディのオーバーフェンダーの形）
+    return w + max(0.0, HALF_W - w) * fender(y, z)
 
 
 def chaikin(points, iterations=2):
