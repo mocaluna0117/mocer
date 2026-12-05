@@ -146,6 +146,71 @@ namespace Mocer.Tests
             Assert.AreEqual(after[0], after[1], 0.5f, "エンジンブレーキは駆動ロスで弱くならない");
         }
 
+        /// <summary>
+        /// 1 速に入れたまま、アクセル全開で 1.5 秒待ち、最後の 0.5 秒のいちばん高い回転・低い回転を返す。
+        /// 後輪は接地させ、路面の速さ groundSpeed で転がしておく（0 なら止まっている）。
+        /// </summary>
+        (float max, float min) RevWhileWaiting(float launchRpm, float clutch, float handbrake, float groundSpeed)
+        {
+            spec.engine.launchControlRpm = launchRpm;
+            powertrain = new Powertrain(spec) { AutoShift = false };
+            powertrain.SetGearImmediate(1);
+            GroundRear(3000f, groundSpeed);
+            float max = 0f, min = 99999f;
+            for (int i = 0; i < 150; i++)
+            {
+                for (int k = 2; k < 4; k++) wheels[k].omega = groundSpeed / wheels[k].radius; // 車輪は路面と同じ速さで転がっている
+                powertrain.Simulate(wheels, 1f, clutch, handbrake, Dt, Substeps);
+                if (i >= 100) { max = Mathf.Max(max, powertrain.EngineRpm); min = Mathf.Min(min, powertrain.EngineRpm); }
+            }
+            return (max, min);
+        }
+
+        [Test]
+        public void ローンチコントロールは_止まってクラッチを切っている間だけ_発進の回転で止める()
+        {
+            float redline = spec.engine.redlineRpm;
+            // サイドブレーキ（クラッチが自動で切れる）＋ アクセル全開で待つ
+            var held = RevWhileWaiting(4000f, 0f, 1f, 0f);
+            Assert.IsTrue(powertrain.LaunchControlActive, "止まってサイドブレーキを引いている間は効いている");
+            Assert.Less(held.max, 4000f + 250f, "発進の回転を大きく超えない");
+            Assert.Greater(held.min, 4000f - 500f, "発進の回転の近くを保つ");
+
+            // クラッチペダルで切っても同じ
+            var pedal = RevWhileWaiting(4000f, 1f, 0f, 0f);
+            Assert.Less(pedal.max, 4000f + 250f, "クラッチペダルで切っても効く");
+
+            // 使わない（0）なら、これまでどおり回転の上限まで回る
+            var unused = RevWhileWaiting(0f, 0f, 1f, 0f);
+            Assert.IsFalse(powertrain.LaunchControlActive);
+            Assert.Greater(unused.max, redline - 200f, "使わなければ、回転の上限まで回る");
+
+            // 走っている最中（約 54km/h）のサイドブレーキでは効かない（ドリフトの手応えを変えない）
+            var moving = RevWhileWaiting(4000f, 0f, 1f, 15f);
+            Assert.IsFalse(powertrain.LaunchControlActive, "走っている最中は効かない");
+            Assert.Greater(moving.max, redline - 200f, "走っている最中は、回転の上限まで回る");
+
+            // 回転の上限より高く決めてあっても、ふだんの上限で止まる（使わない扱い）
+            var tooHigh = RevWhileWaiting(redline + 500f, 0f, 1f, 0f);
+            Assert.IsFalse(powertrain.LaunchControlActive);
+            Assert.Less(tooHigh.max, redline + 250f);
+        }
+
+        [Test]
+        public void ローンチコントロールは_クラッチをつないだら外れて_回転の上限まで回る()
+        {
+            // 後輪を浮かせて（ジャッキアップ）、サイドブレーキ＋全開で 4000rpm で待ち、サイドブレーキを離す
+            spec.engine.launchControlRpm = 4000f;
+            powertrain = new Powertrain(spec) { AutoShift = false };
+            powertrain.SetGearImmediate(1);
+            Run(1f, 1f, 0f, 1f);
+            Assert.IsTrue(powertrain.LaunchControlActive);
+            Assert.Less(powertrain.EngineRpm, 4000f + 250f);
+            Run(2f, 1f);
+            Assert.IsFalse(powertrain.LaunchControlActive, "クラッチがつながったら外れる");
+            Assert.Greater(powertrain.EngineRpm, spec.engine.redlineRpm - 600f, "つないだあとは、ふだんの上限まで回る");
+        }
+
         [Test]
         public void 四輪駆動の標準の駆動ロスは二輪駆動より大きい()
         {

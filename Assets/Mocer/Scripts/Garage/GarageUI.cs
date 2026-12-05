@@ -275,6 +275,12 @@ namespace Mocer.Garage
             y += 34f;
             foreach (var r in TuningSetup.Ranges)
             {
+                if (r.field == nameof(TuningSetup.launchRpm))
+                {
+                    BuildLaunchRpmRow(profile, r.label, y);
+                    y += 36f;
+                    continue;
+                }
                 bool enabled = GarageLogic.CanTune(profile, r.field);
                 float value = profile.tuning.Get(r.field);
                 // LSD の項目が「パーツの値のまま」（負の値）なら、いまの性能データの値を出す
@@ -302,6 +308,35 @@ namespace Mocer.Garage
             }
             ButtonAt(content, 12, y + 6, 180, 36, "初期値に戻す", () => { garage.ResetTuning(); Refresh(); });
         }
+
+        /// <summary>
+        /// 「発進の回転」（ローンチコントロール）の行。ふつうの項目と違い、
+        /// スライダーの右の端（その車の回転の上限）を「使わない」にする。右へ動かすほど高い回転で待ち、
+        /// 右の端まで動かすと、これまでどおり回転の上限まで回る。値は 100rpm 刻み。
+        /// </summary>
+        void BuildLaunchRpmRow(PlayerProfile profile, string labelText, float y)
+        {
+            // その車（パーツ込み）の回転の上限。エンジンのパーツで上限が上がると、右の端も伸びる
+            float redline = garage.CurrentSpec != null ? garage.CurrentSpec.engine.redlineRpm : TuningSetup.LaunchRpmMax;
+            float max = Mathf.Clamp(Mathf.Floor(redline / 100f) * 100f, TuningSetup.LaunchRpmMin + 100f, TuningSetup.LaunchRpmMax);
+            float value = profile.tuning.launchRpm;
+            bool off = value <= 0f || value >= max;
+
+            Text label = Label(content, 12, y, 150, 30, 13);
+            label.text = labelText;
+            Text valueText = Label(content, 340, y, 74, 30, 13, FontStyle.Normal, TextAnchor.MiddleRight);
+            valueText.text = LaunchRpmText(off ? 0f : value);
+            SliderAt(content, 160, y + 6, 175, TuningSetup.LaunchRpmMin, max, off ? max : value, v =>
+            {
+                // 右の端（上限の 50rpm 手前より右）は「使わない」
+                float rpm = v >= max - 50f ? 0f : Mathf.Round(v / 100f) * 100f;
+                valueText.text = LaunchRpmText(rpm);
+                garage.SetTuning(nameof(TuningSetup.launchRpm), rpm);
+            });
+        }
+
+        /// <summary>発進の回転の表示（0 は「使わない＝回転の上限まで回る」）。</summary>
+        static string LaunchRpmText(float rpm) => rpm <= 0f ? "上限まで" : $"{rpm:0} rpm";
 
         float CurrentLsd(string field, float fallback)
         {

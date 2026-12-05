@@ -7,6 +7,7 @@ namespace Mocer.Garage
     /// セッティング（車の調整）。パーツと違ってお金はかからず、いつでも元に戻せる。
     /// 倍率の項目は 1 が「そのまま」。
     /// バネ・ダンパー・スタビ・車高は車高調を、LSDの項目は LSD を付けていないと効かない。
+    /// 発進の回転（ローンチコントロール）は、どの車でもパーツなしで使える（0 なら使わない）。
     /// </summary>
     [Serializable]
     public class TuningSetup
@@ -22,6 +23,10 @@ namespace Mocer.Garage
 
         [Tooltip("ブレーキの前輪への配分（0.64 = 前64%）")]
         public float brakeBias = 0.64f;
+
+        [Tooltip("発進の回転 [rpm]（ローンチコントロール）。止まってクラッチを切っている間（サイドブレーキでも切れる）、" +
+                 "エンジンをこの回転で止めておく。0 なら使わない（回転の上限まで回る）")]
+        public float launchRpm;
 
         [Header("車高調が必要")]
         [Tooltip("車高の変化 [m]（マイナスで低く）")]
@@ -62,6 +67,8 @@ namespace Mocer.Garage
             ("camberFront", "キャンバー（前）", -4f, 0f, "°"),
             ("camberRear", "キャンバー（後）", -3f, 0f, "°"),
             ("brakeBias", "ブレーキ配分（前）", 0.5f, 0.75f, ""),
+            // 発進の回転は、画面ではスライダーの右の端を「使わない（0）」にする（右の端はその車の回転の上限）
+            ("launchRpm", "発進の回転\n（ローンチ）", LaunchRpmMin, LaunchRpmMax, "rpm"),
             ("rideHeight", "車高", -0.04f, 0.02f, "m"),
             ("springFront", "バネ（前）", 0.7f, 1.5f, "×"),
             ("springRear", "バネ（後）", 0.7f, 1.5f, "×"),
@@ -79,8 +86,19 @@ namespace Mocer.Garage
             return (float)typeof(TuningSetup).GetField(field).GetValue(this);
         }
 
+        /// <summary>発進の回転の、いちばん低い値 [rpm]。</summary>
+        public const float LaunchRpmMin = 2000f;
+        /// <summary>発進の回転の、いちばん高い値 [rpm]（どの車の回転の上限よりも高い）。</summary>
+        public const float LaunchRpmMax = 9000f;
+
         public void Set(string field, float value)
         {
+            // 発進の回転は 0（使わない）も入れられる。それ以外は 100rpm 刻みにそろえる
+            if (field == nameof(launchRpm))
+            {
+                launchRpm = value <= 0f ? 0f : Mathf.Clamp(Mathf.Round(value / 100f) * 100f, LaunchRpmMin, LaunchRpmMax);
+                return;
+            }
             foreach (var r in Ranges)
                 if (r.field == field) value = Mathf.Clamp(value, r.min, r.max);
             typeof(TuningSetup).GetField(field).SetValue(this, value);

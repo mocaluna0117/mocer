@@ -84,6 +84,8 @@ namespace Mocer.Garage
                 spec.front.camberDeg = tuning.camberFront;
                 spec.rear.camberDeg = tuning.camberRear;
                 spec.brakes.frontBias = tuning.brakeBias;
+                // 発進の回転（ローンチコントロール）。0 なら使わない。回転の上限以上でも、エンジン側で使わない扱いになる
+                spec.engine.launchControlRpm = tuning.launchRpm;
                 if (hasSuspension)
                 {
                     spec.body.comHeight += tuning.rideHeight;

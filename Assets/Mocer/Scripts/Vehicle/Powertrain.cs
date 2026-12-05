@@ -70,6 +70,16 @@ namespace Mocer.Vehicle
         /// <summary>レブリミッターが作動中か。</summary>
         public bool LimiterActive { get; private set; }
 
+        /// <summary>
+        /// ローンチコントロールが効いているか（回転の上限を「発進の回転」まで下げている間）。
+        /// 止まっていて（<see cref="LaunchControlMaxSpeed"/> より遅い）、ドライバーがクラッチを切っている
+        /// （クラッチペダルを踏んでいるか、サイドブレーキでクラッチが切れている）ときだけ効く。
+        /// </summary>
+        public bool LaunchControlActive { get; private set; }
+
+        /// <summary>ローンチコントロールが効く、車の速さの上限 [m/s]（約 7km/h）。走っている最中のサイドブレーキでは効かない。</summary>
+        public const float LaunchControlMaxSpeed = 2f;
+
         /// <summary>エンジン回転数 [rpm]。</summary>
         public float EngineRpm => EngineOmega * RadToRpm;
 
@@ -139,6 +149,7 @@ namespace Mocer.Vehicle
         {
             EngineOmega = spec.engine.idleRpm * RpmToRad;
             LimiterActive = false;
+            LaunchControlActive = false;
             Boost = 0f;
         }
 
@@ -161,9 +172,11 @@ namespace Mocer.Vehicle
             if (rpm < e.idleRpm)
                 throttle = Mathf.Max(throttle, Mathf.Clamp01((e.idleRpm - rpm) / 150f));
 
-            // レブリミッター: 上限を超えたら燃料カット。少し下がるまで復帰しない
-            if (rpm > e.redlineRpm) LimiterActive = true;
-            else if (rpm < e.redlineRpm - 150f) LimiterActive = false;
+            // レブリミッター: 上限を超えたら燃料カット。少し下がるまで復帰しない。
+            // ローンチコントロールが効いている間は、上限を「発進の回転」まで下げる（しくみは同じ燃料カット）
+            float limit = LaunchControlActive ? e.launchControlRpm : e.redlineRpm;
+            if (rpm > limit) LimiterActive = true;
+            else if (rpm < limit - 150f) LimiterActive = false;
             if (LimiterActive) throttle = 0f;
 
             // トルクカーブは「ブーストがかかりきった状態」の値。まだかかっていない分だけ割り引く
@@ -268,6 +281,9 @@ namespace Mocer.Vehicle
                 wheels[i].fy = 0f;
                 wheels[i].UpdateLateralLag(dt);
             }
+
+            // ローンチコントロールを効かせるか（止まっていて、ドライバーがクラッチを切っている間だけ）
+            LaunchControlActive = LaunchControlArmed(wheels, clutchPedal, handbrake);
 
             UpdateBoost(LimiterActive ? 0f : engineThrottle, dt);
 
@@ -419,6 +435,27 @@ namespace Mocer.Vehicle
         // 毎ステップ配列を作り直さないための作業用バッファ
         static readonly float[] s_curFx = new float[4];
         static readonly float[] s_effInertia = new float[4];
+
+        /// <summary>
+        /// ローンチコントロール（発進の回転で、エンジンが回りすぎないように止めておく装置）を効かせるか。
+        /// 本物の「2 ステップ」と呼ばれるものと同じく、クラッチを切っている間だけ回転の上限を下げ、
+        /// クラッチをつないだ瞬間に、ふだんの上限へ戻す。
+        ///  ・「発進の回転」が決めてあり、回転の上限より低い。
+        ///  ・ドライバーがクラッチを切っている（クラッチペダル、またはサイドブレーキで自動で切れている）。
+        ///  ・止まっている（接地している車輪の、路面の速さが <see cref="LaunchControlMaxSpeed"/> より遅い）。
+        ///    走っている最中にサイドブレーキでドリフトするときなどには効かない。
+        /// </summary>
+        bool LaunchControlArmed(WheelState[] wheels, float clutchPedal, float handbrake)
+        {
+            float launchRpm = spec.engine.launchControlRpm;
+            if (launchRpm <= 0f || launchRpm >= spec.engine.redlineRpm) return false;
+            bool clutchCut = clutchPedal > 0.5f || (HandbrakeCutsClutch && handbrake > 0.5f);
+            if (!clutchCut) return false;
+            float speed = 0f;
+            for (int i = 0; i < wheels.Length; i++)
+                if (wheels[i].grounded) speed = Mathf.Max(speed, Mathf.Abs(wheels[i].vLong));
+            return speed < LaunchControlMaxSpeed;
+        }
 
         /// <summary>
         /// クラッチのつながり具合 0〜1 を決める（自動クラッチ）。

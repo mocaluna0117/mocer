@@ -120,6 +120,34 @@ namespace Mocer.Tests
         }
 
         [Test]
+        public void 発進の回転は_パーツなしで決められ_0なら使わない()
+        {
+            var tuning = new TuningSetup();
+            Assert.AreEqual(0f, tuning.launchRpm, "はじめは使わない（これまでどおり回転の上限まで回る）");
+            Assert.IsTrue(GarageLogic.CanTune(new PlayerProfile(), "launchRpm"), "パーツなしで決められる");
+
+            tuning.Set("launchRpm", 4537f);
+            Assert.AreEqual(4500f, tuning.launchRpm, "100rpm 刻みにそろえる");
+            tuning.Set("launchRpm", 500f);
+            Assert.AreEqual(TuningSetup.LaunchRpmMin, tuning.launchRpm, "低すぎる値は下の端に収める");
+            tuning.Set("launchRpm", 0f);
+            Assert.AreEqual(0f, tuning.launchRpm, "0（使わない）に戻せる");
+
+            tuning.Set("launchRpm", 4500f);
+            CarSpec built = CarBuild.Build(stock, new List<PartDefinition>(), null, tuning);
+            Assert.AreEqual(4500f, built.engine.launchControlRpm, 1e-3f, "セッティングの値がエンジンに入る");
+            Assert.AreEqual(0f, stock.engine.launchControlRpm, "元の車のデータは変えない");
+
+            // 発進の回転が入る前のセーブ（項目が無い）は、使わない扱いで読み込まれる
+            string json = "{\"version\":2,\"money\":1000,\"tuning\":{\"finalDrive\":4.3,\"brakeBias\":0.64}}";
+            string path = System.IO.Path.Combine(Application.temporaryCachePath, "old_save_launch.json");
+            System.IO.File.WriteAllText(path, json);
+            PlayerProfile p = SaveSystem.Load(path);
+            System.IO.File.Delete(path);
+            Assert.AreEqual(0f, p.tuning.launchRpm);
+        }
+
+        [Test]
         public void 買い物_お金があれば買えて自動で付き_同じ種類は付け替わる()
         {
             var profile = new PlayerProfile { money = 100000 };

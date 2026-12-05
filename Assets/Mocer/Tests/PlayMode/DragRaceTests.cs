@@ -436,5 +436,47 @@ namespace Mocer.Tests
             Assert.Greater(rpmAtGo, 5000f, "サイドブレーキでクラッチが切れて、回転が上がっている");
             Assert.That(race.PlayerRun.startTime, Is.InRange(0f, 0.6f), "合図で離すと、すぐ動き出す");
         }
+
+        [UnityTest]
+        public IEnumerator 発進の回転を決めておくと_キーボードのように全開で待っても_その回転で発進する()
+        {
+            // ガレージのセッティングで「発進の回転」（ローンチコントロール）を 4500rpm にしておく
+            GameProfile.Current.tuning.launchRpm = 4500f;
+            var s = new Setup();
+            yield return Prepare(s, playerLevel: 1, rivalLevel: 1);
+            Assert.AreEqual(4500f, s.player.spec.engine.launchControlRpm, 1e-3f, "ガレージのセッティングが、ゼロヨンの車に入る");
+            Assert.AreEqual(0f, s.rival.spec.engine.launchControlRpm, "相手の車（AI）は使わない");
+            // キーボードと同じ操作: アクセルは 0 か 1 だけ。サイドブレーキ＋アクセル全開で待ち、合図でサイドブレーキを離す
+            s.manual = (r, car) =>
+            {
+                if (r.State == DragRace.Phase.Signal) return new DriverCommand { handbrake = 1f, throttle = 1f };
+                if (r.State == DragRace.Phase.Running) return new DriverCommand { throttle = 1f };
+                return DriverCommand.Stop(car.ForwardSpeed);
+            };
+            float maxWaiting = 0f, rpmAtGo = 0f;
+            bool activeWhileWaiting = true;
+            for (float t = 0f; t < 20f && !s.race.PlayerRun.started; t += Dt)
+            {
+                Step(s);
+                // 合図の 1 秒前から（回転が上がりきってから）を見る
+                if (s.race.State == DragRace.Phase.Signal && s.race.SinceGo > -1f)
+                {
+                    maxWaiting = Mathf.Max(maxWaiting, s.player.Powertrain.EngineRpm);
+                    activeWhileWaiting &= s.player.Powertrain.LaunchControlActive;
+                    rpmAtGo = s.player.Powertrain.EngineRpm;
+                }
+            }
+            DragRace race = s.race;
+            RunUntil(s, () => race.PlayerRun.sixtyFootTime > 0f, 20f);
+            bool activeAfter = s.player.Powertrain.LaunchControlActive;
+            Debug.Log($"[SCENARIO] ゼロヨン ローンチコントロール 4500rpm（キーボードの操作）: 待っている間のいちばん高い回転 {maxWaiting:0} 合図の瞬間 {rpmAtGo:0} "
+                      + $"反応 {race.PlayerRun.startTime:0.000}秒 60ft {race.PlayerRun.sixtyFootTime:0.000}秒");
+            Assert.IsTrue(activeWhileWaiting, "待っている間はずっと効いている");
+            Assert.Less(maxWaiting, 4500f + 250f, "全開で待っても、発進の回転を大きく超えない");
+            Assert.Greater(rpmAtGo, 4500f - 500f, "発進の回転の近くで待てている");
+            Assert.AreEqual(DragFoul.None, race.PlayerRun.foul, "フライングにならない");
+            Assert.IsFalse(activeAfter, "走り出したら外れる");
+            Assert.That(race.PlayerRun.sixtyFootTime, Is.InRange(1.5f, 3.5f), "ふつうに発進できる");
+        }
     }
 }

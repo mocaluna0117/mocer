@@ -107,6 +107,11 @@ namespace Mocer.Vehicle
         [Tooltip("レブリミット [rpm]。これを超えると燃料カットされる")]
         public float redlineRpm = 7200f;
 
+        [Tooltip("ローンチコントロールで止めておく回転 [rpm]。0 なら使わない（回転の上限まで回る）。\n" +
+                 "止まっていて、クラッチを切っている間（サイドブレーキを引いても切れる）だけ、この回転で燃料をカットして、それ以上回らないようにする。\n" +
+                 "発進の回転を毎回そろえるための装置で、本物のチューニングカーにもある。ガレージのセッティング「発進の回転」で決める")]
+        public float launchControlRpm = 0f;
+
         [Tooltip("エンジン回転部分の回りにくさ [kg·m²]。小さいほど吹け上がりが速い")]
         public float inertia = 0.20f;
 

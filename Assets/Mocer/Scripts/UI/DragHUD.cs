@@ -116,11 +116,17 @@ namespace Mocer.Hud
             bool keyboard = input == null || input.UsingKeyboard;
             string hold = keyboard && input != null && input.Layout.handbrake.Length > 0 ? KeyboardLayout.KeyName(input.Layout.handbrake[0]) : keyboard ? "Shift" : "A";
             string gas = keyboard && input != null && input.Layout.throttle.Length > 0 ? KeyboardLayout.KeyName(input.Layout.throttle[0]) : keyboard ? "↑" : "RT";
+            // 発進の回転（ローンチコントロール）を決めてあれば、アクセルは踏みきってよい（エンジンがその回転で止まる）
+            float launch = LaunchRpm;
+            string wait = launch > 0f
+                ? $"{hold}（サイドブレーキ）＋ {gas} 全開で待つ（ローンチ {launch:0}rpm）"
+                : $"{hold}（サイドブレーキ）＋ {gas} で回転を上げて待つ";
             guide.text = state == DragRace.Phase.Staging
-                ? "スタートラインに並んでいます"
+                ? launch > 0f ? $"スタートラインに並んでいます（発進の回転 {launch:0}rpm）"
+                              : "スタートラインに並んでいます\n（発進の回転は、ガレージの「セッティング」で決められます）"
                 : go || jumped ? "" : s.kind == DragSignalKind.Tree
-                    ? $"{hold}（サイドブレーキ）＋ {gas} で回転を上げて待つ\n緑で {hold} を離す（黄色は 0.5 秒おき。3 つ目の 0.5 秒あとに緑）"
-                    : $"{hold}（サイドブレーキ）＋ {gas} で回転を上げて待つ\n振り下ろした瞬間に {hold} を離す（待つ長さは毎回ちがう）";
+                    ? $"{wait}\n緑で {hold} を離す（黄色は 0.5 秒おき。3 つ目の 0.5 秒あとに緑）"
+                    : $"{wait}\n振り下ろした瞬間に {hold} を離す（待つ長さは毎回ちがう）";
             guidePanel.SetActive(guide.text.Length > 0);
         }
 
@@ -150,7 +156,7 @@ namespace Mocer.Hud
             bool spinning = state == DragRace.Phase.Running && slip > 0.3f && car.SpeedKmh > 3f;
             // MT なら、上げるキーも出す（AT は自分で上がるので「シフト！」は出さない）
             shiftLabel.text = shiftNow && !pt.AutoShift ? $"シフト！（{ShiftUpKey}）" : spinning ? "空転中"
-                : state == DragRace.Phase.Signal ? $"{(pt.AutoShift ? "AT" : "MT")}  {gear}速   {pt.EngineRpm:0}rpm"
+                : state == DragRace.Phase.Signal ? $"{(pt.AutoShift ? "AT" : "MT")}  {gear}速   {pt.EngineRpm:0}rpm{(pt.LaunchControlActive ? "  ローンチ" : "")}"
                 : $"{(pt.AutoShift ? "AT" : "MT")}  {gear}速";
             shiftLabel.color = shiftNow && !pt.AutoShift ? Green : spinning ? Amber : Color.white;
 
@@ -164,6 +170,21 @@ namespace Mocer.Hud
             if (me.sixtyFootTime > 0f) info.Append($"   60ft {me.sixtyFootTime:0.000}秒");
             if (me.halfTime > 0f) info.Append($"   200m {me.halfTime:0.000}秒");
             runInfo.text = info.ToString();
+        }
+
+        /// <summary>
+        /// プレイヤーの車の「発進の回転」（ローンチコントロール）[rpm]。使っていなければ 0。
+        /// 回転の上限以上に決めてあるときも、エンジン側では使わない扱いなので 0 にする。
+        /// </summary>
+        float LaunchRpm
+        {
+            get
+            {
+                VehicleController car = race.player;
+                if (car == null || car.spec == null) return 0f;
+                float rpm = car.spec.engine.launchControlRpm;
+                return rpm > 0f && rpm < car.spec.engine.redlineRpm ? rpm : 0f;
+            }
         }
 
         bool UsingKeyboard => input == null || input.UsingKeyboard;
