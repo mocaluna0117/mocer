@@ -100,7 +100,7 @@ def side_poly(points):
 
 
 # オーバーフェンダー（ボルトで留める、張り出したフェンダー）。図の横の線で囲んだ所
-FLARES = [(f["depth"], side_poly(f["points"])) for f in P.get("features", []) if f["kind"] == "flare"]
+FLARES = [(f["depth"], side_poly(f["points"]), f.get("fade", [0.12, 0.12])) for f in P.get("features", []) if f["kind"] == "flare"]
 FLARE_TOP_FADE = (0.78, 0.86)  # これより上（フェンダーの上の面より上）は、へこませない [m]
 
 
@@ -111,9 +111,9 @@ def flare_inset(y, z):
     すると、線の外側（フェンダーの上や、バンパー）との間に段差ができる。前後の端では 0 に近づけて、なめらかに消す
     """
     best = 0.0
-    for depth, poly in FLARES:
+    for depth, poly, (fade_rear, fade_front) in FLARES:
         ya, yb = poly[:, 0].min(), poly[:, 0].max()
-        band = smoothstep(ya, ya + 0.12, y) * smoothstep(yb, yb - 0.12, y)
+        band = smoothstep(ya, ya + fade_rear, y) * smoothstep(yb, yb - fade_front, y)
         best = max(best, depth * band)
     return best * smoothstep(FLARE_TOP_FADE[1], FLARE_TOP_FADE[0], z)
 
@@ -931,8 +931,8 @@ def build_side_skirts(carbon):
     ys = [f for f in FLARES]
     if len(ys) < 2:
         return None
-    y_front = min(p[:, 0].min() for _, p in FLARES if p[:, 0].mean() > 0) + 0.03   # 前のフェンダーの後ろの端
-    y_rear = max(p[:, 0].max() for _, p in FLARES if p[:, 0].mean() < 0) - 0.03    # 後ろのフェンダーの前の端
+    y_front = min(p[:, 0].min() for _, p, _ in FLARES if p[:, 0].mean() > 0) + 0.03   # 前のフェンダーの後ろの端
+    y_rear = max(p[:, 0].max() for _, p, _ in FLARES if p[:, 0].mean() < 0) - 0.03    # 後ろのフェンダーの前の端
     bm = bmesh.new()
     for sx in (1, -1):
         rings = []
@@ -974,7 +974,7 @@ WING_VARIANTS = {
                   "elements": [(0.33, (0, 0), 10)], "stays": "swan", "stay_x": 0.40, "gurney": True,
                   "endplate": [(0.03, -0.20), (-0.40, -0.20), (-0.40, 0.12), (0.0, 0.08)]},
     "Wing_GT_C": {"label": "2 段の翼", "span": 1.66, "le": (-1.73, 1.08), "dip": 0.0,
-                  "elements": [(0.26, (0, 0), 6), (0.15, (-0.235, 0.05), 26)], "stays": "deck", "stay_x": 0.42, "gurney": False,
+                  "elements": [(0.26, (0, 0), 6), (0.16, (-0.20, 0.12), 16)], "stays": "deck", "stay_x": 0.42, "gurney": False,
                   "endplate": [(0.05, -0.17), (-0.46, -0.10), (-0.46, 0.17), (-0.30, 0.19), (0.0, 0.07)]},
     "Wing_GT_D": {"label": "ハイマウント", "span": 1.70, "le": (-1.80, 1.33), "dip": 0.0,
                   "elements": [(0.30, (0, 0), 7), (0.12, (-0.27, 0.045), 24)], "stays": "deck", "stay_x": 0.36, "gurney": False,
@@ -1293,6 +1293,12 @@ def main():
     build_side_skirts(carbon)
     setup_world()
 
+    # 幅を確かめる（左右の いちばん外 [m]）。ボディ・タイヤ・前と横の部品
+    for name in ("Body", "Wheel_FR", "Splitter", "Canards", "SideSkirts", "Rivets", "Wing_GT_D"):
+        obj = bpy.data.objects.get(name)
+        if obj:
+            xs = [abs((obj.matrix_world @ v.co).x) for v in obj.data.vertices]
+            print(f"[CAR] 幅 {name}: 右半分 {max(xs):.4f} m（全体 {2 * max(xs):.3f} m）")
     meta = {"faces": len(body.data.polygons)}
     print(f"[CAR] ボディの面の数: {meta['faces']}")
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "car.blend"))
