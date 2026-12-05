@@ -248,6 +248,9 @@ def main():
         "wheelsY": [float(Y(fx)), float(Y(rx))],
         "views": views_out,
         "regions": regions,
+        # 図の中の線から作る、へこみ・出っぱり・すじと、別の部品の位置（設定に書いた画素のまま渡す。build_car.py が車の座標に直す）
+        "features": cfg.get("features", []),
+        "parts": cfg.get("parts", {}),
     }
     with open(os.path.join(out, "profiles.json"), "w", encoding="utf-8") as f:
         json.dump(profiles, f, ensure_ascii=False, indent=1)

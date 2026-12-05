@@ -16,8 +16,10 @@ Blender で、三面図から取り出した数字（extract_profiles.py の pro
      断面の形（高さごとの幅の割合）は前の図（前半）と後ろの図（後半）から
   2. 断面をつないで、右半分の面を作り、左右に写す（ミラー）
   3. タイヤの所を、ゲームのタイヤの大きさに合わせて丸く切り抜く（ブーリアン）
-  4. 面ごとに、向いている方向の図を見て、そこが窓・ライト・グリルならその材料にする
-  まだ作らないもの: リアウイング・ホイールのスポーク・ディフューザー（デザインが決まってから）
+  4. 図の線（窓・ライト・グリルの縁と、設定の features）でボディの面を切り、内側の面の材料を替えて、
+     押しこむ（へこみ・パネルのすき間）か、押し出す（オーバーフェンダー）
+  5. 別の部品（ホイール・ブレーキ・ミラー・ウイング・マフラー・レンズ・インタークーラー・リベット・スプリッター・
+     カナード・サイドスカート）を足す。ボディの面の上に置く物は、ボディに光線を当てて面の位置を調べる
 """
 import json
 import math
@@ -91,15 +93,41 @@ def fender(y, z):
     return best
 
 
-def section_width(y, z):
-    """前後の位置 y・高さ z での、右半分の幅 [m]。"""
+def side_poly(points):
+    """横の図の画素の多角形 → (Y, Z) [m] の配列。"""
+    v = P["views"]["side"]
+    return np.array([((v["xMid"] - px) * v["scale"], (v["ground"] - py) * v["scale"] + v["raise"]) for px, py in points])
+
+
+# オーバーフェンダー（ボルトで留める、張り出したフェンダー）。図の横の線で囲んだ所
+FLARES = [(f["depth"], side_poly(f["points"])) for f in P.get("features", []) if f["kind"] == "flare"]
+FLARE_TOP_FADE = (0.78, 0.86)  # これより上（フェンダーの上の面より上）は、へこませない [m]
+
+
+def flare_inset(y, z):
+    """
+    オーバーフェンダーを出っぱらせるために、先にボディをどれだけ内側へ下げておくか [m]。
+    フェンダーの所（図の線の内側）は、あとで同じだけ外へ押し出して、もとの幅（図の幅）に戻す。
+    すると、線の外側（フェンダーの上や、バンパー）との間に段差ができる。前後の端では 0 に近づけて、なめらかに消す
+    """
+    best = 0.0
+    for depth, poly in FLARES:
+        ya, yb = poly[:, 0].min(), poly[:, 0].max()
+        band = smoothstep(ya, ya + 0.12, y) * smoothstep(yb, yb - 0.12, y)
+        best = max(best, depth * band)
+    return best * smoothstep(FLARE_TOP_FADE[1], FLARE_TOP_FADE[0], z)
+
+
+def section_width(y, z, with_flare=False):
+    """前後の位置 y・高さ z での、右半分の幅 [m]。with_flare = True なら、オーバーフェンダーの外側の面の幅（図の幅）。"""
     t = z / HEIGHT
     front = float(np.interp(t, tf, wf))
     rear = float(np.interp(t, tr, wr))
     k = smoothstep(0.3, -0.8, y)  # 前の方は前の図、後ろの方は後ろの図の形（真ん中でまぜる）
     w = HALF_W * plan(y) * (front * (1 - k) + rear * k)
     # タイヤの所は、上から見てタイヤがはみ出さないように、フェンダーを張り出す（ワイドボディのオーバーフェンダーの形）
-    return w + max(0.0, HALF_W - w) * fender(y, z)
+    w = w + max(0.0, HALF_W - w) * fender(y, z)
+    return w if with_flare else w - flare_inset(y, z)
 
 
 def chaikin(points, iterations=2):
@@ -228,10 +256,15 @@ def cut_wheel_arches(body, well_material):
 
 
 # =====================================================================================
-# 窓・ライト（図の縁の線で、ボディの面を切ってから、内側の面の材料を替える）
+# 窓・ライト・へこみ・すじ（図の線でボディの面を切ってから、内側の面の材料を替え、押しこむ・押し出す）
 # =====================================================================================
 
 LABEL_NAMES = {2: "Glass", 3: "Headlight", 4: "Dark", 5: "Taillight"}
+# 図の色分け（窓・ライト・グリル）ごとの、へこませる深さ [m] と、へこみの壁の材料。
+# 深さは図からは決まらないので、Claude が実際の車をもとに決めた値
+LABEL_DEPTH = {"Glass": 0.006, "Headlight": 0.015, "Taillight": 0.012, "Dark": 0.05}
+LABEL_WALL = {"Glass": "Gap", "Headlight": "LightHousing", "Taillight": "LightHousing", "Dark": "Dark"}
+GROOVE_WIDTH, GROOVE_DEPTH = 0.006, 0.005  # パネルのすき間（ドアの線など）の幅と深さ [m]
 
 
 def view_point(view, px, py):
@@ -246,21 +279,61 @@ def view_point(view, px, py):
     return (sign * (px - v["centerX"]) / v["halfPx"] * HALF_W, (v["ground"] - py) / (v["ground"] - v["roof"]) * HEIGHT)
 
 
+def ribbon(points, width):
+    """折れ線を、幅 width の細い多角形にする（パネルのすき間の線）。"""
+    pts = np.asarray(points, float)
+    left, right = [], []
+    for i in range(len(pts)):
+        t = pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]
+        t = t / (np.linalg.norm(t) + 1e-9)
+        n = np.array([-t[1], t[0]]) * width / 2
+        left.append(pts[i] + n)
+        right.append(pts[i] - n)
+    return left + right[::-1]
+
+
+def view_ranges(view):
+    """図ごとの (奥行きの範囲, 向き) のリスト。横の図は左右の両側に使う。"""
+    if view == "side":
+        return [((0.15, 1.5), 1), ((-1.5, -0.15), -1)]
+    if view == "top":
+        return [((0.65, 2.0), 1)]
+    if view == "front":
+        return [((Y_FRONT - 0.7, Y_FRONT + 0.5), 1)]
+    return [((Y_REAR - 0.5, Y_REAR + 0.7), -1)]
+
+
 def region_shapes():
-    """切る形の一覧: (材料の名前, 図, 2D の多角形, 奥行きの範囲, 向き)。横の図の形は、左右の両側に使う。"""
+    """
+    切って形を変える所の一覧（この順に処理する）。1 つは辞書:
+      view・poly（図の面の上の多角形 [m]）・range（奥行きの範囲）・sign（向き）・
+      material（内側の面の材料。None なら替えない）・wall（へこみの壁の材料）・depth（押しこむ深さ [m]。"flare" なら外へ）
+    """
     shapes = []
+    def add(view, poly, material, wall, depth, name, on="Paint"):
+        for rng, sign in view_ranges(view):
+            shapes.append({"view": view, "poly": poly, "range": rng, "sign": sign, "material": material,
+                           "wall": wall, "depth": depth, "name": name, "on": on})
+    features = P.get("features", [])
+    # 1. オーバーフェンダー（先に。あとのへこみ（吸気口）が、フェンダーの面に作られるように）
+    for f in features:
+        if f["kind"] == "flare":
+            add(f["view"], [view_point(f["view"], *p) for p in f["points"]], None, "Paint", "flare", f["name"])
+    # 2. 窓・ライト・グリル（図の色分け）
     for r in P["regions"]:
-        poly = [view_point(r["view"], px, py) for px, py in r["points"]]
         name = LABEL_NAMES[r["label"]]
-        if r["view"] == "side":
-            shapes.append((name, "side", poly, (0.15, 1.5), 1))
-            shapes.append((name, "side", poly, (-1.5, -0.15), -1))
-        elif r["view"] == "top":
-            shapes.append((name, "top", poly, (0.65, 2.0), 1))
-        elif r["view"] == "front":
-            shapes.append((name, "front", poly, (Y_FRONT - 0.7, Y_FRONT + 0.5), 1))
-        else:
-            shapes.append((name, "rear", poly, (Y_REAR - 0.5, Y_REAR + 0.7), -1))
+        add(r["view"], [view_point(r["view"], px, py) for px, py in r["points"]], name, LABEL_WALL[name], LABEL_DEPTH[name], name)
+    # 3. へこみ・すじ（設定の順。ナンバーのへこみ → ナンバープレート のように、外側から書く）
+    for f in features:
+        pts = [view_point(f["view"], *p) for p in f["points"]]
+        copies = [pts]
+        if f.get("mirror"):  # 左右の片方だけ書いた形は、もう片方にも写す（X を逆にする）
+            copies.append([(-a, b) for a, b in pts])
+        for c in copies:
+            if f["kind"] == "recess":
+                add(f["view"], c, f.get("material"), f.get("wall", "Dark"), f["depth"], f["name"], f.get("on", "Paint"))
+            elif f["kind"] == "groove":
+                add(f["view"], ribbon(c, GROOVE_WIDTH), "Gap", "Gap", GROOVE_DEPTH, f["name"])
     return shapes
 
 
@@ -295,8 +368,19 @@ def inside(points, poly):
     return result
 
 
-def paint_regions(body):
-    """窓・ライト・グリルの縁でボディの面を切り、内側の面の材料を替える。"""
+def push_direction(view, sign):
+    """「へこませる」向き（図を見ている人から遠ざかる向き）。"""
+    if view == "side":
+        return Vector((-sign, 0, 0))
+    if view == "top":
+        return Vector((0, 0, -1))
+    if view == "front":
+        return Vector((0, -1, 0))
+    return Vector((0, 1, 0))
+
+
+def shape_regions(body):
+    """図の線でボディの面を切り、内側の面の材料を替えて、押しこむ（へこみ・すじ）か押し出す（オーバーフェンダー）。"""
     shapes = region_shapes()
     cutter_index = len(body.data.materials)
     body.data.materials.append(bpy.data.materials.new("Cutter"))
@@ -306,9 +390,15 @@ def paint_regions(body):
     bm = bmesh.from_edit_mesh(body.data)
     for f in bm.faces:
         f.select = False
-    for _, view, poly, depth, _ in shapes:
+    done = set()
+    for s in shapes:
+        key = (s["view"], id(s["poly"]))
+        if key in done:
+            continue  # 横の図の形は 1 本の柱で左右とも切れる
+        done.add(key)
         before = set(bm.faces)
-        prism(bm, view, poly, depth)
+        lo, hi = (-1.5, 1.5) if s["view"] == "side" else s["range"]
+        prism(bm, s["view"], s["poly"], (lo, hi))
         for f in set(bm.faces) - before:
             f.material_index = cutter_index
             f.select = True
@@ -320,27 +410,50 @@ def paint_regions(body):
     bmesh.update_edit_mesh(body.data)
     bpy.ops.object.mode_set(mode="OBJECT")
     body.data.materials.pop(index=cutter_index)
-    # 2. 内側の面の材料を替える（その図の方を向いている面だけ）
+
+    # 2. 形ごとに、内側の面を選んで、材料を替え、押しこむ・押し出す
     index = {m.name: i for i, m in enumerate(body.data.materials)}
-    polys = body.data.polygons
-    centers = np.array([p.center[:] for p in polys])
-    normals = np.array([p.normal[:] for p in polys])
-    paint_faces = np.array([p.material_index == index["Paint"] for p in polys])
-    new_index = np.array([p.material_index for p in polys])
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
     counts = {}
-    for name, view, poly, depth, sign in shapes:
+    for s in shapes:
+        bm.normal_update()
+        faces = list(bm.faces)
+        centers = np.array([f.calc_center_median()[:] for f in faces])
+        normals = np.array([f.normal[:] for f in faces])
+        paint = np.array([f.material_index == index[s.get("on", "Paint")] for f in faces])
+        view, sign = s["view"], s["sign"]
         if view == "side":
             pts, d, facing = centers[:, [1, 2]], centers[:, 0], normals[:, 0] * sign
         elif view == "top":
             pts, d, facing = centers[:, [0, 1]], centers[:, 2], normals[:, 2]
         else:
             pts, d, facing = centers[:, [0, 2]], centers[:, 1], normals[:, 1] * sign
-        hit = paint_faces & (facing > 0.15) & (d > depth[0]) & (d < depth[1]) & inside(pts, poly)
-        new_index[hit] = index[name]
-        counts[name] = counts.get(name, 0) + int(hit.sum())
-    for p, i in zip(polys, new_index):
-        p.material_index = int(i)
-    print("[CAR] 窓・ライトにした面の数:", counts)
+        hit = paint & (facing > 0.15) & (d > s["range"][0]) & (d < s["range"][1]) & inside(pts, s["poly"])
+        sel = [faces[i] for i in np.nonzero(hit)[0]]
+        counts[s["name"]] = counts.get(s["name"], 0) + len(sel)
+        if not sel:
+            continue
+        if s["material"]:
+            for f in sel:
+                f.material_index = index[s["material"]]
+        # 押し出して壁を作る（押し出すと元の面が残るので、消す）
+        ret = bmesh.ops.extrude_face_region(bm, geom=sel)
+        top = {g for g in ret["geom"] if isinstance(g, bmesh.types.BMFace)}
+        new_verts = [g for g in ret["geom"] if isinstance(g, bmesh.types.BMVert)]
+        bmesh.ops.delete(bm, geom=sel, context="FACES")
+        wall = index[s["wall"]]
+        for v in new_verts:
+            for f in v.link_faces:
+                if f not in top:
+                    f.material_index = wall
+        direction = push_direction(view, sign)
+        for v in new_verts:
+            amount = -flare_inset(v.co.y, v.co.z) if s["depth"] == "flare" else s["depth"]
+            v.co += direction * amount
+    bm.to_mesh(body.data)
+    bm.free()
+    print("[CAR] 形を変えた面の数:", counts)
 
 
 # =====================================================================================
@@ -599,37 +712,353 @@ def build_trunk_spoiler(name, height, length, mat):
     return obj
 
 
+# ---- ボディの面の上に置く部品（位置は、ボディに光線を当てて、面の場所を調べて決める） ----
+
+BODY = []  # main で作ったボディ（ray_cast に使う）
+
+
+def surface(origin, direction):
+    """origin から direction へ光線を出して、ボディの面に当たった所と面の向きを返す（当たらなければ None）。"""
+    ok, loc, nrm, _ = BODY[0].ray_cast(Vector(origin), Vector(direction).normalized(), distance=20.0)
+    return (Vector(loc), Vector(nrm)) if ok else (None, None)
+
+
+def finish(name, bm, mats, smooth=True, sharp_deg=40):
+    """bmesh から物を作って、シーンに置く。"""
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    for m in mats:
+        mesh.materials.append(m)
+    for p in mesh.polygons:
+        p.use_smooth = smooth
+    if smooth:
+        mesh.set_sharp_from_angle(angle=math.radians(sharp_deg))
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def place_revolved(bm, profile, steps, rotation, offset, material_index):
+    """revolve（X の軸のまわり）で作った形を、回して・動かして置く。"""
+    faces = revolve(bm, profile, steps)
+    verts = list({v for f in faces for v in f.verts})
+    bmesh.ops.rotate(bm, verts=verts, cent=(0, 0, 0), matrix=rotation)
+    bmesh.ops.translate(bm, verts=verts, vec=offset)
+    for f in faces:
+        f.material_index = material_index
+    return faces
+
+
+def rear_px(px, py):
+    return view_point("rear", px, py)
+
+
+def front_px(px, py):
+    return view_point("front", px, py)
+
+
 def build_exhausts(chrome, dark):
-    """後ろのマフラーの出口 2 本と、ディフューザーのひれ 4 枚（後ろの図から Claude が測った位置）。"""
+    """
+    マフラーの出口 2 本（後ろの図の丸の位置・大きさ）と、ディフューザーのひれ 4 枚。
+    出口は、へこませたディフューザーの面から 4cm 外へ出す。筒の中は暗くする
+    """
+    parts = P.get("parts", {})
+    ex = parts.get("exhausts", {"centers": [[1165, 787.5], [1417.5, 787.5]], "radiusPx": 16})
+    v = P["views"]["rear"]
     bm = bmesh.new()
-    for sx in (-1, 1):
-        x, z, rad = sx * 0.495, 0.155, 0.05
-        prof = [(0.0, rad - 0.006), (0.0, rad), (-0.28, rad), (-0.28, rad - 0.006)]
-        faces = revolve(bm, prof, 32)
-        geom_verts = {v for f in faces for v in f.verts}
-        # X の軸のまわりに作ったので、前後（Y）向きに倒す
-        bmesh.ops.rotate(bm, verts=list(geom_verts), cent=(0, 0, 0), matrix=__import__("mathutils").Matrix.Rotation(-math.pi / 2, 3, "Z"))
-        bmesh.ops.translate(bm, verts=list(geom_verts), vec=(x, Y_REAR + 0.03, z))
-        for f in faces:
-            f.material_index = 0
+    to_y = __import__("mathutils").Matrix.Rotation(math.pi / 2, 3, "Z")  # X の軸 → +Y の軸（出口から前へ、ボディの中へのびる）
+    for px, py in ex["centers"]:
+        x, z = rear_px(px, py)
+        r = ex["radiusPx"] / v["halfPx"] * HALF_W * 0.92
+        loc, _ = surface((x, Y_REAR - 1.0, z), (0, 1, 0))
+        y_face = loc.y if loc else Y_REAR + 0.05
+        tip = y_face - 0.04  # 面から 4cm 出す
+        # 断面（X の軸 = 後ろから前へ）: 外の面 → 口のふち（丸め）→ 内の面
+        prof = [(0.30, r), (0.02, r), (0.0, r - 0.004), (0.0, r - 0.009), (0.02, r - 0.012), (0.30, r - 0.012)]
+        place_revolved(bm, prof, 40, to_y, (x, tip, z), 0)
+        # 奥のふた（暗い）
+        cap = [(0.10, 0.0), (0.10, r - 0.012)]
+        place_revolved(bm, cap, 40, to_y, (x, tip, z), 1)
+    # ディフューザーのひれ（下のふちは、ボディの下の面より 2cm 下まで）
     for x in (-0.372, -0.233, 0.233, 0.372):
-        y0, y1 = Y_REAR + 0.35, Y_REAR + 0.01
-        # ひれの下のふちは、ボディの下の面より少しだけ下（2cm）。それより下げると、後ろから見て「歯」のように見える
+        y0, y1 = Y_REAR + 0.40, Y_REAR + 0.01
         b0, b1 = z_bot(y0) - 0.02, z_bot(y1) - 0.02
         corners = [(x - 0.005, y0, b0), (x - 0.005, y1, b1), (x + 0.005, y1, b1), (x + 0.005, y0, b0),
                    (x - 0.005, y0, b0 + 0.06), (x - 0.005, y1, 0.21), (x + 0.005, y1, 0.21), (x + 0.005, y0, b0 + 0.06)]
         for f in box_between(bm, corners):
             f.material_index = 1
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    mesh = bpy.data.meshes.new("Exhaust")
-    bm.to_mesh(mesh)
-    bm.free()
-    mesh.materials.append(chrome)
-    mesh.materials.append(dark)
-    obj = bpy.data.objects.new("Exhaust", mesh)
-    bpy.context.scene.collection.objects.link(obj)
-    for poly in mesh.polygons:
-        poly.use_smooth = True
+    return finish("Exhaust", bm, [chrome, dark])
+
+
+def build_projectors(chrome, lens):
+    """ヘッドライトの中の丸いレンズ（プロジェクター）。図の丸の位置に、へこませたライトの面から少し出して置く。"""
+    pr = P.get("parts", {}).get("projectors")
+    if not pr:
+        return None
+    v = P["views"]["front"]
+    bm = bmesh.new()
+    to_front = __import__("mathutils").Matrix.Rotation(math.pi / 2, 3, "Z")  # X の軸 → -Y の向きを前に
+    for px, py in pr["centers"]:
+        x, z = front_px(px, py)
+        r = pr["radiusPx"] / v["halfPx"] * HALF_W
+        loc, _ = surface((x, Y_FRONT + 1.0, z), (0, -1, 0))
+        if loc is None:
+            continue
+        # 銀のふち（輪）と、まん中のレンズ。X の軸で作って、前（+Y）へ向ける
+        ring = [(0.0, r), (0.012, r), (0.014, r * 0.78), (0.0, r * 0.78)]
+        place_revolved(bm, ring, 32, to_front, (x, loc.y - 0.004, z), 0)
+        glass = [(0.016, 0.0), (0.012, r * 0.78)]
+        place_revolved(bm, glass, 32, to_front, (x, loc.y - 0.004, z), 1)
+    return finish("Projectors", bm, [chrome, lens])
+
+
+def build_intercooler(metal, dark):
+    """グリルの奥のインタークーラー（横じまの板）。図の四角の所に、へこませたグリルの奥の面の少し手前に置く。"""
+    box = P.get("parts", {}).get("intercooler", {}).get("box")
+    if not box:
+        return None
+    x0, z1 = front_px(box[0], box[1])
+    x1, z0 = front_px(box[2], box[3])
+    xa, xb = min(x0, x1), max(x0, x1)
+    loc, _ = surface((0.0, Y_FRONT + 1.0, (z0 + z1) / 2), (0, -1, 0))
+    if loc is None:
+        return None
+    y = loc.y + 0.012  # 奥の面から 1.2cm 手前
+    bm = bmesh.new()
+    # 横の板（4mm の厚さ・1.1cm おき）と、まわりの枠
+    z = z0 + 0.006
+    while z < z1 - 0.006:
+        for f in box_between(bm, [(xa, y, z - 0.002), (xb, y, z - 0.002), (xb, y - 0.02, z - 0.002), (xa, y - 0.02, z - 0.002),
+                                  (xa, y, z + 0.002), (xb, y, z + 0.002), (xb, y - 0.02, z + 0.002), (xa, y - 0.02, z + 0.002)]):
+            f.material_index = 0
+        z += 0.011
+    for xs in (xa, xb):
+        for f in box_between(bm, [(xs - 0.008, y + 0.005, z0), (xs + 0.008, y + 0.005, z0), (xs + 0.008, y - 0.025, z0), (xs - 0.008, y - 0.025, z0),
+                                  (xs - 0.008, y + 0.005, z1), (xs + 0.008, y + 0.005, z1), (xs + 0.008, y - 0.025, z1), (xs - 0.008, y - 0.025, z1)]):
+            f.material_index = 1
+    return finish("Intercooler", bm, [metal, dark], smooth=False)
+
+
+def build_rivets(metal):
+    """オーバーフェンダーのふちのリベット（留める金具）。図の線の上のふちに沿って、約 11cm おきに置く。"""
+    bm = bmesh.new()
+    to_side = __import__("mathutils").Matrix.Rotation(0.0, 3, "Z")
+    count = 0
+    for f in P.get("features", []):
+        if f["kind"] != "flare":
+            continue
+        poly = side_poly(f["points"])
+        # 上のふち = 線のいちばん高い所から 16cm 以内の点（図でもリベットは上のふちに並んでいる）
+        top = [p for p in poly if p[1] > poly[:, 1].max() - 0.16]
+        seg = np.linalg.norm(np.diff(top, axis=0), axis=1)
+        s = np.concatenate([[0], np.cumsum(seg)])
+        for d in np.arange(0.06, s[-1] - 0.04, 0.11):
+            y = float(np.interp(d, s, [p[0] for p in top]))
+            z = float(np.interp(d, s, [p[1] for p in top])) - 0.018  # 線より 1.8cm 内側
+            for sx in (1, -1):
+                loc, nrm = surface((sx * 2.0, y, z), (-sx, 0, 0))
+                if loc is None:
+                    continue
+                head = [(0.0, 0.007), (0.002, 0.0065), (0.004, 0.004), (0.0045, 0.0)]
+                rot = __import__("mathutils").Matrix.Rotation(0.0 if sx > 0 else math.pi, 3, "Z")
+                place_revolved(bm, head, 12, rot, (loc.x - sx * 0.001, y, z), 0)
+                count += 1
+    print("[CAR] リベットの数:", count)
+    return finish("Rivets", bm, [metal])
+
+
+def loft_strips(bm, rings, material_index, close_ends=True):
+    """同じ点の数の断面（輪）を順につないで、面を作る。"""
+    rows = [[bm.verts.new(p) for p in ring] for ring in rings]
+    m = len(rows[0])
+    for a, b in zip(rows[:-1], rows[1:]):
+        for k in range(m):
+            j = (k + 1) % m
+            f = bm.faces.new((a[k], a[j], b[j], b[k]))
+            f.material_index = material_index
+    if close_ends:
+        for row, flip in ((rows[0], True), (rows[-1], False)):
+            f = bm.faces.new(row[::-1] if flip else row)
+            f.material_index = material_index
+
+
+def build_splitter(carbon):
+    """前の下のスプリッター（地面すれすれの、前へ出た板）。バンパーの下の面に付けて、前へ 5cm 出す。"""
+    y_ref = Y_FRONT - 0.15
+    z_top_s = z_bot(y_ref) + 0.004
+    z_low = z_top_s - 0.016
+    rings = []
+    xs = np.linspace(-0.80, 0.80, 33)
+    fronts = []
+    for x in xs:
+        loc, _ = surface((x, Y_FRONT + 1.0, z_top_s + 0.03), (0, -1, 0))
+        fronts.append(loc.y if loc else None)
+    ok = [i for i, f in enumerate(fronts) if f is not None]
+    xs = xs[ok[0]:ok[-1] + 1]
+    fronts = [f for f in fronts[ok[0]:ok[-1] + 1]]
+    fronts = np.array([f if f is not None else Y_FRONT - 0.3 for f in fronts])
+    # 断面（前後の向き）を、左から右へ並べる: 前のふちは面より 5cm 前、後ろは 25cm 奥
+    for x, yf in zip(xs, fronts):
+        rings.append([(float(x), yf + 0.05, z_low + 0.004), (float(x), yf + 0.05, z_top_s - 0.004),
+                      (float(x), yf - 0.25, z_top_s), (float(x), yf - 0.25, z_low)])
+    bm = bmesh.new()
+    loft_strips(bm, rings, 0)
+    return finish("Splitter", bm, [carbon], smooth=False)
+
+
+def build_canards(carbon):
+    """前のバンパーの角の、小さな羽（カナード）。左右に 1 枚ずつ、後ろが上がる向き。"""
+    bm = bmesh.new()
+    for sx in (1, -1):
+        pts = []
+        for y, z in ((Y_FRONT - 0.10, 0.19), (Y_FRONT - 0.36, 0.29)):
+            loc, _ = surface((sx * 2.0, y, z), (-sx, 0, 0))
+            pts.append((loc.x if loc else sx * 0.8, y, z))
+        (xa, ya, za), (xb, yb, zb) = pts
+        out = 0.07
+        t = 0.003
+        corners = [(xa - sx * 0.02, ya, za - t), (xb - sx * 0.02, yb, zb - t), (xb + sx * out, yb + 0.04, zb - 0.01 - t), (xa + sx * out * 0.5, ya - 0.02, za - t),
+                   (xa - sx * 0.02, ya, za + t), (xb - sx * 0.02, yb, zb + t), (xb + sx * out, yb + 0.04, zb - 0.01 + t), (xa + sx * out * 0.5, ya - 0.02, za + t)]
+        for f in box_between(bm, corners):
+            f.material_index = 0
+    return finish("Canards", bm, [carbon], smooth=False)
+
+
+def build_side_skirts(carbon):
+    """前後のオーバーフェンダーの間の、下の板（サイドスカート）。外のふちはフェンダーとそろえる。"""
+    ys = [f for f in FLARES]
+    if len(ys) < 2:
+        return None
+    y_front = min(p[:, 0].min() for _, p in FLARES if p[:, 0].mean() > 0) + 0.03   # 前のフェンダーの後ろの端
+    y_rear = max(p[:, 0].max() for _, p in FLARES if p[:, 0].mean() < 0) - 0.03    # 後ろのフェンダーの前の端
+    bm = bmesh.new()
+    for sx in (1, -1):
+        rings = []
+        for y in np.linspace(y_front, y_rear, 40):
+            zb = z_bot(y) - 0.012
+            w_in = section_width(y, zb + 0.08) - 0.03
+            w_out = min(HALF_W - 0.012, section_width(y, zb + 0.08) + 0.035)
+            ring = [(w_in, zb), (w_out, zb + 0.012), (w_out, zb + 0.034), (w_in + 0.02, zb + 0.085)]
+            rings.append([(sx * a, float(y), b) for a, b in ring])
+        loft_strips(bm, rings, 0)
+    return finish("SideSkirts", bm, [carbon], smooth=False)
+
+
+# ---- GT ウイングのいろいろ（図の羽のほかに、Claude が作った形。名前はどれも作った名前で、実在の部品のまねではない） ----
+
+def airfoil(chord, thick=0.10, camber=0.04, n=16):
+    """翼の断面（上がふくらみ、下が少し反った形）。前のふち (0, 0) から後ろ（-Y）へ。点は (Y, Z)。"""
+    upper, lower = [], []
+    for i in range(n + 1):
+        t = i / n
+        th = thick * chord * 5 * (0.2969 * math.sqrt(t) - 0.126 * t - 0.3516 * t * t + 0.2843 * t ** 3 - 0.1015 * t ** 4)
+        cm = camber * chord * math.sin(math.pi * t)
+        upper.append((-t * chord, cm + th / 2))
+        lower.append((-t * chord, cm - th / 2))
+    return upper + lower[::-1][1:-1]
+
+
+def tilt(points, angle):
+    """(Y, Z) の点を、後ろのふちが上がる向きに angle だけ回す（迎え角）。"""
+    c, s = math.cos(angle), math.sin(angle)
+    return [(y * c + z * s, z * c - y * s) for y, z in points]
+
+
+# ウイングのいろいろ。elements = 翼（[翼の長さ, 前のふちの位置のずれ (Y, Z), 迎え角（度）] のリスト。2 つなら 2 段の翼）
+# stays = 支柱の形（deck: トランクから下で支える / swan: 上から吊る「スワンネック」）、dip = 真ん中を下げる量（3D の翼）、
+# endplate = 両端の板の形（前のふちからのずれ (Y, Z) の多角形）
+WING_VARIANTS = {
+    "Wing_GT_B": {"label": "スワンネック", "span": 1.64, "le": (-1.74, 1.13), "dip": 0.0,
+                  "elements": [(0.33, (0, 0), 10)], "stays": "swan", "stay_x": 0.40, "gurney": True,
+                  "endplate": [(0.03, -0.20), (-0.40, -0.20), (-0.40, 0.12), (0.0, 0.08)]},
+    "Wing_GT_C": {"label": "2 段の翼", "span": 1.66, "le": (-1.73, 1.08), "dip": 0.0,
+                  "elements": [(0.26, (0, 0), 6), (0.15, (-0.235, 0.05), 26)], "stays": "deck", "stay_x": 0.42, "gurney": False,
+                  "endplate": [(0.05, -0.17), (-0.46, -0.10), (-0.46, 0.17), (-0.30, 0.19), (0.0, 0.07)]},
+    "Wing_GT_D": {"label": "ハイマウント", "span": 1.70, "le": (-1.80, 1.33), "dip": 0.0,
+                  "elements": [(0.30, (0, 0), 7), (0.12, (-0.27, 0.045), 24)], "stays": "deck", "stay_x": 0.36, "gurney": False,
+                  "stay_thick": 0.016, "endplate": [(0.04, -0.22), (-0.44, -0.22), (-0.44, 0.15), (0.02, 0.09)]},
+    "Wing_GT_E": {"label": "3D ウイング", "span": 1.66, "le": (-1.76, 1.15), "dip": 0.09,
+                  "elements": [(0.30, (0, 0), 9)], "stays": "swan", "stay_x": 0.30, "gurney": True,
+                  "endplate": [(0.07, -0.18), (-0.36, -0.25), (-0.41, 0.10), (-0.02, 0.13)]},
+}
+
+
+def prism_x(bm, poly_yz, x0, x1, material_index):
+    """(Y, Z) の多角形を、X の向きに x0 から x1 まで厚みをつけた板にする（両端の板・支柱）。"""
+    a = [bm.verts.new((x0, y, z)) for y, z in poly_yz]
+    b = [bm.verts.new((x1, y, z)) for y, z in poly_yz]
+    faces = [bm.faces.new(a[::-1]), bm.faces.new(b)]
+    n = len(poly_yz)
+    for i in range(n):
+        j = (i + 1) % n
+        faces.append(bm.faces.new((a[i], a[j], b[j], b[i])))
+    bmesh.ops.triangulate(bm, faces=faces[:2], quad_method="BEAUTY", ngon_method="EAR_CLIP")
+    for f in bm.faces:
+        if f.material_index == 0 and any(v in a or v in b for v in f.verts):
+            f.material_index = material_index
+
+
+def build_wing(name, spec, wing_mat, stay_mat):
+    """WING_VARIANTS の 1 つを作る。"""
+    span, (y_le, z_le), dip = spec["span"], spec["le"], spec["dip"]
+    half = span / 2
+    dz = lambda x: -dip * (1 - (x / half) ** 2)  # 3D の翼: 真ん中が下がる
+    bm = bmesh.new()
+    xs = np.linspace(-half, half, 25)
+    main_outline = None
+    for chord, (oy, oz), aoa in spec["elements"]:
+        outline = tilt(airfoil(chord), math.radians(aoa))
+        outline = [(y_le + oy + y, z_le + oz + z) for y, z in outline]
+        if main_outline is None:
+            main_outline = outline
+        rings = [[(float(x), y, z + dz(x)) for y, z in outline] for x in xs]
+        loft_strips(bm, [r for r in rings], 0, close_ends=True)
+        if spec.get("gurney"):
+            # 後ろのふちの小さな立ち板（ガーニーフラップ）
+            ty, tz = max(outline, key=lambda p: -p[0])  # いちばん後ろの点
+            for x_a, x_b in zip(xs[:-1], xs[1:]):
+                za, zb = tz + dz(x_a), tz + dz(x_b)
+                box_between(bm, [(x_a, ty, za - 0.002), (x_b, ty, zb - 0.002), (x_b, ty - 0.004, zb - 0.002), (x_a, ty - 0.004, za - 0.002),
+                                 (x_a, ty, za + 0.016), (x_b, ty, zb + 0.016), (x_b, ty - 0.004, zb + 0.016), (x_a, ty - 0.004, za + 0.016)])
+    # 両端の板（エンドプレート）
+    plate = [(y_le + a, z_le + b) for a, b in spec["endplate"]]
+    for sx in (-1, 1):
+        x = sx * half
+        prism_x(bm, plate, x - 0.004, x + 0.004, 0)
+    # 支柱
+    t = spec.get("stay_thick", 0.012) / 2
+    upper = sorted([p for p in main_outline[:len(main_outline) // 2 + 1]], key=lambda p: -p[0])  # 上の面（前から後ろ）
+    lower_z = min(p[1] for p in main_outline)
+    for sx in (-1, 1):
+        x0 = sx * spec["stay_x"]
+        off = dz(x0)
+        if spec["stays"] == "deck":
+            # トランクの面から、翼の下の面まで。上の方が少し後ろ（後ろへ傾いた板）
+            yb = y_le - 0.02
+            zb = deck_z(yb, x0) - 0.03
+            zt = lower_z + off + 0.01
+            poly = [(yb + 0.08, zb), (yb - 0.10, zb), (y_le - 0.22, zt), (y_le - 0.04, zt)]
+        else:
+            # スワンネック: トランクから立ち上がり、翼の前のふちの上を越えて、上の面に付く
+            yb = y_le + 0.10
+            zb = deck_z(yb, x0) - 0.03
+            ztop = max(p[1] for p in main_outline) + off
+            path = [(yb, zb), (yb - 0.01, ztop - 0.05), (y_le + 0.03, ztop + 0.06), (y_le - 0.08, ztop + 0.05),
+                    (y_le - 0.15, ztop + 0.002)]
+            path = chaikin([np.array(p) for p in path], 3)
+            ring_list = []
+            for i, p in enumerate(path):
+                tng = path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]
+                tng = tng / (np.linalg.norm(tng) + 1e-9)
+                nrm = np.array([-tng[1], tng[0]]) * 0.022
+                a, b = p - nrm, p + nrm
+                ring_list.append([(x0 - t, a[0], a[1]), (x0 + t, a[0], a[1]), (x0 + t, b[0], b[1]), (x0 - t, b[0], b[1])])
+            loft_strips(bm, ring_list, 1)
+            continue
+        prism_x(bm, poly, x0 - t, x0 + t, 1)
+    obj = finish(name, bm, [wing_mat, stay_mat], smooth=True, sharp_deg=35)
     return obj
 
 
@@ -783,6 +1212,27 @@ def render_all(meta):
         bpy.ops.render.render(write_still=True)
     for k, obj in enumerate(levels):
         obj.hide_render = k != 2
+    # GT ウイングのいろいろを、ゲームのカメラの位置と、斜め後ろの近くから（render_wingset_<番号>_chase.png・_34.png）
+    wings = [bpy.data.objects["Wing_GT"]] + [bpy.data.objects[n] for n in WING_VARIANTS]
+    sc.render.resolution_x, sc.render.resolution_y = 960, 540
+    chase = camera("Cam_wset_chase", (-1.2, -6.2, 2.1), (0, 0, 0))
+    chase.data.sensor_fit = "VERTICAL"
+    chase.data.angle_y = math.radians(60)
+    look_at(chase, (0, 0, 1.0))
+    near = camera("Cam_wset_34", (3.4, -5.2, 2.0), (0, 0, 0), lens=45)
+    look_at(near, (0, -1.4, 0.85))
+    above = camera("Cam_wset_above", (-1.3, -4.3, 3.0), (0, 0, 0), lens=55)  # 後ろの上から見下ろす（翼の段や、支柱の付き方が見える）
+    look_at(above, (0, -1.85, 1.05))
+    for k, wing in enumerate(wings):
+        for obj in wings:
+            obj.hide_render = obj is not wing
+        for cam, tag in ((chase, "chase"), (near, "34"), (above, "above")):
+            sc.camera = cam
+            sc.render.filepath = os.path.join(OUT, f"render_wingset_{k + 1}_{tag}.png")
+            bpy.ops.render.render(write_still=True)
+    for obj in wings:
+        obj.hide_render = obj.name != "Wing_GT"
+    meta["wingset"] = ["図のウイング"] + [spec["label"] for spec in WING_VARIANTS.values()]
     with open(os.path.join(OUT, "renders.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=1)
 
@@ -806,11 +1256,20 @@ def main():
     wing = material("WingCarbon", (0.02, 0.02, 0.022), roughness=0.25, coat=0.8)
     chrome = material("Chrome", (0.8, 0.8, 0.82), metallic=1.0, roughness=0.12)
 
+    gap = material("Gap", (0.008, 0.008, 0.008), roughness=0.8)
+    housing = material("LightHousing", (0.06, 0.06, 0.065), metallic=0.8, roughness=0.35)
+    plate = material("Plate", (0.78, 0.78, 0.76), roughness=0.45)
+    carbon = material("Carbon", (0.02, 0.02, 0.022), roughness=0.5, coat=0.15)
+    lens = material("Lens", (0.9, 0.92, 1.0), roughness=0.05, emission=(1, 1, 1), strength=1.5)
+    metal = material("Aluminium", (0.55, 0.56, 0.58), metallic=1.0, roughness=0.35)
+    tail_bar = material("TaillightBar", (0.9, 0.05, 0.03), roughness=0.1, emission=(1, 0.05, 0.02), strength=4.0)
+
     body = build_body()
-    for m in (paint, glass, head, dark, tail):
+    for m in (paint, glass, head, dark, tail, gap, housing, plate, tail_bar):
         body.data.materials.append(m)
     cut_wheel_arches(body, well)
-    paint_regions(body)
+    shape_regions(body)
+    BODY.append(body)
     for p in body.data.polygons:
         p.use_smooth = True
     body.data.set_sharp_from_angle(angle=math.radians(50))
@@ -821,8 +1280,17 @@ def main():
     lip = build_trunk_spoiler("Wing_Lip", 0.018, 0.07, paint)
     duck = build_trunk_spoiler("Wing_Duck", 0.06, 0.20, paint)
     build_wing_gt(wing, dark)
-    lip.hide_render = duck.hide_render = True  # ふつうの画像は、図と同じ GT ウイングで作る
+    # GT ウイングのいろいろ（図の羽のほかに）。ふつうの画像では隠し、render_wingset で 1 つずつ見せる
+    variants = [build_wing(name, spec, carbon, dark) for name, spec in WING_VARIANTS.items()]
+    for obj in [lip, duck] + variants:
+        obj.hide_render = True  # ふつうの画像は、図と同じ GT ウイングで作る
     build_exhausts(chrome, dark)
+    build_projectors(chrome, lens)
+    build_intercooler(metal, dark)
+    build_rivets(nut)
+    build_splitter(carbon)
+    build_canards(carbon)
+    build_side_skirts(carbon)
     setup_world()
 
     meta = {"faces": len(body.data.polygons)}
