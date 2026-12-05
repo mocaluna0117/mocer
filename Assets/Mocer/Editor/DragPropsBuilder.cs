@@ -12,7 +12,8 @@ namespace Mocer.EditorTools
     ///  ・振り下ろす人（スターター）: 車線の間、スタートラインの少し先に、運転席の方を向いて立つ。両手に光る棒を持つ
     /// 信号の柱と光る棒は Unity の基本の形（箱・円柱）の組み合わせ。当たり判定はない。
     /// 振り下ろす人は、2026-12-05 から Microsoft Rocketbox の人の 3D モデル（MIT ライセンス。ユーザーの希望
-    /// 「のっぺらぼうではなく、リアル感のある女性」）。ユーザーが「女性のモデルはそれでいい」と選んだ。
+    /// 「のっぺらぼうではなく、リアル感のある女性」）。ユーザーが Rocketbox で OK（「女性のモデルはそれでいいと思います」）、
+    /// 服は Claude が Female_Adult_05 を選んだ（同じ骨組みの Pilot_Female_01 にも替えられる）。
     /// 見た目の切り替え（ランプ・腕）は、走っている間に DragStartProps がする。
     /// </summary>
     public static class DragPropsBuilder
@@ -178,7 +179,7 @@ namespace Mocer.EditorTools
             props.leftHand = Bone(bones, "Bip01 L Hand");
             props.rightHand = Bone(bones, "Bip01 R Hand");
             props.spine = Bone(bones, "Bip01 Spine1");
-            // 腕を動かす前に、元の姿勢を保存する（このあとの Refresh で腕が動くので、その前に）
+            // 腕を動かす前に、元の姿勢を保存する（このあと指を曲げ、腕を下ろした形にするので、その前に）
             props.CaptureRestPose();
 
             // 手を握って、光る棒（長さ 44cm）を持たせる。棒は手の骨の子にするので、腕と一緒に動く
@@ -187,6 +188,9 @@ namespace Mocer.EditorTools
                 Stick(MakeFist(bones, props.leftHand, true), "StickLeft", props),
                 Stick(MakeFist(bones, props.rightHand, false), "StickRight", props),
             };
+            // シーンには、並んでいるときの姿勢（腕を下ろした形）で保存する（エディタでシーンを開いたときも自然に見えるように）。
+            // 作っている間は合図がまだ無く、Refresh では腕が動かないため、ここで決める
+            props.Pose(DragStartProps.ArmDown, -1f);
         }
 
         /// <summary>棒を手から先へ傾ける角度 [度]（親指の側へ。握った棒は、手の向きより少し親指の側に出る）。</summary>
