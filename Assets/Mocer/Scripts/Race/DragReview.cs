@@ -58,6 +58,8 @@ namespace Mocer.Race
         public float throttle;
         /// <summary>ローンチコントロールが効いているか。</summary>
         public bool launchControl;
+        /// <summary>クラッチが切れているか（サイドブレーキ・クラッチのペダル・止まっていて回転が低い）。</summary>
+        public bool clutchCut;
         /// <summary>TCS（空転を抑える装置）を入れているか。</summary>
         public bool tcs;
     }
@@ -104,11 +106,17 @@ namespace Mocer.Race
         public bool reachedGo;
         /// <summary>合図の瞬間に MT だったか。</summary>
         public bool manual;
-        /// <summary>合図の瞬間のギア・エンジンの回転・ローンチコントロール・TCS。</summary>
+        /// <summary>合図の瞬間のギア・TCS。</summary>
         public int gearAtGo;
-        public float rpmAtGo;
-        public bool launchControlAtGo;
         public bool tcsAtGo;
+        /// <summary>
+        /// 発進の回転 [rpm]: 動き出す前に、クラッチを切っていた最後の瞬間（つなぐ直前）のエンジンの回転。
+        /// 合図の少し前に離しても（車が 0.3m 動くまで約 0.3 秒かかるので、反則にならない）、離す直前の回転になる。
+        /// クラッチを切らずに待っていたら、合図の瞬間の回転。
+        /// </summary>
+        public float launchRpm;
+        /// <summary>つなぐ直前に、ローンチコントロールが効いていたか。</summary>
+        public bool launchControlUsed;
         /// <summary>動き出してから、駆動輪が空転していた時間 [秒]（そのうち 60ft まで）。</summary>
         public float spinSeconds, spinSecondsTo60;
         /// <summary>60ft のあとで、アクセルを戻していた時間 [秒]（変速の途中は数えない）。</summary>
@@ -126,6 +134,7 @@ namespace Mocer.Race
 
         // 記録の途中で使う
         bool wasShifting;
+        bool startedMoving, launchCaptured;
         DragShift pending;
         bool greenSeen;        // このギアで、ランプが緑になったことがあるか
         float pastShiftPoint;  // ランプが緑になってからの時間 [秒]（変速の途中は数えない）
@@ -142,9 +151,20 @@ namespace Mocer.Race
                 reachedGo = true;
                 manual = !s.autoShift;
                 gearAtGo = s.gear;
-                rpmAtGo = s.engineRpm;
-                launchControlAtGo = s.launchControl;
                 tcsAtGo = s.tcs;
+                if (!launchCaptured)
+                {
+                    launchRpm = s.engineRpm;
+                    launchControlUsed = s.launchControl;
+                }
+            }
+            if (s.moving) startedMoving = true;
+            // 発進の回転: 動き出す前は、クラッチを切っている間の回転を覚え直す（最後に覚えたものが、つなぐ直前の回転）
+            if (!startedMoving && s.clutchCut)
+            {
+                launchRpm = s.engineRpm;
+                launchControlUsed = s.launchControl;
+                launchCaptured = true;
             }
             if (!s.moving)
             {
@@ -286,9 +306,9 @@ namespace Mocer.Race
 
             if (run.started)
             {
-                // 発進の回転は、合図の瞬間のエンジンの回転（サイドブレーキで待っていれば、つなぐ直前の回転）
-                string how = launchControlAtGo ? "（ローンチ）" : launchSetting > 0f ? "（ローンチは効いていなかった）" : "（ローンチなし）";
-                string launch = $"発進 {rpmAtGo:N0}rpm{how}";
+                // 発進の回転は、クラッチをつなぐ直前のエンジンの回転（launchRpm）
+                string how = launchControlUsed ? "（ローンチ）" : launchSetting > 0f ? "（ローンチは効いていなかった）" : "（ローンチなし）";
+                string launch = $"発進 {launchRpm:N0}rpm{how}";
                 string spin = spinSeconds > 0.05f ? $"   空転 {spinSeconds:0.00}秒（60ft まで {spinSecondsTo60:0.00}秒）" : "   空転なし";
                 lines.Add(launch + spin);
             }
@@ -309,7 +329,7 @@ namespace Mocer.Race
             {
                 DragRun p = previous.run;
                 string diff = $"前の1本との差   60ft {Signed(run.sixtyFootTime - p.sixtyFootTime)}秒   ET {Signed(run.Elapsed - p.Elapsed)}秒";
-                diff += $"（前は 発進 {previous.rpmAtGo:N0}rpm{(previous.launchControlAtGo ? "・ローンチ" : "")}・{(previous.manual ? "MT" : "AT")}）";
+                diff += $"（前は 発進 {previous.launchRpm:N0}rpm{(previous.launchControlUsed ? "・ローンチ" : "")}・{(previous.manual ? "MT" : "AT")}）";
                 lines.Add(diff);
             }
             return lines;
@@ -330,8 +350,11 @@ namespace Mocer.Race
             // 反則は、それだけを出す（ほかの数字は意味がない）。フライングは合図の前に勝負が決まるので、合図まで来ていなくても出す
             if (run.foul == DragFoul.JumpStart)
             {
-                string when = signal == DragSignalKind.Tree ? "緑が点く" : "腕が下がり始める";
-                advice.Add($"フライング: 合図より {Mathf.Max(0f, -run.startTime):0.000}秒 早く動いた。{when}まで {releaseKey} を離さない");
+                // 反応のこつ（緑を見てからでは遅い）と食い違わないように、「何秒早かったか」と合図のリズムを伝える
+                string how = signal == DragSignalKind.Tree
+                    ? $"信号の柱は、3つ目の黄色の 0.5 秒あとに緑。そのリズムに合わせて {releaseKey} を離す（離してから動き出すまで約 0.3 秒ある）"
+                    : $"振り下ろしは待つ長さが毎回ちがうので、腕が下がり始めるのを見てから {releaseKey} を離す";
+                advice.Add($"フライング: 合図より {Mathf.Max(0f, -run.startTime):0.000}秒 早く動いた。{how}");
                 return advice;
             }
             if (run.foul == DragFoul.CrossedCenter)

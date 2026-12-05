@@ -183,7 +183,7 @@ namespace Mocer.Tests
             Assert.GreaterOrEqual(review.ManualUpshifts, 3, "400m までに 3 回以上上げる");
             Assert.AreEqual(0, review.EarlyShifts, "早すぎたシフトは無い");
             Assert.AreEqual(0, review.LateShifts, "遅れたシフトは無い");
-            Assert.AreEqual(6000f, review.rpmAtGo, 300f, "走り屋の AI は 6000rpm で待つ");
+            Assert.AreEqual(6000f, review.launchRpm, 300f, "走り屋の AI は 6000rpm で待つ");
             Assert.IsEmpty(review.Advice("E", "M", "左Shift"), "上手い走りには、直すところが無い");
 
             GameProfile.Reload();
@@ -519,6 +519,33 @@ namespace Mocer.Tests
             Assert.AreEqual(DragFoul.None, race.PlayerRun.foul, "フライングにならない");
             Assert.IsFalse(activeAfter, "走り出したら外れる");
             Assert.That(race.PlayerRun.sixtyFootTime, Is.InRange(1.5f, 3.5f), "ふつうに発進できる");
+        }
+
+        [UnityTest]
+        [Timeout(600000)]
+        public IEnumerator 合図の少し前に離しても反則にならず_振り返りの発進の回転は離す直前の回転()
+        {
+            GameProfile.Current.tuning.launchRpm = 4500f;
+            var s = new Setup();
+            yield return Prepare(s, playerLevel: 1, rivalLevel: 1);
+            // 信号の柱のリズムを読んで、緑の 0.15 秒前にサイドブレーキを離す（車が 0.3m 動くまでに約 0.3 秒かかる）
+            s.manual = (r, car) =>
+            {
+                if (r.State == DragRace.Phase.Signal)
+                    return r.SinceGo < -0.15f ? new DriverCommand { handbrake = 1f, throttle = 1f } : new DriverCommand { throttle = 1f };
+                if (r.State == DragRace.Phase.Running && !r.PlayerRun.finished) return new DriverCommand { throttle = 1f };
+                return DriverCommand.Stop(car.ForwardSpeed);
+            };
+            DragRace race = s.race;
+            // 発進の回転は動き出す前に決まるので、60ft まで走れば確かめられる（ハンドルを切らないので、400m は走らせない）
+            RunUntil(s, () => race.PlayerRun.sixtyFootTime > 0f || race.State == DragRace.Phase.HeatResult, 20f);
+            DragReview review = race.PlayerReview;
+            Debug.Log($"[SCENARIO] ゼロヨン 合図の 0.15 秒前に離す（ローンチ 4500rpm）: 反応 {race.PlayerRun.startTime:0.000}秒 "
+                      + $"振り返りの発進の回転 {review.launchRpm:0}rpm ローンチ {review.launchControlUsed} 60ft {race.PlayerRun.sixtyFootTime:0.000}秒");
+            Assert.AreEqual(DragFoul.None, race.PlayerRun.foul, "合図の少し前に離しても、動き出すのが合図のあとならフライングではない");
+            Assert.That(race.PlayerRun.startTime, Is.InRange(0f, 0.4f), "反応が速い");
+            Assert.IsTrue(review.launchControlUsed, "離す直前にはローンチが効いていた");
+            Assert.AreEqual(4500f, review.launchRpm, 250f, "発進の回転は、離す直前の回転（合図の瞬間の、下がり始めた回転ではない）");
         }
 
         [UnityTest]

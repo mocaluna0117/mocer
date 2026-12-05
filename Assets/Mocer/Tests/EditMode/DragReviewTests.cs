@@ -60,7 +60,7 @@ namespace Mocer.Tests
 
             /// <summary>回転 rpm で待ち、合図の 0.1 秒あとまで止まっている（合図の瞬間の回転が rpm になる）。</summary>
             public void Wait(float rpm, bool launchControl)
-                => Feed(1.1f, t => new DragSample { moving = false, engineRpm = rpm, launchControl = launchControl });
+                => Feed(1.1f, t => new DragSample { moving = false, engineRpm = rpm, launchControl = launchControl, clutchCut = true });
 
             public DragRun Run(float reaction, float sixty, float et)
                 => new DragRun { started = true, startTime = reaction, sixtyFootTime = sixty, halfTime = et * 0.66f, finished = true, finishTime = reaction + et, trapSpeedKmh = 160f, distance = DragRules.ZeroYon };
@@ -86,8 +86,8 @@ namespace Mocer.Tests
             r.Finish(f.Run(0.5f, 2.2f, 14.0f), null);
 
             Assert.IsTrue(r.reachedGo && r.manual);
-            Assert.AreEqual(6500f, r.rpmAtGo, 1f, "合図の瞬間の回転");
-            Assert.IsTrue(r.launchControlAtGo);
+            Assert.AreEqual(6500f, r.launchRpm, 1f, "クラッチをつなぐ直前の回転");
+            Assert.IsTrue(r.launchControlUsed);
             Assert.AreEqual(3, r.ManualUpshifts, "MT で 3 回上げた");
             Assert.AreEqual(1, r.EarlyShifts, "2→3 速が早すぎ");
             Assert.AreEqual(2, r.LateShifts, "1→2 速の遅れと、4 速のまま終わった遅れ");
@@ -165,7 +165,8 @@ namespace Mocer.Tests
             Assert.IsTrue(jump.review.HasContent);
             List<string> a = jump.review.Advice("E", "M", "左Shift");
             Assert.AreEqual(1, a.Count);
-            StringAssert.Contains("フライング: 合図より 0.080秒 早く動いた。緑が点くまで 左Shift を離さない", a[0]);
+            StringAssert.Contains("フライング: 合図より 0.080秒 早く動いた。", a[0]);
+            StringAssert.Contains("3つ目の黄色の 0.5 秒あとに緑。そのリズムに合わせて 左Shift を離す", a[0]);
             Assert.IsEmpty(jump.review.FactLines(), "フライングは数字を出さない");
 
             // 良い走り: 緑になってすぐ上げた
@@ -202,6 +203,28 @@ namespace Mocer.Tests
             Assert.IsFalse(early.review.HasContent);
             Assert.IsEmpty(early.review.FactLines());
             Assert.IsEmpty(early.review.Advice("E", "M", "左Shift"));
+        }
+
+        [Test]
+        public void 合図の少し前に離しても_発進の回転は離す直前の回転になる()
+        {
+            // 4500rpm（ローンチ）で待ち、合図の 0.2 秒前にサイドブレーキを離す（車が動き出すまで約 0.3 秒かかるので反則ではない）
+            var f = new Feeder();
+            f.Feed(0.8f, t => new DragSample { moving = false, engineRpm = 4500f, launchControl = true, clutchCut = true });
+            // 離したあと: クラッチがつながり、ローンチは外れ、回転は下がっていく
+            f.Feed(0.3f, t => new DragSample { moving = false, engineRpm = 4500f - 2000f * t, launchControl = false, clutchCut = false });
+            Assert.IsTrue(f.review.reachedGo, "ここで合図を過ぎている");
+            f.Drive(1f, 2000f, 5000f);
+            DragReview r = f.review;
+            r.Finish(f.Run(0.12f, 2.2f, 14f), null);
+            Assert.AreEqual(4500f, r.launchRpm, 1f, "離す直前の回転（合図の瞬間の、下がり始めた回転ではない）");
+            Assert.IsTrue(r.launchControlUsed, "離す直前にはローンチが効いていた");
+            StringAssert.Contains("発進 4,500rpm（ローンチ）", string.Join("\n", r.FactLines()));
+
+            // クラッチを切らずに待っていたら、合図の瞬間の回転
+            var noCut = new Feeder();
+            noCut.Feed(1.1f, t => new DragSample { moving = false, engineRpm = 1500f });
+            Assert.AreEqual(1500f, noCut.review.launchRpm, 1f);
         }
 
         [Test]

@@ -544,6 +544,7 @@ namespace Mocer.Race
                 speedKmh = player.SpeedKmh,
                 throttle = player.command.throttle,
                 launchControl = pt.LaunchControlActive,
+                clutchCut = pt.ClutchEngagement < 0.5f,
                 tcs = player.aids.tcs
             };
             playerReview.Sample(sample, dt);
