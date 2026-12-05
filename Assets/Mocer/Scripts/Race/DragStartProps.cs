@@ -6,7 +6,8 @@ namespace Mocer.Race
     /// ゼロヨンのスタートの合図を、コースの上に置いた物で見せる（2026-12-03、ユーザーの希望）。
     ///  ・信号の柱（クリスマスツリー）: 2 つの車線の間に立つ柱。車線ごとに、上から
     ///    「並ぶ準備（プリステージ）」「並んだ（ステージ）」の小さなランプ 2 つ、黄色 3 つ、緑、赤（フライング）が縦に並ぶ
-    ///  ・振り下ろす人（スターター）: 車線の間に立ち、両手に光る棒を持って、上に構えてから一気に振り下ろす
+    ///  ・振り下ろす人（スターター）: 車線の間に立ち、両手に光る棒を持って、上に構えてから一気に振り下ろす。
+    ///    服の違う人の候補をシーンに置いておき、コースに入るたびにランダムに 1 人だけ出す（2026-12-06 から）
     /// 形はシーンを作るエディタスクリプト（DragPropsBuilder）が作り、ここは見た目を毎フレーム切り替えるだけ。
     /// 時間は勝負の判定と同じ DragRace の時計（SignalClock）で動かすので、見た目と判定がずれない。
     /// 当たり判定はない（車がぶつかって止まることはない。センターラインを越えた時点で負けになる）。
@@ -27,7 +28,31 @@ namespace Mocer.Race
         [Tooltip("手に持った光る棒")]
         public Renderer[] sticks;
 
-        [Header("振り下ろす人（人の 3D モデルの骨。2026-12-05 から）")]
+        /// <summary>
+        /// 振り下ろす人の候補 1 人分（2026-12-06 から。ユーザーの希望「バリエーションを出す感じでランダムに」）。
+        /// 服の違う人を何人かシーンに置いておき、コースに入るたびに 1 人だけ出す。
+        /// 「[System.Serializable]」を付けると、Unity がこのまとまりをシーンに保存できる。
+        /// </summary>
+        [System.Serializable]
+        public class Starter
+        {
+            [Tooltip("この人のモデル（選ばれた人だけ出す）")]
+            public GameObject model;
+            public Transform leftClavicle, rightClavicle, leftUpperArm, rightUpperArm, leftForearm, rightForearm, leftHand, rightHand, spine;
+            [Tooltip("骨の元の姿勢（並びは下の restPose と同じ）")]
+            public Quaternion[] restPose;
+            [Tooltip("この人の手に持たせた光る棒")]
+            public Renderer[] sticks;
+        }
+
+        [Header("振り下ろす人の候補（2026-12-06 から）")]
+        [Tooltip("コースに入るたびに、ここからランダムに 1 人選ぶ（空なら、下の骨をそのまま使う）")]
+        public Starter[] starters;
+
+        /// <summary>いま出している候補の番号（候補が無い古いシーンでは -1）。</summary>
+        public int StarterIndex { get; private set; } = -1;
+
+        [Header("振り下ろす人（いま動かしている人の骨。候補から選ぶと、ここに入る）")]
         [Tooltip("左右の鎖骨（腕を高く上げるとき、肩も少し上がる）")]
         public Transform leftClavicle, rightClavicle;
         [Tooltip("左右の上腕（肩から肘）。ここを回して腕を上げ下げする")]
@@ -97,12 +122,48 @@ namespace Mocer.Race
         /// <summary>動かす骨の並び（restPose と同じ順）。</summary>
         Transform[] PoseBones => new[] { leftClavicle, rightClavicle, leftUpperArm, rightUpperArm, leftForearm, rightForearm, spine };
 
-        /// <summary>いまの骨の向きを「元の姿勢」として保存する（シーンを作るエディタスクリプトが、腕を動かす前に呼ぶ）。</summary>
+        /// <summary>
+        /// いまの骨の向きを「元の姿勢」として保存する（シーンを作るエディタスクリプトが、腕を動かす前に呼ぶ）。
+        /// 候補から選んでいるときは、その候補の方にも保存する。
+        /// </summary>
         public void CaptureRestPose()
         {
             Transform[] bones = PoseBones;
             restPose = new Quaternion[bones.Length];
             for (int i = 0; i < bones.Length; i++) restPose[i] = bones[i] != null ? bones[i].localRotation : Quaternion.identity;
+            if (starters != null && StarterIndex >= 0 && StarterIndex < starters.Length) starters[StarterIndex].restPose = restPose;
+        }
+
+        void Awake()
+        {
+            // コースに入るたびに、候補から 1 人をランダムに選ぶ。
+            // Unity の乱数（UnityEngine.Random）は、ほかの所が決まった順で使っていることがあるので、別の乱数（System.Random）を使う
+            if (starters != null && starters.Length > 0)
+                UseStarter(new System.Random().Next(starters.Length));
+        }
+
+        /// <summary>
+        /// 候補の index 番目の人を出し、ほかの人を隠す。動かす骨・光る棒も、その人のものに切り替える
+        /// （シーンを作るエディタスクリプトや、テストからも呼ぶ）。
+        /// </summary>
+        public void UseStarter(int index)
+        {
+            if (starters == null || index < 0 || index >= starters.Length) return;
+            for (int i = 0; i < starters.Length; i++)
+                if (starters[i].model != null) starters[i].model.SetActive(i == index);
+            Starter s = starters[index];
+            leftClavicle = s.leftClavicle;
+            rightClavicle = s.rightClavicle;
+            leftUpperArm = s.leftUpperArm;
+            rightUpperArm = s.rightUpperArm;
+            leftForearm = s.leftForearm;
+            rightForearm = s.rightForearm;
+            leftHand = s.leftHand;
+            rightHand = s.rightHand;
+            spine = s.spine;
+            restPose = s.restPose;
+            sticks = s.sticks;
+            StarterIndex = index;
         }
 
         void LateUpdate() => Refresh();

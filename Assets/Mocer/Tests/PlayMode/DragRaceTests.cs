@@ -343,6 +343,21 @@ namespace Mocer.Tests
             Assert.IsNotNull(props, "シーンに合図の物（信号の柱・振り下ろす人）がある（無ければ、すべてのシーンを作り直す）");
             Assert.AreEqual(0, props.GetComponentsInChildren<Collider>(true).Length, "当たり判定はない");
             var log = new StringBuilder("[SCENARIO] ゼロヨンの合図の物:");
+            // 振り下ろす人の候補（2026-12-06 から。古いシーンには無い）: コースに入ったときに 1 人だけ選ばれている
+            int starterCount = props.starters != null ? props.starters.Length : 0;
+            if (starterCount > 0)
+            {
+                Assert.That(props.StarterIndex, Is.InRange(0, starterCount - 1), "コースに入ったときに、候補から 1 人選んでいる");
+                int shown = 0;
+                foreach (DragStartProps.Starter st in props.starters)
+                {
+                    Assert.IsNotNull(st.model, "候補のモデルがある");
+                    Assert.AreEqual(2, st.sticks.Length, "候補ごとに、両手に光る棒を持っている");
+                    if (st.model.activeSelf) shown++;
+                }
+                Assert.AreEqual(1, shown, "出しているのは 1 人だけ");
+                log.Append($"\n   振り下ろす人の候補 {starterCount} 人。コースに入ったときに選ばれたのは {props.StarterIndex} 番");
+            }
 
             foreach (DragSignalKind kind in new[] { DragSignalKind.Tree, DragSignalKind.Flagger })
             {
@@ -356,6 +371,14 @@ namespace Mocer.Tests
                     if (s.race.State != DragRace.Phase.Staging)
                         RunUntil(s, () => s.race.State == DragRace.Phase.Staging, 60f);
                     string lane = s.race.PlayerOnLeft ? "left" : "right";
+                    // 振り下ろす人は、本ごとに別の候補にして、どの人も腕が動くことを確かめる
+                    if (!tree && starterCount > 0)
+                    {
+                        props.UseStarter(heat % starterCount);
+                        Assert.AreEqual(heat % starterCount, props.StarterIndex);
+                        Assert.IsTrue(props.starters[props.StarterIndex].model.activeSelf, "選んだ人を出している");
+                        lane += $"_starter{props.StarterIndex}";
+                    }
                     props.Refresh();
                     Assert.AreEqual(tree, props.tree.activeSelf, "信号の柱は、柱の合図のときだけ出す");
                     Assert.AreEqual(!tree, props.flagger.activeSelf, "振り下ろす人は、振り下ろしの合図のときだけ出す");

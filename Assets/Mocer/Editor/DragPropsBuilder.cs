@@ -12,8 +12,9 @@ namespace Mocer.EditorTools
     ///  ・振り下ろす人（スターター）: 車線の間、スタートラインの少し先に、運転席の方を向いて立つ。両手に光る棒を持つ
     /// 信号の柱と光る棒は Unity の基本の形（箱・円柱）の組み合わせ。当たり判定はない。
     /// 振り下ろす人は、2026-12-05 から Microsoft Rocketbox の人の 3D モデル（MIT ライセンス。ユーザーの希望
-    /// 「のっぺらぼうではなく、リアル感のある女性」）。ユーザーが Rocketbox で OK（「女性のモデルはそれでいいと思います」）、
-    /// 服は Claude が Female_Adult_05 を選んだ（同じ骨組みの Pilot_Female_01 にも替えられる）。
+    /// 「のっぺらぼうではなく、リアル感のある女性」）。ユーザーが Rocketbox で OK（「女性のモデルはそれでいいと思います」）。
+    /// 2026-12-06 から、服の違う 2 人（Female_Adult_05・Pilot_Female_01）を置き、コースに入るたびにランダムに 1 人出す
+    /// （ユーザーの希望「バリエーションを出す感じでランダムに」）。
     /// 見た目の切り替え（ランプ・腕）は、走っている間に DragStartProps がする。
     /// </summary>
     public static class DragPropsBuilder
@@ -118,9 +119,19 @@ namespace Mocer.EditorTools
         // 振り下ろす人（Microsoft Rocketbox の人の 3D モデル。MIT ライセンス、2026-12-05 から）
         // =====================================================================================
 
-        /// <summary>人の 3D モデルのフォルダ（取り込みの設定は RocketboxImport）。</summary>
-        public const string StarterFolder = RocketboxImport.Folder + "Female_Adult_05";
-        public const string StarterModel = StarterFolder + "/Female_Adult_05.fbx";
+        /// <summary>
+        /// 振り下ろす人の候補（Rocketbox のモデルのフォルダ名と、作る材料の名前の頭）。
+        /// コースに入るたびに、DragStartProps がこの中からランダムに 1 人出す（2026-12-06、ユーザーの希望「バリエーションを出す感じでランダムに」）。
+        /// 骨組みはどのモデルも同じ（3ds Max の Biped）なので、増やすときはモデルをフォルダごと入れて、ここに 1 行足す。
+        /// </summary>
+        public static readonly (string model, string material)[] Starters =
+        {
+            ("Female_Adult_05", "Starter"),      // ピンクのジャケットとジーンズ（材料の名前は、前からの StarterBody などのまま）
+            ("Pilot_Female_01", "StarterPilot"), // 白いシャツと黒いズボン、つばのある帽子
+        };
+
+        /// <summary>候補のモデルのファイル（取り込みの設定は RocketboxImport）。</summary>
+        public static string StarterModel(int i) => $"{RocketboxImport.Folder}{Starters[i].model}/{Starters[i].model}.fbx";
 
         static void BuildFlagger(Transform parent, TrackPath path, TrackDefinition def, DragStartProps props)
         {
@@ -131,37 +142,72 @@ namespace Mocer.EditorTools
             person.SetPositionAndRotation(f.position, Quaternion.LookRotation(-Flat(f.forward), Vector3.up));
             props.flagger = person.gameObject;
 
-            var model = AssetDatabase.LoadAssetAtPath<GameObject>(StarterModel);
+            // 候補を全員、同じ場所に置く（出すのは 1 人だけ）
+            var starters = new System.Collections.Generic.List<DragStartProps.Starter>();
+            for (int i = 0; i < Starters.Length; i++)
+            {
+                DragStartProps.Starter s = BuildStarter(person, i);
+                if (s != null) starters.Add(s);
+            }
+            props.starters = starters.ToArray();
+
+            for (int i = 0; i < props.starters.Length; i++)
+            {
+                props.UseStarter(i);
+                // 腕を動かす前に、元の姿勢を保存する（このあと指を曲げ、腕を下ろした形にするので、その前に）
+                props.CaptureRestPose();
+                // 手を握って、光る棒（長さ 44cm）を持たせる。棒は手の骨の子にするので、腕と一緒に動く
+                Transform bones = props.starters[i].model.transform;
+                props.starters[i].sticks = new[]
+                {
+                    Stick(MakeFist(bones, props.leftHand, true), "StickLeft", props),
+                    Stick(MakeFist(bones, props.rightHand, false), "StickRight", props),
+                };
+                props.UseStarter(i); // 光る棒を、いま動かしている人の棒にする
+                // シーンには、並んでいるときの姿勢（腕を下ろした形）で保存する（エディタでシーンを開いたときも自然に見えるように）。
+                // 作っている間は合図がまだ無く、Refresh では腕が動かないため、ここで決める
+                props.Pose(DragStartProps.ArmDown, -1f);
+            }
+            // シーンには 1 人目を出した形で保存する（走るときは、コースに入ったときにランダムに選び直す）
+            props.UseStarter(0);
+        }
+
+        /// <summary>候補の i 番目の人を置き、材料を付け、動かす骨を探す（光る棒は、元の姿勢を保存したあとで持たせる）。</summary>
+        static DragStartProps.Starter BuildStarter(Transform person, int index)
+        {
+            string modelPath = StarterModel(index);
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
             if (model == null)
             {
-                Debug.LogError($"[MOCER] 振り下ろす人のモデルが見つかりません: {StarterModel}");
-                return;
+                Debug.LogError($"[MOCER] 振り下ろす人のモデルが見つかりません: {modelPath}");
+                return null;
             }
             // モデルは「プレハブのインスタンス」として置く（シーンには元のファイルへの参照と、材料の置き換えだけが入る）
             var human = (GameObject)PrefabUtility.InstantiatePrefab(model);
-            human.name = "Starter";
+            human.name = $"Starter_{Starters[index].model}";
             human.transform.SetParent(person, false);
             human.transform.localPosition = Vector3.zero;
             human.transform.localRotation = Quaternion.identity;
             // Unity の動きのしくみ（Animator）が付いていたら止める（腕は DragStartProps が動かす）
             foreach (Animator animator in human.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
 
-            // 材料: モデルの中の材料の名前（f005_body・f005_head・f005_opacity）で、自分で作った材料に置き換える
-            Material body = Textured("StarterBody", "f005_body_color.jpg", "f005_body_normal.png", 0.22f, false);
-            Material head = Textured("StarterHead", "f005_head_color.jpg", "f005_head_normal.png", 0.25f, false);
-            Material hair = Textured("StarterHair", "f005_opacity_color.png", null, 0.12f, true);
+            // 材料: モデルの中の材料の名前（例: f005_body・f005_head・f005_opacity・f168_hat）で、自分で作った材料に置き換える
             if (human.GetComponentInChildren<SkinnedMeshRenderer>(true) == null)
                 Debug.LogError("[MOCER] 振り下ろす人のモデルに、骨で曲がる体（SkinnedMeshRenderer）がありません。取り込みの設定（RocketboxImport）を確かめる");
+            string folder = $"{RocketboxImport.Folder}{Starters[index].model}";
+            var made = new System.Collections.Generic.Dictionary<string, Material>();
             foreach (Renderer skin in human.GetComponentsInChildren<Renderer>(true))
             {
                 Material[] slots = skin.sharedMaterials;
                 for (int i = 0; i < slots.Length; i++)
                 {
                     string n = slots[i] != null ? slots[i].name : "";
-                    if (n.EndsWith("_body")) slots[i] = body;
-                    else if (n.EndsWith("_head")) slots[i] = head;
-                    else if (n.EndsWith("_opacity")) slots[i] = hair;
-                    else Debug.LogWarning($"[MOCER] 振り下ろす人の、知らない材料の名前: {n}");
+                    if (!made.TryGetValue(n, out Material m))
+                    {
+                        m = PartMaterial(folder, Starters[index].material, n);
+                        made[n] = m;
+                    }
+                    if (m != null) slots[i] = m;
                 }
                 skin.sharedMaterials = slots;
                 // 腕を上げると、モデルを作ったときの大きさの箱からはみ出す。はみ出しても消えないように、毎回大きさを測り直す
@@ -170,27 +216,46 @@ namespace Mocer.EditorTools
 
             // 動かす骨（3ds Max の「Biped」という骨組みの名前）
             Transform bones = human.transform;
-            props.leftClavicle = Bone(bones, "Bip01 L Clavicle");
-            props.rightClavicle = Bone(bones, "Bip01 R Clavicle");
-            props.leftUpperArm = Bone(bones, "Bip01 L UpperArm");
-            props.rightUpperArm = Bone(bones, "Bip01 R UpperArm");
-            props.leftForearm = Bone(bones, "Bip01 L Forearm");
-            props.rightForearm = Bone(bones, "Bip01 R Forearm");
-            props.leftHand = Bone(bones, "Bip01 L Hand");
-            props.rightHand = Bone(bones, "Bip01 R Hand");
-            props.spine = Bone(bones, "Bip01 Spine1");
-            // 腕を動かす前に、元の姿勢を保存する（このあと指を曲げ、腕を下ろした形にするので、その前に）
-            props.CaptureRestPose();
-
-            // 手を握って、光る棒（長さ 44cm）を持たせる。棒は手の骨の子にするので、腕と一緒に動く
-            props.sticks = new[]
+            return new DragStartProps.Starter
             {
-                Stick(MakeFist(bones, props.leftHand, true), "StickLeft", props),
-                Stick(MakeFist(bones, props.rightHand, false), "StickRight", props),
+                model = human,
+                leftClavicle = Bone(bones, "Bip01 L Clavicle"),
+                rightClavicle = Bone(bones, "Bip01 R Clavicle"),
+                leftUpperArm = Bone(bones, "Bip01 L UpperArm"),
+                rightUpperArm = Bone(bones, "Bip01 R UpperArm"),
+                leftForearm = Bone(bones, "Bip01 L Forearm"),
+                rightForearm = Bone(bones, "Bip01 R Forearm"),
+                leftHand = Bone(bones, "Bip01 L Hand"),
+                rightHand = Bone(bones, "Bip01 R Hand"),
+                spine = Bone(bones, "Bip01 Spine1"),
             };
-            // シーンには、並んでいるときの姿勢（腕を下ろした形）で保存する（エディタでシーンを開いたときも自然に見えるように）。
-            // 作っている間は合図がまだ無く、Refresh では腕が動かないため、ここで決める
-            props.Pose(DragStartProps.ArmDown, -1f);
+        }
+
+        /// <summary>
+        /// モデルの中の材料の名前（「f005_body」のように「番号_部分」）から、その部分の材料を作る。
+        /// 画像のファイルの名前は Rocketbox の決まり（番号_部分_color / 番号_部分_normal）。
+        /// 部分: body（体と服）・head（顔）・hat（帽子）・opacity（髪とまつ毛。すき間のある画像）
+        /// </summary>
+        static Material PartMaterial(string folder, string prefix, string slotName)
+        {
+            int cut = slotName.LastIndexOf('_');
+            if (cut <= 0)
+            {
+                Debug.LogWarning($"[MOCER] 振り下ろす人の、知らない材料の名前: {slotName}");
+                return null;
+            }
+            string id = slotName.Substring(0, cut);    // 例: f005
+            string part = slotName.Substring(cut + 1); // 例: body
+            switch (part)
+            {
+                case "body": return Textured($"{prefix}Body", folder, $"{id}_body_color.jpg", $"{id}_body_normal.png", 0.22f, false);
+                case "head": return Textured($"{prefix}Head", folder, $"{id}_head_color.jpg", $"{id}_head_normal.png", 0.25f, false);
+                case "hat": return Textured($"{prefix}Hat", folder, $"{id}_hat_color.jpg", $"{id}_hat_normal.png", 0.3f, false);
+                case "opacity": return Textured($"{prefix}Hair", folder, $"{id}_opacity_color.png", null, 0.12f, true);
+                default:
+                    Debug.LogWarning($"[MOCER] 振り下ろす人の、知らない材料の名前: {slotName}");
+                    return null;
+            }
         }
 
         /// <summary>棒を手から先へ傾ける角度 [度]（親指の側へ。握った棒は、手の向きより少し親指の側に出る）。</summary>
@@ -271,17 +336,17 @@ namespace Mocer.EditorTools
         /// 画像を貼った材料（人の 3D モデル用）。
         /// cutout = true は髪とまつ毛: 画像の透明なところを切り抜き（アルファクリップ）、薄い板の裏からも見えるよう両面を描く。
         /// </summary>
-        static Material Textured(string name, string baseFile, string normalFile, float smoothness, bool cutout)
+        static Material Textured(string name, string folder, string baseFile, string normalFile, float smoothness, bool cutout)
         {
             Material material = Solid(name, Color.white, smoothness);
-            var baseMap = AssetDatabase.LoadAssetAtPath<Texture2D>($"{StarterFolder}/{baseFile}");
-            if (baseMap == null) Debug.LogError($"[MOCER] 画像が見つかりません: {StarterFolder}/{baseFile}");
+            var baseMap = AssetDatabase.LoadAssetAtPath<Texture2D>($"{folder}/{baseFile}");
+            if (baseMap == null) Debug.LogError($"[MOCER] 画像が見つかりません: {folder}/{baseFile}");
             material.SetTexture("_BaseMap", baseMap);
             material.SetTexture("_MainTex", baseMap);
             material.SetFloat("_Metallic", 0f);
 
             // 法線マップ（表面の細かいでこぼこ）
-            Texture2D normal = normalFile != null ? AssetDatabase.LoadAssetAtPath<Texture2D>($"{StarterFolder}/{normalFile}") : null;
+            Texture2D normal = normalFile != null ? AssetDatabase.LoadAssetAtPath<Texture2D>($"{folder}/{normalFile}") : null;
             material.SetTexture("_BumpMap", normal);
             material.SetFloat("_BumpScale", 1f);
             if (normal != null) material.EnableKeyword("_NORMALMAP");
