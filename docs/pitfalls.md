@@ -17,6 +17,11 @@
 - **色見本の画像（1 枚の画像から点で色を取る）には、ミップマップ（遠くで使う縮小版の画像）を作らない。** 縮小版では隣の色と混ざり、遠くの観客席や看板の色がにごった（`CircuitSceneryBuilder.NoMipmaps`）
 - **材料ごとに 1 つにまとめたメッシュの外側の箱（bounds）は、ばらばらの物を全部囲む。** ブレーキの目安の看板をまとめたら、箱がコース全体を囲み、「壁の内側に入っていないか」のテストが必ず落ちた。テストで位置を確かめる物は、物ごとに分ける
 - **テストを2つの複製で同時に流すと**、Unity のビルドの道具が「bee_backend: Failed to open file "" for structured logging」で失敗し、「Scripts have compiler errors」と出ることがある（コードの間違いではない）。複製の `Library/Bee` と `Library/ScriptAssemblies` を消して流し直すと通る
+- **骨組み付きの人のモデル（Rocketbox）を取り込むときの 3 つ（2026-12-05）**
+  - 取り込みの「Animation Type」を **None にすると、骨で体を曲げるしくみ（SkinnedMeshRenderer）が消えて、ただのメッシュ（MeshRenderer）になる**。骨は回るのに体は元の形のまま、光る棒だけが上がった。動きを取り込まないときも「Generic」にして、`importAnimation = false`・`avatarSetup = NoAvatar` にする
+  - **`.meta` を GUID だけの短い形で作ると、JPEG・PNG が「キューブマップ」（空の景色用の 6 面の画像）として取り込まれた**（`textureShape: 2`）。材料に貼れず、真っ黒になった。取り込みの設定（`RocketboxImport`）で `textureShape = Texture2D` をはっきり決める。取り込みの設定を変えたら `GetVersion()` の数を増やすと、Unity が取り込み直す
+  - **指を握る向きを、手のひらと逆に回していた**（指が反り返った）。握ると指先は「手のひらが向いている側」へ動く。手のひらの向きは、手の近くの頂点の向き（法線）を出して確かめた。骨のローカルの軸はモデルの作り方しだいなので、世界の向きで計算し、近くから撮って確かめる
+  - エディタのスクリプトから撮るとき（再生していないとき）も、骨を回せば体は曲がって写る（`SkinnedMeshRenderer.forceMatrixRecalculationPerRender` を使った）
 
 ## ゲームの仕組みのハマりどころ
 

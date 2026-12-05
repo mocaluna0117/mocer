@@ -10,8 +10,9 @@ namespace Mocer.EditorTools
     ///  ・信号の柱（クリスマスツリー）: 2 つの車線の間、スタートラインの少し先に立てる。本物のドラッグレースの柱を手本にした、
     ///    黒い箱に、車線ごとのランプが縦に並ぶ形（ランプには日よけのひさしと、金属の縁）
     ///  ・振り下ろす人（スターター）: 車線の間、スタートラインの少し先に、運転席の方を向いて立つ。両手に光る棒を持つ
-    /// どちらも Unity の基本の形（箱・円柱・球・カプセル）の組み合わせで、当たり判定はない。
-    /// 振り下ろす人は仮の姿（人の 3D モデルは、車の見た目と一緒にユーザーと選ぶ）。
+    /// 信号の柱と光る棒は Unity の基本の形（箱・円柱）の組み合わせ。当たり判定はない。
+    /// 振り下ろす人は、2026-12-05 から Microsoft Rocketbox の人の 3D モデル（MIT ライセンス。ユーザーの希望
+    /// 「のっぺらぼうではなく、リアル感のある女性」）。ユーザーが「女性のモデルはそれでいい」と選んだ。
     /// 見た目の切り替え（ランプ・腕）は、走っている間に DragStartProps がする。
     /// </summary>
     public static class DragPropsBuilder
@@ -113,65 +114,195 @@ namespace Mocer.EditorTools
         }
 
         // =====================================================================================
-        // 振り下ろす人（仮の姿）
+        // 振り下ろす人（Microsoft Rocketbox の人の 3D モデル。MIT ライセンス、2026-12-05 から）
         // =====================================================================================
+
+        /// <summary>人の 3D モデルのフォルダ（取り込みの設定は RocketboxImport）。</summary>
+        public const string StarterFolder = RocketboxImport.Folder + "Female_Adult_05";
+        public const string StarterModel = StarterFolder + "/Female_Adult_05.fbx";
 
         static void BuildFlagger(Transform parent, TrackPath path, TrackDefinition def, DragStartProps props)
         {
-            Material skin = Solid("FlaggerSkin", new Color(0.93f, 0.76f, 0.64f), 0.3f);
-            Material hair = Solid("FlaggerHair", new Color(0.13f, 0.08f, 0.06f), 0.55f);
-            Material jacket = Solid("FlaggerJacket", new Color(0.72f, 0.09f, 0.12f), 0.35f);
-            Material shirt = Solid("FlaggerShirt", new Color(0.95f, 0.95f, 0.94f), 0.2f);
-            Material pants = Solid("FlaggerPants", new Color(0.07f, 0.07f, 0.09f), 0.25f);
-            Material shoes = Solid("FlaggerShoes", new Color(0.92f, 0.92f, 0.92f), 0.3f);
-
             TrackFrame f = path.Evaluate(def.startDistance + FlaggerAhead);
-            // 運転席の方（スタートラインに並んだ車）を向いて立つ
+            // 運転席の方（スタートラインに並んだ車）を向いて立つ。モデルは、ローカルの +Z（前）を向いて作られている
             var person = new GameObject("Flagger").transform;
             person.SetParent(parent, false);
             person.SetPositionAndRotation(f.position, Quaternion.LookRotation(-Flat(f.forward), Vector3.up));
             props.flagger = person.gameObject;
 
-            // 足（動かない）。身長は約 1.65m
-            foreach (float s in new[] { -1f, 1f })
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(StarterModel);
+            if (model == null)
             {
-                Part(person, PrimitiveType.Capsule, "Leg", new Vector3(s * 0.09f, 0.47f, 0f), new Vector3(0.13f, 0.42f, 0.13f), pants);
-                Part(person, PrimitiveType.Cube, "Shoe", new Vector3(s * 0.09f, 0.045f, 0.04f), new Vector3(0.11f, 0.09f, 0.25f), shoes);
+                Debug.LogError($"[MOCER] 振り下ろす人のモデルが見つかりません: {StarterModel}");
+                return;
+            }
+            // モデルは「プレハブのインスタンス」として置く（シーンには元のファイルへの参照と、材料の置き換えだけが入る）
+            var human = (GameObject)PrefabUtility.InstantiatePrefab(model);
+            human.name = "Starter";
+            human.transform.SetParent(person, false);
+            human.transform.localPosition = Vector3.zero;
+            human.transform.localRotation = Quaternion.identity;
+            // Unity の動きのしくみ（Animator）が付いていたら止める（腕は DragStartProps が動かす）
+            foreach (Animator animator in human.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
+
+            // 材料: モデルの中の材料の名前（f005_body・f005_head・f005_opacity）で、自分で作った材料に置き換える
+            Material body = Textured("StarterBody", "f005_body_color.jpg", "f005_body_normal.png", 0.22f, false);
+            Material head = Textured("StarterHead", "f005_head_color.jpg", "f005_head_normal.png", 0.25f, false);
+            Material hair = Textured("StarterHair", "f005_opacity_color.png", null, 0.12f, true);
+            if (human.GetComponentInChildren<SkinnedMeshRenderer>(true) == null)
+                Debug.LogError("[MOCER] 振り下ろす人のモデルに、骨で曲がる体（SkinnedMeshRenderer）がありません。取り込みの設定（RocketboxImport）を確かめる");
+            foreach (Renderer skin in human.GetComponentsInChildren<Renderer>(true))
+            {
+                Material[] slots = skin.sharedMaterials;
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    string n = slots[i] != null ? slots[i].name : "";
+                    if (n.EndsWith("_body")) slots[i] = body;
+                    else if (n.EndsWith("_head")) slots[i] = head;
+                    else if (n.EndsWith("_opacity")) slots[i] = hair;
+                    else Debug.LogWarning($"[MOCER] 振り下ろす人の、知らない材料の名前: {n}");
+                }
+                skin.sharedMaterials = slots;
+                // 腕を上げると、モデルを作ったときの大きさの箱からはみ出す。はみ出しても消えないように、毎回大きさを測り直す
+                if (skin is SkinnedMeshRenderer skinned) skinned.updateWhenOffscreen = true;
             }
 
-            // 体（振り下ろすときに少しかがむので、腰から上をまとめる）
-            var body = new GameObject("Body").transform;
-            body.SetParent(person, false);
-            props.body = body;
-            Part(body, PrimitiveType.Sphere, "Hips", new Vector3(0f, 0.9f, 0f), new Vector3(0.3f, 0.2f, 0.2f), pants);
-            Part(body, PrimitiveType.Capsule, "Torso", new Vector3(0f, 1.18f, 0f), new Vector3(0.32f, 0.3f, 0.2f), jacket);
-            Part(body, PrimitiveType.Cube, "Shirt", new Vector3(0f, 1.2f, 0.092f), new Vector3(0.1f, 0.36f, 0.02f), shirt);
-            Part(body, PrimitiveType.Cylinder, "Neck", new Vector3(0f, 1.5f, 0f), new Vector3(0.08f, 0.05f, 0.08f), skin);
-            Part(body, PrimitiveType.Sphere, "Head", new Vector3(0f, 1.62f, 0.01f), new Vector3(0.19f, 0.23f, 0.2f), skin);
-            // 髪: 頭の上と後ろをおおい、肩まで下ろした長い髪
-            Part(body, PrimitiveType.Sphere, "Hair", new Vector3(0f, 1.665f, -0.025f), new Vector3(0.212f, 0.205f, 0.2f), hair);
-            Part(body, PrimitiveType.Cube, "LongHair", new Vector3(0f, 1.47f, -0.075f), new Vector3(0.2f, 0.34f, 0.07f), hair);
+            // 動かす骨（3ds Max の「Biped」という骨組みの名前）
+            Transform bones = human.transform;
+            props.leftClavicle = Bone(bones, "Bip01 L Clavicle");
+            props.rightClavicle = Bone(bones, "Bip01 R Clavicle");
+            props.leftUpperArm = Bone(bones, "Bip01 L UpperArm");
+            props.rightUpperArm = Bone(bones, "Bip01 R UpperArm");
+            props.leftForearm = Bone(bones, "Bip01 L Forearm");
+            props.rightForearm = Bone(bones, "Bip01 R Forearm");
+            props.leftHand = Bone(bones, "Bip01 L Hand");
+            props.rightHand = Bone(bones, "Bip01 R Hand");
+            props.spine = Bone(bones, "Bip01 Spine1");
+            // 腕を動かす前に、元の姿勢を保存する（このあとの Refresh で腕が動くので、その前に）
+            props.CaptureRestPose();
 
-            // 腕: 肩を軸に回す。腕は、肩から真下に垂れた形で作る（回すのは DragStartProps）
-            props.leftShoulder = Arm(body, -1f, skin, jacket, props, out Renderer leftStick);
-            props.rightShoulder = Arm(body, 1f, skin, jacket, props, out Renderer rightStick);
-            props.sticks = new[] { leftStick, rightStick };
+            // 手を握って、光る棒（長さ 44cm）を持たせる。棒は手の骨の子にするので、腕と一緒に動く
+            props.sticks = new[]
+            {
+                Stick(MakeFist(bones, props.leftHand, true), "StickLeft", props),
+                Stick(MakeFist(bones, props.rightHand, false), "StickRight", props),
+            };
         }
 
-        /// <param name="side">体のローカルの X の向き（-1 / +1）</param>
-        static Transform Arm(Transform body, float side, Material skin, Material sleeve, DragStartProps props, out Renderer stick)
+        /// <summary>棒を手から先へ傾ける角度 [度]（親指の側へ。握った棒は、手の向きより少し親指の側に出る）。</summary>
+        const float StickTilt = 20f;
+
+        /// <summary>
+        /// 指を曲げて握りこぶしにし、こぶしの中に「握る所」（空の GameObject）を作って返す。
+        /// モデルの元の姿勢は手を開いているので、ここで 1 回だけ曲げる（曲げた形はシーンに保存される）。
+        /// 骨の向き（ローカルの軸）はわかりにくいので、指の付け根の位置から「手のひらの向き」を計算して、世界の向きで回す。
+        /// </summary>
+        static Transform MakeFist(Transform root, Transform hand, bool left)
         {
-            var shoulder = new GameObject(side < 0f ? "LeftShoulder" : "RightShoulder").transform;
-            shoulder.SetParent(body, false);
-            shoulder.localPosition = new Vector3(side * 0.2f, 1.42f, 0f);
-            Part(shoulder, PrimitiveType.Capsule, "UpperArm", new Vector3(0f, -0.15f, 0f), new Vector3(0.09f, 0.15f, 0.09f), sleeve);
-            Part(shoulder, PrimitiveType.Capsule, "Forearm", new Vector3(0f, -0.42f, 0f), new Vector3(0.08f, 0.14f, 0.08f), sleeve);
-            Part(shoulder, PrimitiveType.Sphere, "Hand", new Vector3(0f, -0.6f, 0f), new Vector3(0.075f, 0.075f, 0.075f), skin);
-            // 手に持った光る棒（長さ 44cm）
-            Transform s = Part(shoulder, PrimitiveType.Cylinder, "Stick", new Vector3(0f, -0.8f, 0f), new Vector3(0.045f, 0.22f, 0.045f), props.stickOff);
-            stick = s.GetComponent<MeshRenderer>();
-            stick.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            return shoulder;
+            string side = left ? "L" : "R";
+            Transform Finger(string n) => Bone(root, $"Bip01 {side} Finger{n}");
+            Transform index = Finger("1"), middle = Finger("2"), pinky = Finger("4"), thumb = Finger("0");
+            if (hand == null || index == null || middle == null || pinky == null) return hand;
+
+            Vector3 along = (middle.position - hand.position).normalized;            // 手首から指の付け根への向き
+            Vector3 across = (index.position - pinky.position).normalized;           // 小指から人さし指への向き（親指の側）
+            // 手のひらが向いている向き（手のひらの外へ）。右手と左手で、計算の向きが逆になる
+            Vector3 palm = Vector3.Cross(across, along).normalized * (left ? 1f : -1f);
+            // 指を曲げる回転の軸。握ると、指先は手のひらが向いている側へ動く
+            // （Unity の AngleAxis は、軸 = Cross(a, b) のとき a を b の側へ回す）
+            Vector3 curlAxis = Vector3.Cross(along, palm).normalized;
+
+            // 人さし指〜小指: 付け根・第 2 関節・第 1 関節（指先側）を、それぞれ曲げる
+            float[] curl = { 70f, 85f, 55f };
+            for (int k = 1; k <= 4; k++)
+            {
+                Transform segment = Finger($"{k}");
+                for (int j = 0; j < 3 && segment != null; j++)
+                {
+                    segment.rotation = Quaternion.AngleAxis(curl[j], curlAxis) * segment.rotation;
+                    segment = j < 2 ? Finger($"{k}{j + 1}") : null;
+                }
+            }
+            // 親指: 曲げた指の上にかぶせるように、手のひらの側へ寄せる
+            if (thumb != null)
+            {
+                Transform thumb1 = Finger("01"), thumb2 = Finger("02");
+                Vector3 thumbDir = thumb1 != null ? (thumb1.position - thumb.position).normalized : along;
+                Vector3 thumbAxis = Vector3.Cross(thumbDir, palm).normalized;
+                if (thumb1 != null) thumb1.rotation = Quaternion.AngleAxis(30f, thumbAxis) * thumb1.rotation;
+                if (thumb2 != null) thumb2.rotation = Quaternion.AngleAxis(35f, thumbAxis) * thumb2.rotation;
+            }
+
+            // 握る所: 手首と指の付け根の間（付け根寄り）から、手のひらの外へ少し出た所（曲げた指の内側）
+            var grip = new GameObject(left ? "StickGripLeft" : "StickGripRight").transform;
+            grip.SetParent(hand, false);
+            grip.position = Vector3.Lerp(hand.position, middle.position, 0.8f) + palm * 0.03f;
+            // 棒の向き（握る所の上（Y）の向き）: 手の向きから、親指の側へ少し傾ける
+            Vector3 stickDir = Quaternion.AngleAxis(StickTilt, Vector3.Cross(along, across)) * along;
+            grip.rotation = Quaternion.FromToRotation(Vector3.up, stickDir);
+            return grip;
+        }
+
+        /// <summary>握る所に光る棒を付ける（Unity の円柱は、高さ 2・半径 0.5。長さの向きは上（Y））。</summary>
+        static Renderer Stick(Transform grip, string name, DragStartProps props)
+        {
+            // こぶしの中から 3cm 戻った所から、先へのばす
+            Transform s = Part(grip, PrimitiveType.Cylinder, name, new Vector3(0f, DragStartProps.StickLength * 0.5f - 0.03f, 0f),
+                               new Vector3(0.045f, DragStartProps.StickLength * 0.5f, 0.045f), props.stickOff);
+            var r = s.GetComponent<MeshRenderer>();
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return r;
+        }
+
+        /// <summary>名前で骨を探す（見つからなければ知らせる）。</summary>
+        static Transform Bone(Transform root, string name)
+        {
+            foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
+                if (t.name == name) return t;
+            Debug.LogError($"[MOCER] 振り下ろす人の骨が見つかりません: {name}");
+            return null;
+        }
+
+        /// <summary>
+        /// 画像を貼った材料（人の 3D モデル用）。
+        /// cutout = true は髪とまつ毛: 画像の透明なところを切り抜き（アルファクリップ）、薄い板の裏からも見えるよう両面を描く。
+        /// </summary>
+        static Material Textured(string name, string baseFile, string normalFile, float smoothness, bool cutout)
+        {
+            Material material = Solid(name, Color.white, smoothness);
+            var baseMap = AssetDatabase.LoadAssetAtPath<Texture2D>($"{StarterFolder}/{baseFile}");
+            if (baseMap == null) Debug.LogError($"[MOCER] 画像が見つかりません: {StarterFolder}/{baseFile}");
+            material.SetTexture("_BaseMap", baseMap);
+            material.SetTexture("_MainTex", baseMap);
+            material.SetFloat("_Metallic", 0f);
+
+            // 法線マップ（表面の細かいでこぼこ）
+            Texture2D normal = normalFile != null ? AssetDatabase.LoadAssetAtPath<Texture2D>($"{StarterFolder}/{normalFile}") : null;
+            material.SetTexture("_BumpMap", normal);
+            material.SetFloat("_BumpScale", 1f);
+            if (normal != null) material.EnableKeyword("_NORMALMAP");
+            else material.DisableKeyword("_NORMALMAP");
+
+            // 切り抜き（URP の Lit は、数値と「キーワード」と描く順番を、全部そろえないと効かない）
+            material.SetFloat("_AlphaClip", cutout ? 1f : 0f);
+            material.SetFloat("_Cutoff", 0.4f);
+            material.SetFloat("_Cull", cutout ? 0f : 2f); // 0 = 両面、2 = 表だけ
+            material.doubleSidedGI = cutout;
+            if (cutout)
+            {
+                material.EnableKeyword("_ALPHATEST_ON");
+                material.SetOverrideTag("RenderType", "TransparentCutout");
+                material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.AlphaTest;
+            }
+            else
+            {
+                material.DisableKeyword("_ALPHATEST_ON");
+                material.SetOverrideTag("RenderType", "Opaque");
+                material.renderQueue = -1; // シェーダーの決まりどおり
+            }
+            EditorUtility.SetDirty(material);
+            AssetDatabase.SaveAssetIfDirty(material);
+            return material;
         }
 
         // =====================================================================================

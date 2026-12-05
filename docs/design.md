@@ -33,12 +33,13 @@ Assets/Mocer/
   Scripts/Camera/       ChaseCamera
   Editor/               シーンを作るメニュー（SkidPadBuilder、TrackSceneBuilder、GarageSceneBuilder、TitleSceneBuilder）、
                         TrackLandmarkBuilder（トンネル・橋・展望台）、TrackSceneryBuilder（看板・街灯・擁壁・岩）、
-                        DragPropsBuilder（ゼロヨンの信号の柱と、振り下ろす人）、
+                        DragPropsBuilder（ゼロヨンの信号の柱と、振り下ろす人）、RocketboxImport（人の 3D モデルの取り込みの設定）、
                         BuildScript、PreviewRenderer
   Shaders/              WorldText（看板の文字を、手前の物に隠れるように描く）
   Tests/EditMode/       計算のテスト（タイヤ・駆動系・天候・セーブ・経済・走行ラインなど）
   Tests/PlayMode/       実際に車を走らせるテスト
   Data/Cars/            車の性能データ（CarSpec アセット）
+  ThirdParty/Rocketbox/ ほかの人の素材（ゼロヨンのスターターの人の 3D モデル。MIT。README とライセンスの文はそのフォルダ）
   Generated/ Materials/ Scenes/   シーンの作成で作られるもの
 Tools/                  テストとビルドのスクリプト（testing.md を参照）
 docs/                   この資料と README の画像
@@ -147,7 +148,11 @@ docs/                   この資料と README の画像
 - 相手は `DragDriver`（強さは `DragSkill`: 反応の遅れ・待つ回転・シフトのずれ）。待つ間はクラッチを切って回転を保ち、合図のあとクラッチをつなぎ、MT でいちばん速い回転（`ShiftPoint`）で上げる
 - プレイヤーはサイドブレーキ＋アクセルで待つ（サイドブレーキでクラッチが切れる）。ゼロヨンの間は、AT のバック（`autoReverse`）と発進の空転抑制（`launchTraction`）を止める。ゴールしたら自動でゆっくり止まる
 - プレイヤーの車は MT（E で自分でシフトアップ）で始まる。M（ゲームパッドは Y）で AT に切り替えると、次のゼロヨンからも AT（`PlayerProfile.dragShift`。ガレージの「変速: MT / AT」でも変えられる）。ほかのコースはいつも AT で始まる
-- **スタートの合図の物**（`DragStartProps`。形は `Editor/DragPropsBuilder` が作る）: 車線の間に、信号の柱（スタートラインの 7m 先）と振り下ろす人（4m 先）を置き、合図の種類に合わせてどちらかを出す。ランプ・腕・光る棒は、判定と同じ `DragRace.SignalClock` で毎フレーム切り替える（見た目と判定がずれない）。当たり判定はない。振り下ろす人は、箱・円柱・球・カプセルを組み合わせた仮の姿（人の 3D モデルは、車の見た目と一緒にユーザーと選ぶ）
+- **スタートの合図の物**（`DragStartProps`。形は `Editor/DragPropsBuilder` が作る）: 車線の間に、信号の柱（スタートラインの 7m 先）と振り下ろす人（4m 先）を置き、合図の種類に合わせてどちらかを出す。ランプ・腕・光る棒は、判定と同じ `DragRace.SignalClock` で毎フレーム切り替える（見た目と判定がずれない）。当たり判定はない。振り下ろす人は、2026-12-05 から Microsoft Rocketbox の人の 3D モデル（`Female_Adult_05`、MIT）:
+  - 取り込みは `RocketboxImport`（`Assets/Mocer/ThirdParty/Rocketbox/` の中だけに効く）。モデルは「Generic」で、動き（アニメーション）と人型の設定（Avatar）は取り込まない。画像は平らな 2D の画像として、`_normal` は法線マップ、髪（`_opacity_color`）は透明なところのある画像
+  - `DragPropsBuilder` がモデルをプレハブのインスタンスとして置き、材料を自分の URP の材料（`StarterBody` / `StarterHead` / `StarterHair`。髪は切り抜き・両面）に置き換え、動かす骨（鎖骨・上腕・前腕・手・背骨 `Bip01 Spine1`）と、その元の姿勢（`restPose`）を保存する。指は 1 回だけ曲げて握りこぶしにし、こぶしの中の「握る所」（手の骨の子）に光る棒を付ける
+  - `DragStartProps` は毎フレーム、骨を元の姿勢に戻してから、背骨（合図のあとに前へかがむ）→ 鎖骨（腕が水平より上で少し上げる）→ 前腕（肘を伸ばす）→ 上腕（肩から手首への向きを、真下から外へ腕の角度に合わせる）の順に回す。骨のローカルの軸はわかりにくいので、世界の向きで「いまの向き → なりたい向き」の回転（`FromToRotation`）を足す。腕の角度（テスト用の `ArmAngle`）は、実際の骨の位置から測る
+  - シーンを作り直す前の古いシーン（箱や球の仮の姿）でも動くように、骨が無いときは前と同じく肩を回す
 - 画面（`DragHUD`）の上の合図は、見落とさないための補助の細い帯（黄・黄・黄・緑・赤のランプ、または人の様子の短い文と「GO」）。コースの上の柱や人に重ならない細さにしている
 - シフトのランプ（`DragHUD`）は「車速から求めた回転」（`ShiftPoint.RoadRpm`）で点く。発進で空転していると、エンジンの回転だけが上限に当たるので、エンジンの回転で判断すると早く上げすぎる
 - **振り返り**（`DragReview`。Unity に頼らない計算。EditMode のテストで確かめる）: `DragRace` が、合図を待つ間と走っている間、プレイヤーの車の状態（`DragSample`: ギア・変速の途中か・車速から求めた回転・エンジンの回転・駆動輪の滑り・アクセル・ローンチ・クラッチが切れているか・TCS）を毎ステップ渡し、1 本が終わったら `DragHeatResult.review` に入れる。シフトは変速を始めた瞬間の回転で評価し（早すぎ = いちばん速い回転より 500rpm 以上低い）、遅れは「そのギアで最初にランプが緑になってから」上げ始めるまでの時間で見る（0.35 秒より長いと遅れ。回転の上限に当たると回転が緑のあたりを上下するので、最初に緑になった時から数える）。AT のシフトは評価しない。発進の回転は「動き出す前に、クラッチを切っていた最後の瞬間」の回転（合図の瞬間ではない。合図の少し前に離す人がいるため）。空転と発進の回転は数字だけを出す（いまの物理では、空転してもタイムがほとんど変わらない車が多いため）。同じ車の「前の 1 本」は、ゲームを起動している間だけ覚える（`DragReview.PreviousFor`。セーブには残さない）。画面は `DragHUD` の勝負の結果の欄（中身に合わせて高さを変える。結果の間は `TelemetryHUD.hideTirePanel` でタイヤの欄を隠す）。詳しくは [drag-race.md](drag-race.md#6-操作性の補助とガイド)

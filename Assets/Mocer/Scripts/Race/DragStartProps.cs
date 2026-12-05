@@ -24,10 +24,26 @@ namespace Mocer.Race
 
         [Header("振り下ろす人")]
         public GameObject flagger;
-        [Tooltip("左右の肩（ここを回して腕を上げ下げする）")]
-        public Transform leftShoulder, rightShoulder;
         [Tooltip("手に持った光る棒")]
         public Renderer[] sticks;
+
+        [Header("振り下ろす人（人の 3D モデルの骨。2026-12-05 から）")]
+        [Tooltip("左右の鎖骨（腕を高く上げるとき、肩も少し上がる）")]
+        public Transform leftClavicle, rightClavicle;
+        [Tooltip("左右の上腕（肩から肘）。ここを回して腕を上げ下げする")]
+        public Transform leftUpperArm, rightUpperArm;
+        [Tooltip("左右の前腕（肘から手首）。肘をまっすぐ伸ばす")]
+        public Transform leftForearm, rightForearm;
+        [Tooltip("左右の手（光る棒を持たせる位置）")]
+        public Transform leftHand, rightHand;
+        [Tooltip("背骨（振り下ろすときに、少し前へかがむ）")]
+        public Transform spine;
+        [Tooltip("上の骨の、元の姿勢（シーンを作るときに保存する。毎フレーム、ここから動かす）")]
+        public Quaternion[] restPose;
+
+        [Header("振り下ろす人（仮の姿。シーンを作り直すまで残っている古い形）")]
+        [Tooltip("左右の肩（ここを回して腕を上げ下げする）")]
+        public Transform leftShoulder, rightShoulder;
         [Tooltip("体（振り下ろすときに少しかがむ）")]
         public Transform body;
 
@@ -38,6 +54,15 @@ namespace Mocer.Race
 
         /// <summary>腕の角度 [度]（真下から外へ）。下ろしているとき・真上に構えたとき。</summary>
         public const float ArmDown = 12f, ArmUp = 160f;
+
+        /// <summary>振り下ろしたあとに前へかがむ角度 [度] と、かがんで戻るまでの時間 [秒]。</summary>
+        const float BowAngle = 14f, BowTime = 0.6f;
+
+        /// <summary>腕を高く上げたとき、鎖骨（肩）も一緒に上げる割合（腕だけ回すと、肩の形がつぶれやすい）。</summary>
+        const float ClavicleShare = 0.22f;
+
+        /// <summary>光る棒の長さ [m]。</summary>
+        public const float StickLength = 0.44f;
 
         // ランプの並び（leftLamps / rightLamps の番号）
         public const int PreStage = 0, Stage = 1, Amber1 = 2, Green = 5, Red = 6, LampCount = 7;
@@ -52,8 +77,33 @@ namespace Mocer.Race
             return lamps != null && lamp < lamps.Length && lamps[lamp] != null && lamps[lamp].sharedMaterial != lampOff;
         }
 
-        /// <summary>腕の角度 [度]（テスト用。真下から外へ）。</summary>
-        public float ArmAngle => leftShoulder != null ? Mathf.Abs(Mathf.DeltaAngle(0f, leftShoulder.localEulerAngles.z)) : 0f;
+        /// <summary>人の 3D モデルの骨がそろっているか（無ければ、古い仮の姿の肩を回す）。</summary>
+        public bool HasModel => leftUpperArm != null && rightUpperArm != null && leftForearm != null && rightForearm != null
+                                && leftHand != null && rightHand != null;
+
+        /// <summary>
+        /// 腕の角度 [度]（テスト用。真下から外へ）。人の 3D モデルのときは、実際の骨の位置（肩から手首への向き）から測る。
+        /// </summary>
+        public float ArmAngle
+        {
+            get
+            {
+                if (HasModel && flagger != null)
+                    return Vector3.Angle(-flagger.transform.up, leftHand.position - leftUpperArm.position);
+                return leftShoulder != null ? Mathf.Abs(Mathf.DeltaAngle(0f, leftShoulder.localEulerAngles.z)) : 0f;
+            }
+        }
+
+        /// <summary>動かす骨の並び（restPose と同じ順）。</summary>
+        Transform[] PoseBones => new[] { leftClavicle, rightClavicle, leftUpperArm, rightUpperArm, leftForearm, rightForearm, spine };
+
+        /// <summary>いまの骨の向きを「元の姿勢」として保存する（シーンを作るエディタスクリプトが、腕を動かす前に呼ぶ）。</summary>
+        public void CaptureRestPose()
+        {
+            Transform[] bones = PoseBones;
+            restPose = new Quaternion[bones.Length];
+            for (int i = 0; i < bones.Length; i++) restPose[i] = bones[i] != null ? bones[i].localRotation : Quaternion.identity;
+        }
 
         void LateUpdate() => Refresh();
 
@@ -84,22 +134,87 @@ namespace Mocer.Race
             {
                 float arms = t < 0f ? 0f : s.FlaggerArms(t);
                 float angle = Mathf.Lerp(ArmDown, ArmUp, arms);
-                // 腕は、肩から真下に垂れた形で作ってある。体の前後の軸（Z）のまわりに、外へ回して上げる
-                if (leftShoulder != null) leftShoulder.localRotation = Quaternion.Euler(0f, 0f, -angle);
-                if (rightShoulder != null) rightShoulder.localRotation = Quaternion.Euler(0f, 0f, angle);
-                // 振り下ろした直後は、少しかがむ（勢いよく振り下ろした感じ）
-                if (body != null)
-                {
-                    if (!bodyRestKnown) { bodyRest = body.localPosition; bodyRestKnown = true; }
-                    float dip = go ? Mathf.Clamp01(1f - (t - s.goTime) / 0.6f) : 0f;
-                    body.localPosition = bodyRest + Vector3.down * (0.06f * Mathf.Sin(dip * Mathf.PI * 0.5f));
-                }
+                Pose(angle, go ? t - s.goTime : -1f);
                 // 光る棒: 並んでいる間は消えている → 構えている間は白 → 振り下ろした瞬間に緑（フライングがあれば赤）
                 bool anyJump = leftJumped || rightJumped;
                 Material stick = t < 0f ? stickOff : anyJump ? redOn : go ? greenOn : stickReady;
                 if (sticks != null)
                     foreach (Renderer r in sticks)
                         if (r != null && r.sharedMaterial != stick) r.sharedMaterial = stick;
+            }
+        }
+
+        /// <summary>振り下ろす人の姿勢を決める（テストや、見た目を確かめる撮影からも呼ぶ）。</summary>
+        /// <param name="angle">腕の角度 [度]（真下から外へ）</param>
+        /// <param name="sinceGo">合図からの時間 [秒]（合図の前は負）</param>
+        public void Pose(float angle, float sinceGo)
+        {
+            if (HasModel && flagger != null) PoseModel(angle, sinceGo);
+            else PoseBoxFigure(angle, sinceGo);
+        }
+
+        /// <summary>
+        /// 人の 3D モデルの姿勢を決める。毎フレーム「元の姿勢」に戻してから、
+        /// 背骨 → 鎖骨 → 肘 → 上腕 の順に回す（前のフレームの回転が積み重なって、ずれていかないように）。
+        /// 骨の向き（ローカルの軸）はモデルの作り方しだいでわかりにくいので、
+        /// 「いまの腕の向き」から「なりたい腕の向き」への回転（FromToRotation）を、世界の向きで足していく。
+        /// </summary>
+        /// <param name="angle">腕の角度 [度]（真下から外へ）</param>
+        /// <param name="sinceGo">合図からの時間 [秒]（合図の前は負）</param>
+        void PoseModel(float angle, float sinceGo)
+        {
+            Transform root = flagger.transform;
+            Transform[] bones = PoseBones;
+            if (restPose != null && restPose.Length == bones.Length)
+                for (int i = 0; i < bones.Length; i++)
+                    if (bones[i] != null) bones[i].localRotation = restPose[i];
+
+            // 振り下ろした直後は、背骨を少し前へ倒してかがむ（すぐにかがみ、ゆっくり戻る）。
+            // 体全体を下げると足が地面に沈むので、腰から上だけを曲げる
+            if (spine != null && sinceGo >= 0f && sinceGo < BowTime)
+            {
+                float bow = BowAngle * Mathf.Sin(Mathf.PI * Mathf.Sqrt(sinceGo / BowTime));
+                // 人の右の軸のまわりに回すと、上が前（車の方）へ倒れる
+                spine.rotation = Quaternion.AngleAxis(bow, root.right) * spine.rotation;
+            }
+
+            // 光る棒は手の骨の子（握りこぶしの中）に付けてあるので、腕と一緒に動く
+            PoseArm(root, -1f, angle, leftClavicle, leftUpperArm, leftForearm, leftHand);
+            PoseArm(root, 1f, angle, rightClavicle, rightUpperArm, rightForearm, rightHand);
+        }
+
+        /// <param name="side">人から見て左（-1）・右（+1）</param>
+        static void PoseArm(Transform root, float side, float angle,
+                            Transform clavicle, Transform upper, Transform fore, Transform hand)
+        {
+            // 鎖骨: 腕が水平（90 度）より上に行くほど、肩も少し上げる（人の右の腕なら、前後の軸のまわりに正の向き）
+            if (clavicle != null)
+            {
+                float lift = Mathf.Max(0f, angle - 90f) * ClavicleShare;
+                clavicle.rotation = Quaternion.AngleAxis(side * lift, root.forward) * clavicle.rotation;
+            }
+            // 肘をまっすぐ伸ばす（元の姿勢では少し曲がっている）: 前腕の向きを、上腕の向きにそろえる
+            Vector3 upperDir = fore.position - upper.position;
+            Vector3 foreDir = hand.position - fore.position;
+            fore.rotation = Quaternion.FromToRotation(foreDir, upperDir) * fore.rotation;
+            // 上腕: 肩から手首への向きを、なりたい向き（体の前後の軸のまわりに、真下から外へ angle 度）に合わせる
+            float a = angle * Mathf.Deg2Rad;
+            Vector3 target = root.TransformDirection(new Vector3(side * Mathf.Sin(a), -Mathf.Cos(a), 0f));
+            upper.rotation = Quaternion.FromToRotation(hand.position - upper.position, target) * upper.rotation;
+        }
+
+        /// <summary>古い仮の姿（箱や円柱を組み合わせた人）。シーンを作り直すまでは、こちらが残っている。</summary>
+        void PoseBoxFigure(float angle, float sinceGo)
+        {
+            // 腕は、肩から真下に垂れた形で作ってある。体の前後の軸（Z）のまわりに、外へ回して上げる
+            if (leftShoulder != null) leftShoulder.localRotation = Quaternion.Euler(0f, 0f, -angle);
+            if (rightShoulder != null) rightShoulder.localRotation = Quaternion.Euler(0f, 0f, angle);
+            // 振り下ろした直後は、少しかがむ（勢いよく振り下ろした感じ）
+            if (body != null)
+            {
+                if (!bodyRestKnown) { bodyRest = body.localPosition; bodyRestKnown = true; }
+                float dip = sinceGo >= 0f ? Mathf.Clamp01(1f - sinceGo / BowTime) : 0f;
+                body.localPosition = bodyRest + Vector3.down * (0.06f * Mathf.Sin(dip * Mathf.PI * 0.5f));
             }
         }
 
