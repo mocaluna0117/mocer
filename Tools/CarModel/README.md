@@ -1,0 +1,27 @@
+# 三面図から車の 3D モデルを作る道具（2026-12-06〜、試し）
+
+ユーザーが描いた車の三面図（横・前・後ろ・上から見た図）から、Claude が Blender で 3D モデルを作るためのスクリプトです。
+図と、図から作ったもの（数字・画像・`.blend`）は `design/` に置き、git には入れません（ユーザーが良いと言うまで）。
+
+## 使うもの
+
+- Blender（`/Applications/Blender.app`。Homebrew の `brew install --cask blender` で入れた。5.3.0）
+- numpy・opencv-python-headless・pillow の入った Python（Claude は作業用の場所に仮想環境を作って使っている）
+
+## 流れ
+
+1. **設定を書く**（図ごとに 1 つ。例: `design/out/car1_config.json`）
+   画像のどこに横・上・前・後ろの図があるか、地面の線、タイヤの中心、リアウイングの所のトランクの線、
+   窓の中の 1 点（塗りつぶしの種）、ライト・グリルの縁をなぞった多角形、ゲームの車の寸法（ホイールベース・トレッド・タイヤ）。
+2. **輪郭を取り出す**: `python extract_profiles.py <設定> <出力のフォルダ>`
+   → `profiles.json`（形の数字）、`labels_*.png`（どこが窓・ライトか）、`check_labels.png`（確かめる用）
+3. **Blender で作る**: `Blender -b --factory-startup -P build_car.py -- <出力のフォルダ> --render`
+   → `car.blend` と、確かめる画像 `render_*.png`（まっすぐ見た 4 枚と、斜めから 3 枚）
+4. **図と重ねる**: `python overlay.py <設定> <出力のフォルダ>` → `overlay_all.png`（図の線が赤）
+
+## 決まり
+
+- 車の座標（Blender）: X = 右、Y = 前、Z = 上。原点は「前後の車軸の真ん中・地面の高さ」（ゲームの車と同じ）
+- 図どうしの縮尺が合わないときは、長さと高さは横の図（ホイールベースをゲームの車に合わせる）、幅はゲームの車のトレッドを正しいとし、
+  上・前・後ろの図は形の割合だけを使う
+- タイヤの大きさ・位置は、ゲームの走り（`CarSpec`）の値に合わせる（走りの数字は変えない）
