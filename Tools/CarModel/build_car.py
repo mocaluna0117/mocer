@@ -67,6 +67,7 @@ def along(key):
     data = gaussian(P[key], SMOOTH)
     return lambda y: float(np.interp(y, ys_src[order], data[order]))
 z_top, z_bot, plan = along("zTop"), along("zBottom"), along("plan")
+z_top_fn = z_top
 Y_FRONT, Y_REAR = float(ys_src.max()), float(ys_src.min())
 
 tf, wf = np.array(P["frontTemplate"]["t"]), gaussian(P["frontTemplate"]["w"], 2.0)
@@ -346,50 +347,224 @@ def paint_regions(body):
 # タイヤとホイール・ミラー
 # =====================================================================================
 
-def build_wheels(tire_mat, rim_mat, hub_mat):
+def revolve(bm, profile, steps=64):
+    """(x, 半径) の線を、X の軸のまわりに回して面を作る（タイヤ・ホイールの丸い部品）。"""
+    verts = [bm.verts.new((x, 0.0, r)) for x, r in profile]
+    edges = [bm.edges.new((a, b)) for a, b in zip(verts[:-1], verts[1:])]
+    before = set(bm.faces)
+    bmesh.ops.spin(bm, geom=verts + edges, cent=(0, 0, 0), axis=(1, 0, 0), angle=2 * math.pi, steps=steps, use_merge=True)
+    return list(set(bm.faces) - before)
+
+
+def box_between(bm, corners):
+    """8 つの角（下の 4 つ・上の 4 つ）から、箱を作る。"""
+    v = [bm.verts.new(c) for c in corners]
+    idx = [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)]
+    return [bm.faces.new([v[i] for i in f]) for f in idx]
+
+
+def build_wheel_mesh():
+    """
+    右のタイヤとホイール 1 つ分のメッシュ（外側が +X。中心が原点）。4 つの車輪で同じメッシュを使い、左は X を裏返して置く。
+    材料: 0 = タイヤ、1 = ホイール（ガレージで色を変える）、2 = ホイールの奥（暗い）、3 = ナット・センターキャップ
+    """
     r = PHYS["tireRadius"]
-    w = PHYS["tireWidth"]
-    rim_r = 0.229  # 18 インチのホイール
+    half = PHYS["tireWidth"] / 2
+    rim_r = 0.2286   # 18 インチ
+    bm = bmesh.new()
+    # タイヤ: ビード（ホイールにはまる所）→ 横の面（少しふくらむ）→ 角の丸み → 接地面
+    prof = [(-half * 0.93, rim_r), (-half * 1.0, rim_r + 0.03), (-half * 1.02, rim_r + 0.06)]
+    for a in np.linspace(math.pi, math.pi / 2, 6):
+        prof.append((-half * 0.80 + 0.022 * math.cos(a), r - 0.022 + 0.022 * math.sin(a)))
+    for a in np.linspace(math.pi / 2, 0, 6):
+        prof.append((half * 0.80 + 0.022 * math.cos(a), r - 0.022 + 0.022 * math.sin(a)))
+    prof += [(half * 1.02, rim_r + 0.06), (half * 1.0, rim_r + 0.03), (half * 0.93, rim_r)]
+    for f in revolve(bm, prof, 72):
+        f.material_index = 0
+    # ホイールの筒（奥は暗い）と、外側のふち（リム）
+    for f in revolve(bm, [(half * 0.93, rim_r - 0.004), (-half * 0.93, rim_r - 0.004)], 72):
+        f.material_index = 2
+    lip = [(half * 0.93, rim_r), (half * 0.97, rim_r - 0.008), (half * 0.95, rim_r - 0.022), (half * 0.80, rim_r - 0.026)]
+    for f in revolve(bm, lip, 72):
+        f.material_index = 1
+    # 8 本のスポーク（図のとおり）。外側（ふち）より、真ん中が奥へ引っこむ形（コンケーブ）
+    x_out, x_hub = half * 0.80, half * 0.50
+    for k in range(8):
+        a = 2 * math.pi * k / 8
+        ca, sa = math.cos(a), math.sin(a)
+        def p(x, radial, side):
+            # radial: 中心からの距離、side: スポークの幅の向き
+            return (x, radial * ca - side * sa, radial * sa + side * ca)
+        r0, r1 = 0.07, rim_r - 0.024
+        w0, w1 = 0.020, 0.012     # 幅の半分（真ん中・ふち）
+        t = 0.022                 # 厚み
+        corners = [p(x_hub - t, r0, -w0), p(x_hub - t, r0, w0), p(x_out - t, r1, w1), p(x_out - t, r1, -w1),
+                   p(x_hub, r0, -w0), p(x_hub, r0, w0), p(x_out, r1, w1), p(x_out, r1, -w1)]
+        for f in box_between(bm, corners):
+            f.material_index = 1
+    # 真ん中（ハブ）: 円盤とセンターキャップ、ナット 5 つ
+    for f in revolve(bm, [(x_hub - 0.02, 0.0), (x_hub - 0.02, 0.075), (x_hub + 0.004, 0.075), (x_hub + 0.006, 0.0)], 40):
+        f.material_index = 1
+    for f in revolve(bm, [(x_hub + 0.005, 0.0), (x_hub + 0.012, 0.025), (x_hub + 0.005, 0.03)], 24):
+        f.material_index = 3
+    for k in range(5):
+        a = 2 * math.pi * k / 5
+        geom = bmesh.ops.create_cone(bm, cap_ends=True, segments=10, radius1=0.009, radius2=0.008, depth=0.02)
+        bmesh.ops.rotate(bm, verts=geom["verts"], cent=(0, 0, 0), matrix=__import__("mathutils").Matrix.Rotation(math.pi / 2, 3, "Y"))
+        bmesh.ops.translate(bm, verts=geom["verts"], vec=(x_hub + 0.01, 0.048 * math.cos(a), 0.048 * math.sin(a)))
+        for f in {f for v in geom["verts"] for f in v.link_faces}:
+            f.material_index = 3
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new("Wheel")
+    bm.to_mesh(mesh)
+    bm.free()
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    mesh.set_sharp_from_angle(angle=math.radians(35))
+    return mesh
+
+
+def build_brake_mesh():
+    """ブレーキ（ディスクとキャリパー）。タイヤと一緒に回らないので、別の部品にする。材料: 0 = ディスク、1 = キャリパー"""
+    bm = bmesh.new()
+    for f in revolve(bm, [(-0.012, 0.09), (-0.012, 0.17), (0.012, 0.17), (0.012, 0.09)], 48):
+        f.material_index = 0
+    # キャリパー: ディスクの後ろ上を、はさむ形（角度で 70 度ぶん）
+    segs = 8
+    a0, a1 = math.radians(100), math.radians(170)
+    for k in range(segs):
+        b0 = a0 + (a1 - a0) * k / segs
+        b1 = a0 + (a1 - a0) * (k + 1) / segs
+        def q(x, rad, b):
+            return (x, rad * math.cos(b), rad * math.sin(b))
+        corners = [q(-0.035, 0.125, b0), q(-0.035, 0.125, b1), q(-0.035, 0.195, b1), q(-0.035, 0.195, b0),
+                   q(0.035, 0.125, b0), q(0.035, 0.125, b1), q(0.035, 0.195, b1), q(0.035, 0.195, b0)]
+        for f in box_between(bm, corners):
+            f.material_index = 1
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new("Brake")
+    bm.to_mesh(mesh)
+    bm.free()
+    return mesh
+
+
+def build_wheels(tire_mat, rim_mat, inner_mat, nut_mat, disc_mat, caliper_mat):
+    """4 つの車輪に、同じホイールのメッシュを置く（左は X を裏返す）。ブレーキは回らない別の部品。"""
+    wheel = build_wheel_mesh()
+    for m in (tire_mat, rim_mat, inner_mat, nut_mat):
+        wheel.materials.append(m)
+    brake = build_brake_mesh()
+    for m in (disc_mat, caliper_mat):
+        brake.materials.append(m)
+    names = ["FR", "FL", "RR", "RL"]
     objs = []
-    for i, (x, y, z) in enumerate(wheel_positions()):
-        bm = bmesh.new()
-        # タイヤ: 断面（角の丸い四角）を、車軸のまわりに回して作る
-        prof = []
-        half = w / 2
-        for a in np.linspace(-math.pi / 2, math.pi / 2, 9):  # 外側の丸み
-            prof.append((half * 0.92 * math.sin(a), r - 0.02 + 0.02 * math.cos(a)))
-        prof = [(-half, rim_r)] + [(-half * 0.98, r - 0.035)] + prof + [(half * 0.98, r - 0.035), (half, rim_r)]
-        verts = [bm.verts.new((px, 0.0, pr)) for px, pr in prof]
-        edges = [bm.edges.new((a, b)) for a, b in zip(verts[:-1], verts[1:])]
-        bmesh.ops.spin(bm, geom=verts + edges, cent=(0, 0, 0), axis=(1, 0, 0), angle=2 * math.pi, steps=48, use_merge=True)
-        tire_faces = list(bm.faces)
-        for fc in tire_faces:
-            fc.material_index = 0
-        # ホイール: 外側の面に、少し引っこんだ円盤（スポークはデザインが決まってから）
+    for name, (x, y, z) in zip(names, wheel_positions()):
         side = 1 if x > 0 else -1
-        disc = bmesh.ops.create_circle(bm, cap_ends=True, segments=48, radius=rim_r)
-        bmesh.ops.rotate(bm, verts=disc["verts"], cent=(0, 0, 0), matrix=__import__("mathutils").Matrix.Rotation(math.pi / 2, 3, "Y"))
-        bmesh.ops.translate(bm, verts=disc["verts"], vec=(side * (half - 0.03), 0, 0))
-        for fc in {f for v in disc["verts"] for f in v.link_faces}:
-            fc.material_index = 1
-        hub = bmesh.ops.create_circle(bm, cap_ends=True, segments=24, radius=0.07)
-        bmesh.ops.rotate(bm, verts=hub["verts"], cent=(0, 0, 0), matrix=__import__("mathutils").Matrix.Rotation(math.pi / 2, 3, "Y"))
-        bmesh.ops.translate(bm, verts=hub["verts"], vec=(side * (half - 0.025), 0, 0))
-        for fc in {f for v in hub["verts"] for f in v.link_faces}:
-            fc.material_index = 2
-        bmesh.ops.recalc_face_normals(bm, faces=tire_faces)
-        mesh = bpy.data.meshes.new(f"Wheel{i}")
-        bm.to_mesh(mesh)
-        bm.free()
-        for m in (tire_mat, rim_mat, hub_mat):
-            mesh.materials.append(m)
-        obj = bpy.data.objects.new(f"Wheel{i}", mesh)
-        obj.location = (x, y, z)
-        bpy.context.scene.collection.objects.link(obj)
-        for p in mesh.polygons:
-            p.use_smooth = True
-        objs.append(obj)
+        for mesh, label in ((wheel, "Wheel"), (brake, "Brake")):
+            obj = bpy.data.objects.new(f"{label}_{name}", mesh)
+            obj.location = (x, y, z)
+            obj.scale = (side, 1, 1)
+            bpy.context.scene.collection.objects.link(obj)
+            objs.append(obj)
     return objs
+
+
+def build_wing_gt(wing_mat, stay_mat):
+    """
+    大きな GT ウイング（図の羽）。ボディとは別の部品（ゲームでは、エアロパーツで出したり消したりする）。
+    位置と大きさは、横・上・後ろの図から Claude が測った値: 幅 約 1.56m・翼の長さ（前後）0.30m・上の面の高さ 約 1.09m
+    """
+    span, chord = 1.56, 0.30
+    y_center, z_top = -1.92, 1.09
+    aoa = math.radians(8)     # 後ろを少し上げる（迎え角）
+    bm = bmesh.new()
+    # 翼の断面（上がふくらんだ形）。前（+Y）から後ろへ
+    n = 16
+    upper, lower = [], []
+    for i in range(n + 1):
+        t = i / n
+        thick = 0.10 * chord * 5 * (0.2969 * math.sqrt(t) - 0.126 * t - 0.3516 * t * t + 0.2843 * t ** 3 - 0.1015 * t ** 4)
+        camber = 0.04 * chord * math.sin(math.pi * t)
+        upper.append((-t * chord, camber + thick / 2))
+        lower.append((-t * chord, camber - thick / 2))
+    outline = upper + lower[::-1][1:-1]
+    def place(yy, zz):
+        # 迎え角で回して（後ろが上がる）、位置へ
+        ry = yy * math.cos(aoa) - zz * math.sin(aoa) * -1
+        rz = zz * math.cos(aoa) + yy * math.sin(aoa) * -1
+        return y_center + chord / 2 + ry, z_top - 0.025 + rz
+    left = [bm.verts.new((-span / 2, *place(a, b))) for a, b in outline]
+    right = [bm.verts.new((span / 2, *place(a, b))) for a, b in outline]
+    m = len(outline)
+    for i in range(m):
+        j = (i + 1) % m
+        bm.faces.new((left[i], left[j], right[j], right[i]))
+    bm.faces.new(left[::-1])
+    bm.faces.new(right)
+    for f in bm.faces:
+        f.material_index = 0
+    # 翼の両端の板（エンドプレート）
+    for sx in (-1, 1):
+        x0 = sx * span / 2
+        corners = [(x0 - 0.003, y_center + 0.20, z_top - 0.16), (x0 - 0.003, y_center - 0.19, z_top - 0.12),
+                   (x0 + 0.003, y_center - 0.19, z_top - 0.12), (x0 + 0.003, y_center + 0.20, z_top - 0.16),
+                   (x0 - 0.003, y_center + 0.14, z_top + 0.03), (x0 - 0.003, y_center - 0.19, z_top + 0.07),
+                   (x0 + 0.003, y_center - 0.19, z_top + 0.07), (x0 + 0.003, y_center + 0.14, z_top + 0.03)]
+        for f in box_between(bm, corners):
+            f.material_index = 0
+    # 支柱 2 本（トランクから翼の下へ。後ろの図で、真ん中から左右に約 0.44m）
+    for sx in (-1, 1):
+        x0 = sx * 0.44
+        yb = -1.86
+        zb = z_top_fn(yb) - 0.03   # トランクの面に少しめりこませる
+        zt = z_top - 0.05
+        corners = [(x0 - 0.006, yb + 0.07, zb), (x0 - 0.006, yb - 0.09, zb), (x0 + 0.006, yb - 0.09, zb), (x0 + 0.006, yb + 0.07, zb),
+                   (x0 - 0.006, y_center + 0.06, zt), (x0 - 0.006, y_center - 0.06, zt), (x0 + 0.006, y_center - 0.06, zt), (x0 + 0.006, y_center + 0.06, zt)]
+        for f in box_between(bm, corners):
+            f.material_index = 1
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new("Wing_GT")
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.materials.append(wing_mat)
+    mesh.materials.append(stay_mat)
+    obj = bpy.data.objects.new("Wing_GT", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def build_exhausts(chrome, dark):
+    """後ろのマフラーの出口 2 本と、ディフューザーのひれ 4 枚（後ろの図から Claude が測った位置）。"""
+    bm = bmesh.new()
+    for sx in (-1, 1):
+        x, z, rad = sx * 0.495, 0.155, 0.05
+        prof = [(0.0, rad - 0.006), (0.0, rad), (-0.28, rad), (-0.28, rad - 0.006)]
+        faces = revolve(bm, prof, 32)
+        geom_verts = {v for f in faces for v in f.verts}
+        # X の軸のまわりに作ったので、前後（Y）向きに倒す
+        bmesh.ops.rotate(bm, verts=list(geom_verts), cent=(0, 0, 0), matrix=__import__("mathutils").Matrix.Rotation(-math.pi / 2, 3, "Z"))
+        bmesh.ops.translate(bm, verts=list(geom_verts), vec=(x, Y_REAR + 0.03, z))
+        for f in faces:
+            f.material_index = 0
+    for x in (-0.372, -0.233, 0.233, 0.372):
+        y0, y1 = Y_REAR + 0.35, Y_REAR + 0.01
+        # ひれの下のふちは、ボディの下の面より少しだけ下（2cm）。それより下げると、後ろから見て「歯」のように見える
+        b0, b1 = z_bot(y0) - 0.02, z_bot(y1) - 0.02
+        corners = [(x - 0.005, y0, b0), (x - 0.005, y1, b1), (x + 0.005, y1, b1), (x + 0.005, y0, b0),
+                   (x - 0.005, y0, b0 + 0.06), (x - 0.005, y1, 0.21), (x + 0.005, y1, 0.21), (x + 0.005, y0, b0 + 0.06)]
+        for f in box_between(bm, corners):
+            f.material_index = 1
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new("Exhaust")
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.materials.append(chrome)
+    mesh.materials.append(dark)
+    obj = bpy.data.objects.new("Exhaust", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    return obj
 
 
 def build_mirrors(paint, glass):
@@ -521,6 +696,15 @@ def render_all(meta):
         sc.camera = cam
         sc.render.filepath = os.path.join(OUT, f"render_{name}.png")
         bpy.ops.render.render(write_still=True)
+    # ゲームで追いかけるカメラと同じ位置（ChaseCamera: 後ろ 6.2m・高さ 2.1m・車の 1.0m 上を見る・縦の視野 60 度）
+    for name, loc in (("chase", (0, -6.2, 2.1)), ("chase_side", (-2.4, -5.7, 2.1))):
+        cam = camera(f"Cam_{name}", loc, (0, 0, 0))
+        cam.data.sensor_fit = "VERTICAL"
+        cam.data.angle_y = math.radians(60)
+        look_at(cam, (0, 0, 1.0))
+        sc.camera = cam
+        sc.render.filepath = os.path.join(OUT, f"render_{name}.png")
+        bpy.ops.render.render(write_still=True)
     with open(os.path.join(OUT, "renders.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=1)
 
@@ -536,8 +720,13 @@ def main():
     tail = material("Taillight", (0.5, 0.01, 0.01), roughness=0.1, emission=(1, 0.02, 0.02), strength=0.6)
     well = material("WheelWell", (0.015, 0.015, 0.015), roughness=0.9)
     tire = material("Tire", (0.025, 0.025, 0.025), roughness=0.75)
-    rim = material("Rim", (0.35, 0.36, 0.38), metallic=1.0, roughness=0.3)
-    hub = material("Hub", (0.08, 0.08, 0.09), metallic=0.8, roughness=0.4)
+    rim = material("Rim", (0.62, 0.63, 0.66), metallic=1.0, roughness=0.25)
+    inner = material("RimInner", (0.05, 0.05, 0.055), metallic=0.6, roughness=0.5)
+    nut = material("Nut", (0.12, 0.12, 0.13), metallic=1.0, roughness=0.3)
+    disc = material("BrakeDisc", (0.32, 0.32, 0.33), metallic=1.0, roughness=0.45)
+    caliper = material("Caliper", (0.6, 0.04, 0.03), roughness=0.35)
+    wing = material("WingCarbon", (0.02, 0.02, 0.022), roughness=0.25, coat=0.8)
+    chrome = material("Chrome", (0.8, 0.8, 0.82), metallic=1.0, roughness=0.12)
 
     body = build_body()
     for m in (paint, glass, head, dark, tail):
@@ -547,8 +736,10 @@ def main():
     for p in body.data.polygons:
         p.use_smooth = True
     body.data.set_sharp_from_angle(angle=math.radians(50))
-    build_wheels(tire, rim, hub)
+    build_wheels(tire, rim, inner, nut, disc, caliper)
     build_mirrors(paint, glass)
+    build_wing_gt(wing, dark)
+    build_exhausts(chrome, dark)
     setup_world()
 
     meta = {"faces": len(body.data.polygons)}
