@@ -533,6 +533,72 @@ def build_wing_gt(wing_mat, stay_mat):
     return obj
 
 
+def deck_edge_y():
+    """トランクの後ろの端（上の面が、急に下がり始める所）の前後の位置 [m]。"""
+    y = -1.6
+    while y > Y_REAR + 0.02:
+        if (z_top(y) - z_top(y - 0.01)) / 0.01 > 0.6:  # 1cm 後ろへ行くと 6mm 以上下がる所
+            return y
+        y -= 0.005
+    return Y_REAR + 0.05
+
+
+def deck_z(y, x):
+    """トランクの上の面の高さ（真ん中が高く、横へ行くと少し下がる。section() と同じ形）。"""
+    zt, zb = z_top(y), z_bot(y)
+    crown = min(0.05, 0.12 * max(zt - zb, 0.01))
+    w_top = section_width(y, zt - crown)
+    return zt - crown * min(1.0, abs(x) / max(w_top, 1e-4)) ** 2
+
+
+def build_trunk_spoiler(name, height, length, mat):
+    """
+    トランクの後ろの端に付ける、小さな羽（ウイングの段階 0 と 1 で使う。図には無いので Claude が作った形）。
+    height: 後ろの端の立ち上がり [m]、length: 前後の長さ [m]。
+    段階 0 = リップ（ほんの少し立ち上がるだけ）、段階 1 = ダックテール（アヒルのしっぽのように反り上がる）
+    """
+    y_edge = deck_edge_y()
+    zt, zb = z_top(y_edge), z_bot(y_edge)
+    crown = min(0.05, 0.12 * (zt - zb))
+    half = section_width(y_edge, zt - crown) * 0.94  # トランクの平らな所の幅いっぱい
+    n = 40
+    bm = bmesh.new()
+    rows = []
+    for i in range(n + 1):
+        x = -half + 2 * half * i / n
+        # 両端は低くして、なめらかに消える形にする
+        end = smoothstep(half, half * 0.80, abs(x))
+        h = height * (0.25 + 0.75 * end)
+        y_front, y_tip = y_edge + length, y_edge - 0.012
+        # 断面（前から後ろへ）: 前はトランクの面に沿って始まり、後ろの端で立ち上がる。下の面はトランクに少しめりこませる
+        pts = [
+            (y_front, deck_z(y_front, x) - 0.004),
+            (y_edge + length * 0.45, deck_z(y_edge + length * 0.45, x) + h * 0.25),
+            (y_tip + 0.006, deck_z(y_edge, x) + h),
+            (y_tip, deck_z(y_edge, x) + h - 0.008),
+            (y_edge + 0.01, deck_z(y_edge, x) - 0.012),
+            (y_edge + length * 0.5, deck_z(y_edge + length * 0.5, x) - 0.012),
+        ]
+        rows.append([bm.verts.new((x, yy, zz)) for yy, zz in pts])
+    m = len(rows[0])
+    for a, b in zip(rows[:-1], rows[1:]):
+        for k in range(m):
+            j = (k + 1) % m
+            bm.faces.new((a[k], a[j], b[j], b[k]))
+    bm.faces.new(rows[0][::-1])
+    bm.faces.new(rows[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.materials.append(mat)
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
 def build_exhausts(chrome, dark):
     """後ろのマフラーの出口 2 本と、ディフューザーのひれ 4 枚（後ろの図から Claude が測った位置）。"""
     bm = bmesh.new()
@@ -705,6 +771,18 @@ def render_all(meta):
         sc.camera = cam
         sc.render.filepath = os.path.join(OUT, f"render_{name}.png")
         bpy.ops.render.render(write_still=True)
+    # ウイングの 3 段階を、同じ位置から見比べる（render_wing_0.png・_1・_2）
+    levels = [bpy.data.objects[n] for n in ("Wing_Lip", "Wing_Duck", "Wing_GT")]
+    cam = camera("Cam_wing", (2.9, -5.0, 1.75), (0, 0, 0), lens=50)
+    look_at(cam, (0, -1.3, 0.65))
+    sc.camera = cam
+    for level in range(3):
+        for k, obj in enumerate(levels):
+            obj.hide_render = k != level
+        sc.render.filepath = os.path.join(OUT, f"render_wing_{level}.png")
+        bpy.ops.render.render(write_still=True)
+    for k, obj in enumerate(levels):
+        obj.hide_render = k != 2
     with open(os.path.join(OUT, "renders.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=1)
 
@@ -738,7 +816,12 @@ def main():
     body.data.set_sharp_from_angle(angle=math.radians(50))
     build_wheels(tire, rim, inner, nut, disc, caliper)
     build_mirrors(paint, glass)
+    # ウイングの 3 段階（ゲームのエアロパーツ）: 0 = リップ・1 = ダックテール・2 = GT ウイング（図の羽）。
+    # 0 と 1 はボディと同じ色（ゲームで塗装の色を替えると一緒に替わる）
+    lip = build_trunk_spoiler("Wing_Lip", 0.018, 0.07, paint)
+    duck = build_trunk_spoiler("Wing_Duck", 0.06, 0.20, paint)
     build_wing_gt(wing, dark)
+    lip.hide_render = duck.hide_render = True  # ふつうの画像は、図と同じ GT ウイングで作る
     build_exhausts(chrome, dark)
     setup_world()
 

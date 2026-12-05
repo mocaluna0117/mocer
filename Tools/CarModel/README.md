@@ -16,7 +16,7 @@
 2. **輪郭を取り出す**: `python extract_profiles.py <設定> <出力のフォルダ>`
    → `profiles.json`（形の数字）、`labels_*.png`（どこが窓・ライトか）、`check_labels.png`（確かめる用）
 3. **Blender で作る**: `Blender -b --factory-startup -P build_car.py -- <出力のフォルダ> --render`
-   → `car.blend` と、確かめる画像 `render_*.png`（まっすぐ見た 4 枚と、斜めから 3 枚と、ゲームの追いかけるカメラと同じ位置から 2 枚）
+   → `car.blend` と、確かめる画像 `render_*.png`（まっすぐ見た 4 枚と、斜めから 3 枚と、ゲームの追いかけるカメラと同じ位置から 2 枚と、ウイングの 3 段階を見比べる 3 枚 `render_wing_0〜2.png`）
 4. **図と重ねる**: `python overlay.py <設定> <出力のフォルダ>` → `overlay_all.png`（図の線が赤）
 
 ## 決まり
