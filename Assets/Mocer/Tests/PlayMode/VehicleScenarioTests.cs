@@ -573,6 +573,52 @@ namespace Mocer.Tests
             Assert.Less(r.maxAngle, 75f);
         }
 
+        /// <summary>
+        /// ヘアピンが難しい理由を調べる（2026-12-07）。
+        /// ユーザーの走りの記録では、ヘアピンの入口・出口で 60〜72km/h のまま、→（曲がるキー）と ↑（アクセル全開）を押し続けていた。
+        /// キーボードの補助は、アクセルを踏んでいる間だけ切れる量を 4° 増やす（powerAllowanceDeg）。
+        /// これを 0 にすると曲がり方が変わるかを、平らな場所で比べる（数値を残すだけ。合否は付けない）。
+        /// 曲がる半径 = 進んだ距離 ÷ 進む向きが変わった角度。半径 30m のヘアピンを 65km/h で回るには、横 1.1G くらい要る
+        /// </summary>
+        [Test]
+        public void ヘアピンの調査_全開で曲がるキーを押し続けたとき_アクセルで増える切れ量のあり_なし()
+        {
+            var sb = new StringBuilder();
+            foreach (int gear in new[] { 2, 3 })
+            foreach (float power in new[] { 4f, 0f })
+            {
+                TearDown(); SetUp();
+                ControlProfile profile = ControlProfile.Keyboard();
+                profile.steering.powerAllowanceDeg = power;
+                Vector3 lastPos = Vector3.zero, lastVel = Vector3.zero;
+                float distance = 0f, turned = 0f, maxDrift = 0f, maxLatG = 0f, maxFrontSlip = 0f, radius15 = -1f, radius25 = -1f;
+                bool started = false;
+                DriftResult r = Drive(profile, 65f, gear, 2.5f, (t, seen) =>
+                {
+                    Vector3 pos = car.transform.position, vel = car.Body.linearVelocity;
+                    vel.y = 0f;
+                    if (started)
+                    {
+                        distance += Vector3.Distance(pos, lastPos);
+                        turned += Mathf.Abs(Vector3.SignedAngle(lastVel, vel, Vector3.up));
+                    }
+                    started = true;
+                    lastPos = pos; lastVel = vel;
+                    maxDrift = Mathf.Max(maxDrift, Mathf.Abs(DriftAngle()));
+                    maxLatG = Mathf.Max(maxLatG, Mathf.Abs(car.LocalAccelG.x));
+                    // 外側（左）の前輪の滑り角。限界は約 8°
+                    maxFrontSlip = Mathf.Max(maxFrontSlip, Mathf.Abs(car.Wheels[0].slipAngleRad * Mathf.Rad2Deg));
+                    float r0 = turned > 0.5f ? distance / (turned * Mathf.Deg2Rad) : -1f;
+                    if (radius15 < 0f && t >= 1.5f) radius15 = r0;
+                    if (radius25 < 0f && t >= 2.45f) radius25 = r0;
+                    return new RawInput { steer = 1f, throttle = 1f };
+                });
+                sb.Append($"\n  65km/h {gear}速 アクセルで増える切れ量 {power:0}°: 曲がる半径(平均) 1.5秒まで{radius15:0}m 2.5秒まで{radius25:0}m " +
+                          $"横G 最大{maxLatG:0.00} 外側の前輪の滑り角 最大{maxFrontSlip:0}° ドリフト角 最大{maxDrift:0}° 終わり{car.SpeedKmh:0}km/h {(r.spun ? "スピン" : "")}");
+            }
+            Report("ヘアピンの調査（→と↑を押し続ける）:" + sb);
+        }
+
         [Test]
         public void キーボード_サイドブレーキで振り出して押しっぱなしでもスピンしない()
         {
