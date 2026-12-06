@@ -116,6 +116,33 @@ namespace Mocer.Tests
             yield return null;
             FindButton("乗る", "Kaze 200T").onClick.Invoke();
             yield return null;
+
+            // Kaze 200T（3D モデル）: フルエアロを付けると、見た目の画面で GT ウイングの形を選べる
+            FindButton("見た目").onClick.Invoke();
+            yield return null;
+            Assert.IsNull(FindButton("ハイマウント"), "フルエアロを付けるまでは、ウイングの形のボタンは出ない");
+            GameProfile.Current.money += 200000;
+            garage.BuyPart("aero2");
+            yield return null;
+            FindButton("見た目").onClick.Invoke();
+            yield return null;
+            long beforeWing = GameProfile.Current.money;
+            Button highMount = FindButton("ハイマウント");
+            Assert.IsNotNull(highMount, "フルエアロを付けると、ウイングの形のボタンが出る");
+            highMount.onClick.Invoke();
+            yield return null;
+            Transform model = garage.car.transform.Find("Visual/Model");
+            Assert.AreEqual(3, GameProfile.Current.wingStyle, "ハイマウントを選んだ");
+            Assert.AreEqual(beforeWing - CarLooks.WingPrice, GameProfile.Current.money, "形を替える値段");
+            Assert.IsNotNull(model, "回転台の Kaze 200T は 3D モデル");
+            Assert.IsTrue(model.Find("Wing_GT_D").gameObject.activeSelf, "回転台の車のウイングも替わる");
+            Assert.IsFalse(model.Find("Wing_GT").gameObject.activeSelf);
+            Assert.IsTrue(model.Find("Splitter").gameObject.activeSelf, "フルエアロの前の下の板");
+            Assert.IsNotNull(FindButton("● ハイマウント"), "選んだ形に印が付く");
+            Capture(ui, "Logs/garage_looks_wing.png");
+            // このあとの確認のため、エアロを外してお金を戻す
+            garage.Uninstall(PartCategory.Aero);
+            yield return null;
             GameProfile.Current.money = beforeCar;
             GameProfile.Save();
 

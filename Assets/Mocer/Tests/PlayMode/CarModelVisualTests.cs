@@ -149,6 +149,8 @@ namespace Mocer.Tests
                 Assert.IsTrue(Shown(car, CarLooks.WingStyles[i].part));
                 Shoot($"wing{i + 1}", new Vector3(-3.4f, 1.9f, -5.0f), new Vector3(0f, 0.75f, -0.6f), 40f);
                 Shoot($"wing{i + 1}_chase", new Vector3(0f, 2.1f, -6.2f), new Vector3(0f, 1.0f, 0f), 60f);
+                // 後ろの上から（翼の上の面が見えるか。Blender の画像 render_wingset_*_above と同じ位置）
+                Shoot($"wing{i + 1}_above", new Vector3(-1.3f, 3.0f, -4.3f), new Vector3(0f, 1.05f, -1.85f), 24f);
             }
             profile.wingStyle = 0;
             build.Apply();
