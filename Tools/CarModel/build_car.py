@@ -1350,6 +1350,220 @@ def build_mirrors(paint, dark, mirror):
     return right, left
 
 
+# =====================================================================================
+# 屋根の無い車（オープンカー）の部品: フロントガラス・座席・ロールバー・ハンドル（Kogarashi S。2026-12-06）
+# 設定の parts に windshield・seats・rollHoops があるときだけ作る（屋根のある車には作らない）
+# =====================================================================================
+
+def side_px(px, py):
+    return view_point("side", px, py)
+
+
+def tube(bm, path, radius, material_index, segs=12, loop=False):
+    """
+    折れ線 path に沿った、丸い断面の管（ロールバー・ハンドルの輪）。loop = True なら、最後の点と最初の点もつなぐ（輪）。
+    断面の向きは、前の点の向きを少しずつ回して決める（急に回って管がねじれないように）。
+    """
+    pts = [Vector(p) for p in path]
+    n = len(pts)
+    side = None
+    rings = []
+    for i, p in enumerate(pts):
+        if loop:
+            t = pts[(i + 1) % n] - pts[i - 1]
+        else:
+            t = pts[min(i + 1, n - 1)] - pts[max(i - 1, 0)]
+        t.normalize()
+        side = t.orthogonal().normalized() if side is None else (side - t * side.dot(t)).normalized()
+        up = t.cross(side)
+        rings.append([tuple(p + radius * (math.cos(2 * math.pi * k / segs) * side + math.sin(2 * math.pi * k / segs) * up))
+                      for k in range(segs)])
+    if loop:
+        rings.append(rings[0])
+    loft_strips(bm, rings, material_index, close_ends=not loop)
+
+
+def windshield_surface():
+    """
+    フロントガラスの面 S(u, v)。u = -1（左）〜 1（右）、v = 0（下の端）〜 1（上の端）。点は (x, y, z) [m]。
+      - 横の図の線（baseFront → topFront）は、外の端（柱）の線。真ん中は、下の方ほど前に出る（sweep。上の図で前に丸い）
+      - 幅は前の図の、下の端と上の端の幅（ボディの幅に対する割合）。上の枠は、真ん中が高い弓なり（archPx）
+      - 下の端は、ボディの面（ダッシュボードの上）から 2cm 下に埋める（すき間が見えないように）
+    """
+    cfg = P["parts"]["windshield"]
+    sd, fr = cfg["side"], cfg["front"]
+    yb, zb = side_px(*sd["baseFront"])
+    yt, zt = side_px(*sd["topFront"])
+    hb = fr["baseHalfPx"] / fr["bodyHalfPx"] * HALF_W
+    ht = fr["topHalfPx"] / fr["bodyHalfPx"] * HALF_W
+    vf = P["views"]["front"]
+    arch = fr["archPx"] / (vf["ground"] - vf["roof"]) * HEIGHT
+    sweep = cfg.get("sweep", 0.0)
+    base_z = {}
+
+    def bottom(u):
+        key = round(u, 5)
+        if key not in base_z:
+            loc, _ = surface((u * hb, yb + sweep * (1 - u * u), 3.0), (0, 0, -1))
+            base_z[key] = (loc.z if loc is not None else zb) - 0.02
+        return base_z[key]
+
+    def S(u, v):
+        x = u * (hb + (ht - hb) * v)
+        y = yb + (yt - yb) * v + sweep * (1 - v) * (1 - u * u)
+        z = bottom(u) + (zt - arch * u * u - bottom(u)) * v
+        return Vector((x, y, z))
+    return S
+
+
+def build_windshield(glass, dark):
+    """フロントガラス（厚さ 8mm の黒いガラスの板）と、まわりの黒い枠（幅 5cm・厚さ 3.5cm の柱と上の枠）。"""
+    S = windshield_surface()
+
+    def normal(u, v):  # 面の外向き（前・上）
+        e = 1e-3
+        du = S(min(u + e, 1.0), v) - S(max(u - e, -1.0), v)
+        dv = S(u, min(v + e, 1.0)) - S(u, max(v - e, 0.0))
+        return dv.cross(du).normalized()
+
+    bm = bmesh.new()
+    # ガラス: ふちは枠の中に隠れるので、少し内側まで
+    nu, nv = 24, 10
+    rings = []
+    for j in range(nv + 1):
+        v = 0.97 * j / nv
+        us = [-0.97 + 1.94 * i / nu for i in range(nu + 1)]
+        front = [S(u, v) for u in us]
+        back = [S(u, v) - normal(u, v) * 0.008 for u in reversed(us)]
+        rings.append([tuple(p) for p in front + back])
+    loft_strips(bm, rings, 0)
+    # 枠: 左の柱（下 → 上）→ 上の枠（左 → 右）→ 右の柱（上 → 下）
+    path = [(-1.0, k / 8) for k in range(9)] + [(-1.0 + 2 * k / 16, 1.0) for k in range(1, 16)] + [(1.0, 1 - k / 8) for k in range(9)]
+    width, depth = 0.05, 0.035
+    frame_rings = []
+    for u, v in path:
+        p, n = S(u, v), normal(u, v)
+        du = -math.copysign(1.0, u) if abs(u) > 0.999 else 0.0
+        dv = -1.0 if v > 0.999 else 0.0
+        q = S(u + du * 0.08, v + dv * 0.08)
+        inward = q - p
+        inward = (inward - n * inward.dot(n)).normalized()
+        a = p - inward * 0.01
+        b = p + inward * (width - 0.01)
+        frame_rings.append([tuple(a + n * depth * 0.5), tuple(b + n * depth * 0.5), tuple(b - n * depth * 0.5), tuple(a - n * depth * 0.5)])
+    loft_strips(bm, frame_rings, 1)
+    top = S(0.0, 1.0)
+    print(f"[CAR] フロントガラス: 上の枠の高さ {top.z + depth * 0.5:.3f} m・下の幅 {2 * S(1.0, 0.0).x:.3f} m・上の幅 {2 * S(1.0, 1.0).x:.3f} m")
+    return finish("Windshield", bm, [glass, dark], smooth=True, sharp_deg=50)
+
+
+def seat_layout():
+    """座席の左右の位置（x のリスト）・背もたれの後ろの前後の位置・座面の前の端・床の高さ。"""
+    cfg = P["parts"]["seats"]
+    xs = [view_point("top", px, py)[0] for px, py in cfg["top"]["centers"]]
+    # 左右の真ん中から同じだけ離す（図の読み取りの 1 画素の差で、左右がずれないように）
+    half = sum(abs(x) for x in xs) / len(xs)
+    xs = [math.copysign(half, x) for x in xs]
+    y_back = side_px(cfg["side"]["back"], 0)[0]
+    y_front = side_px(cfg["side"]["front"], 0)[0]
+    # 床: 座席のくぼみ（features）の底。光線を上から当てて調べる（決めうちの高さにしない）
+    floors = []
+    for x in xs:
+        loc, _ = surface((x, (y_back + y_front) / 2, 3.0), (0, 0, -1))
+        floors.append(loc.z if loc is not None else 0.3)
+    return xs, y_back, y_front, floors
+
+
+def build_seats(seat_mat, shell_mat):
+    """座席 2 つ（バケットシート）。座面・背もたれ（上が細い）・横のふくらみ。背もたれは 15 度後ろへ倒す。"""
+    xs, y_back, y_front, floors = seat_layout()
+    bm = bmesh.new()
+    recline = math.radians(15)
+    for x, floor in zip(xs, floors):
+        y0 = y_back + 0.10                       # 背もたれの前の面の下
+        length = max(0.35, y_front - y0)         # 座面の前後の長さ
+        # 座面（前が 3cm 高い）と、座る所の左右のふくらみ
+        for f in box_between(bm, [(x - 0.24, y0, floor), (x + 0.24, y0, floor), (x + 0.24, y0 + length, floor), (x - 0.24, y0 + length, floor),
+                                  (x - 0.24, y0, floor + 0.12), (x + 0.24, y0, floor + 0.12), (x + 0.24, y0 + length, floor + 0.15), (x - 0.24, y0 + length, floor + 0.15)]):
+            f.material_index = 0
+        for sx in (-1, 1):
+            xa, xb = x + sx * 0.19, x + sx * 0.25
+            for f in box_between(bm, [(xa, y0, floor + 0.1), (xb, y0, floor + 0.1), (xb, y0 + length * 0.9, floor + 0.12), (xa, y0 + length * 0.9, floor + 0.12),
+                                      (xa, y0, floor + 0.18), (xb, y0, floor + 0.18), (xb, y0 + length * 0.9, floor + 0.2), (xa, y0 + length * 0.9, floor + 0.2)]):
+                f.material_index = 1
+
+        # 背もたれ: 下の幅 0.50m → 上の幅 0.30m、高さ 0.52m、厚さ 0.10m。下の前の角を中心に後ろへ倒す
+        def back_point(dx, h, t):
+            return (x + dx, y0 - h * math.sin(recline) - t * math.cos(recline), floor + 0.08 + h * math.cos(recline) - t * math.sin(recline))
+        h1 = 0.52
+        for f in box_between(bm, [back_point(-0.25, 0, 0), back_point(0.25, 0, 0), back_point(0.25, 0, 0.10), back_point(-0.25, 0, 0.10),
+                                  back_point(-0.15, h1, 0), back_point(0.15, h1, 0), back_point(0.15, h1, 0.10), back_point(-0.15, h1, 0.10)]):
+            f.material_index = 1
+        # 背もたれの前のクッション（少し細く、前へ 3cm）
+        for f in box_between(bm, [back_point(-0.19, 0.08, -0.03), back_point(0.19, 0.08, -0.03), back_point(0.19, 0.08, 0.0), back_point(-0.19, 0.08, 0.0),
+                                  back_point(-0.11, h1 - 0.04, -0.03), back_point(0.11, h1 - 0.04, -0.03), back_point(0.11, h1 - 0.04, 0.0), back_point(-0.11, h1 - 0.04, 0.0)]):
+            f.material_index = 0
+    bmesh.ops.bevel(bm, geom=list(bm.edges), offset=0.012, segments=2, affect="EDGES", clamp_overlap=True)
+    print(f"[CAR] 座席: x = {', '.join(f'{x:.3f}' for x in xs)} m・床の高さ {', '.join(f'{z:.3f}' for z in floors)} m")
+    return finish("Seats", bm, [seat_mat, shell_mat], smooth=True, sharp_deg=60)
+
+
+def build_roll_hoops(metal):
+    """座席の後ろの、輪の形のロールバー（ひっくり返ったときに守る棒）。座席ごとに 1 つ、上が少し後ろへ傾く。"""
+    cfg = P["parts"]["rollHoops"]
+    xs, _, _, _ = seat_layout()
+    ya = side_px(cfg["side"]["x"][0], 0)[0]
+    yb_ = side_px(cfg["side"]["x"][1], 0)[0]
+    y_mid = (ya + yb_) / 2
+    z_top = side_px(0, cfg["side"]["top"])[1]
+    belt = surface((xs[0] + 0.34, y_mid, 3.0), (0, 0, -1))[0]
+    z_base = (belt.z if belt is not None else z_top - 0.3) - 0.12   # ボディに 12cm 埋める
+    half, r = 0.16, 0.024
+    rake = math.radians(8)
+    bm = bmesh.new()
+    for x in xs:
+        path = []
+        z_bend = z_top - r - half
+        for k in range(5):  # 左の足（下 → 上）
+            path.append((x - half, 0.0, z_base + (z_bend - z_base) * k / 5))
+        for k in range(13):  # 上の半円
+            a = math.pi * k / 12
+            path.append((x - half * math.cos(a), 0.0, z_bend + half * math.sin(a)))
+        for k in range(1, 6):  # 右の足（上 → 下）
+            path.append((x + half, 0.0, z_bend - (z_bend - z_base) * k / 5))
+        path = [(px, y_mid - (pz - z_base) * math.tan(rake), pz) for px, _, pz in path]
+        tube(bm, path, r, 0, segs=12)
+    print(f"[CAR] ロールバー: 上の高さ {z_top:.3f} m・付け根 {z_base:.3f} m")
+    return finish("RollHoops", bm, [metal], smooth=True, sharp_deg=60)
+
+
+def build_steering(dark):
+    """ハンドル（右ハンドル。日本の車）: 輪・真ん中・3 本の腕・前へのびる軸。"""
+    xs, y_back, y_front, floors = seat_layout()
+    x = max(xs)  # 右の座席（+X が右）
+    belt = side_px(0, P["parts"]["windshield"]["side"]["baseRear"][1])[1] if "windshield" in P["parts"] else max(floors) + 0.4
+    center = Vector((x, y_front + 0.08, belt - 0.13))
+    tilt = math.radians(28)                         # 上が運転する人の方へ傾く
+    n = Vector((0.0, -math.cos(tilt), math.sin(tilt)))  # 輪の面の向き（運転する人の方）
+    side = Vector((1.0, 0.0, 0.0))
+    up = n.cross(side).normalized()
+    if up.z < 0:
+        up = -up
+    radius = 0.18
+    bm = bmesh.new()
+    ring = [tuple(center + radius * (math.cos(2 * math.pi * k / 40) * side + math.sin(2 * math.pi * k / 40) * up)) for k in range(40)]
+    tube(bm, ring, 0.016, 0, segs=10, loop=True)
+    for ang in (0.0, math.pi, -math.pi / 2):        # 左右と下の腕
+        end = center + radius * (math.cos(ang) * side + math.sin(ang) * up)
+        tube(bm, [tuple(center), tuple(center + (end - center) * 0.5), tuple(end)], 0.012, 0, segs=8)
+    hub = [tuple(center - n * 0.03), tuple(center - n * 0.01)]
+    tube(bm, hub, 0.05, 0, segs=16)
+    column_end = center - n * 0.38 + Vector((0, 0, -0.08))
+    tube(bm, [tuple(center - n * 0.02), tuple(column_end)], 0.03, 0, segs=10)
+    print(f"[CAR] ハンドル: 真ん中 ({center.x:.3f}, {center.y:.3f}, {center.z:.3f}) m")
+    return finish("Steering", bm, [dark], smooth=True, sharp_deg=60)
+
+
 
 # =====================================================================================
 # ゲーム（Unity）に入れる FBX
@@ -1357,7 +1571,8 @@ def build_mirrors(paint, dark, mirror):
 
 # FBX に入れる部品の名前（ゲームの CarFactory は、この名前で部品を探す）
 EXPORT_PARTS = ["Body", "Mirror_R", "Mirror_L", "Exhaust", "Projectors", "Intercooler", "Rivets",
-                "Splitter", "Canards", "SideSkirts", "Wing_Lip", "Wing_Duck", "Wing_GT"]
+                "Splitter", "Canards", "SideSkirts", "Wing_Lip", "Wing_Duck", "Wing_GT",
+                "Windshield", "Seats", "RollHoops", "Steering"]  # 最後の 4 つは屋根の無い車だけ
 
 
 def export_fbx(path):
@@ -1532,8 +1747,10 @@ def render_all(meta):
                               ("close_flare_rear", (-2.6, wheel_y[1] - 1.6, 1.35), (-0.8, wheel_y[1] - 0.1, 0.62)),
                               # 後ろのランプ・前のライトを近くから（丸いランプの形・すじの端を見る。2026-12-06）
                               ("close_rear", (0.9, Y_REAR - 2.2, 1.15), (-0.35, Y_REAR, 0.7)),
-                              ("close_front", (0.9, Y_FRONT + 2.2, 1.1), (-0.35, Y_FRONT, 0.6))):
-        if not want(name):
+                              ("close_front", (0.9, Y_FRONT + 2.2, 1.1), (-0.35, Y_FRONT, 0.6)),
+                              # 屋根の無い車の座席まわり（斜め後ろの上から。2026-12-06）
+                              ("close_cockpit", (-1.9, -2.3, 2.3), (0.0, 0.0, 0.55))):
+        if not want(name) or (name == "close_cockpit" and "seats" not in P.get("parts", {})):
             continue
         cam = camera(f"Cam_{name}", loc, (0, 0, 0), lens=50)
         look_at(cam, target)
@@ -1625,6 +1842,12 @@ def main():
     body = build_body()
     for m in (paint, glass, head, dark, tail, gap, housing, plate, tail_bar):
         body.data.materials.append(m)
+    # 図の中の線から作る形（features）が、上のほかの材料を使うときだけ足す（Kogarashi S の座席の後ろのカバーの Carbon など。
+    # 使わない車には足さない。足すと、使わない材料も FBX に入るので）
+    extra = {f.get(k) for f in P.get("features", []) for k in ("material", "wall", "on")} - {None}
+    for m in (carbon, metal):
+        if m.name in extra and m.name not in body.data.materials:
+            body.data.materials.append(m)
     cut_wheel_arches(body, well)
     shape_regions(body)
     BODY.append(body)
@@ -1633,6 +1856,16 @@ def main():
     body.data.set_sharp_from_angle(angle=math.radians(50))
     build_wheels(tire, rim, inner, nut, disc, caliper)
     build_mirrors(paint, dark, mirror_glass)
+    # 屋根の無い車（設定の parts に書いてあるときだけ）: フロントガラス・座席・ロールバー・ハンドル
+    parts_cfg = P.get("parts", {})
+    if "windshield" in parts_cfg:
+        build_windshield(glass, dark)
+    if "seats" in parts_cfg:
+        seat = material("Seat", (0.035, 0.035, 0.038), roughness=0.85)  # 座席の布（ゲームでは CarFactory の Seat）
+        build_seats(seat, carbon)
+        build_steering(dark)
+    if "rollHoops" in parts_cfg:
+        build_roll_hoops(metal)
     # ウイングの 3 段階（ゲームのエアロパーツ）: 0 = リップ・1 = ダックテール・2 = GT ウイング（図の羽）。
     # 0 と 1 はボディと同じ色（ゲームで塗装の色を替えると一緒に替わる）
     lip = build_trunk_spoiler("Wing_Lip", 0.018, 0.07, paint)

@@ -42,8 +42,9 @@ namespace Mocer.Vehicle
         /// <summary>
         /// 車によって無いことがある部品（図に描いてある車だけ作る）: ヘッドライトの丸いレンズ・グリルの奥のインタークーラー・
         /// オーバーフェンダーのリベット。無ければ、ヘッドライトの光はボディのヘッドライトの面の所に置く。
+        /// 屋根の無い車（Kogarashi S）だけの部品: フロントガラス・座席・ロールバー・ハンドル（2026-12-06）。
         /// </summary>
-        public static readonly string[] OptionalModelParts = { "Projectors", "Intercooler", "Rivets" };
+        public static readonly string[] OptionalModelParts = { "Projectors", "Intercooler", "Rivets", "Windshield", "Seats", "RollHoops", "Steering" };
 
         /// <summary>エアロの「フルエアロ」（ウイングの段階 2）のときだけ出す部品（前の下の板・前の角の小さな羽・横の下の板）。</summary>
         public static readonly string[] FullAeroParts = { "Splitter", "Canards", "SideSkirts" };
@@ -111,7 +112,11 @@ namespace Mocer.Vehicle
             return Resources.Load<GameObject>(ModelFolder + spec.body.visualModel);
         }
 
-        /// <summary>3D モデルのボディ（部品「Body」）の範囲（車の中の座標）。3D モデルが無ければ false。</summary>
+        /// <summary>
+        /// 3D モデルのボディ（部品「Body」）の範囲（車の中の座標）。3D モデルが無ければ false。当たり判定の箱の大きさに使う。
+        /// 屋根の無い車（Kogarashi S）は、ボディの上がドアの縁の高さなので、フロントガラス（部品「Windshield」）の上の枠までを含める
+        /// （屋根のある車の、屋根の高さの代わり。2026-12-06）。
+        /// </summary>
         public static bool ModelBodyBounds(CarSpec spec, out Bounds bounds)
         {
             bounds = default;
@@ -120,6 +125,13 @@ namespace Mocer.Vehicle
             if (body == null || !body.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null) return false;
             bounds = filter.sharedMesh.bounds;
             bounds.center += body.localPosition;
+            Transform windshield = model.transform.Find("Windshield");
+            if (windshield != null && windshield.TryGetComponent(out MeshFilter glass) && glass.sharedMesh != null)
+            {
+                Bounds g = glass.sharedMesh.bounds;
+                g.center += windshield.localPosition;
+                bounds.Encapsulate(g);
+            }
             return true;
         }
 
@@ -453,7 +465,7 @@ namespace Mocer.Vehicle
         {
             "Paint", "Rim", "Glass", "Tire", "Headlight", "Taillight", "Dark", "WheelWell", "Gap", "RimInner", "Nut",
             "BrakeDisc", "Caliper", "WingCarbon", "Carbon", "Chrome", "Aluminium", "LightHousing", "Plate", "MirrorGlass",
-            "Lens", "TaillightBar"
+            "Lens", "TaillightBar", "Seat"
         };
 
         /// <summary>
@@ -487,6 +499,7 @@ namespace Mocer.Vehicle
                 case "MirrorGlass": return MakeMaterial(Grey(0.8f), 0.97f, 1f);             // ドアミラーの鏡
                 case "Lens": return MakeMaterial(Grey(0.95f), 0.95f, 0f, new Color(0.9f, 0.92f, 1f) * 0.8f);              // ヘッドライトの丸いレンズ（いつも少し光る）
                 case "TaillightBar": return MakeMaterial(new Color(0.95f, 0.15f, 0.1f), 0.9f, 0f, new Color(1f, 0.08f, 0.04f) * 1.6f); // テールランプの中の光る帯
+                case "Seat": return MakeMaterial(Grey(0.16f), 0.12f);                       // 座席の布（屋根の無い車。くぼみの Dark より少し明るく、つやは無し）
                 default:
                     Debug.LogWarning($"[CarFactory] 3D モデルの材料「{name}」の色が決まっていないので、暗い灰色にした");
                     return MakeMaterial(Grey(0.1f), 0.4f);

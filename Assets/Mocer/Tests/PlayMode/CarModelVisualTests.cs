@@ -286,7 +286,7 @@ namespace Mocer.Tests
                 shotCars++;
             }
             Debug.Log($"[CARMODEL] ほかの車を {shotCars} 台撮った");
-            Assert.GreaterOrEqual(shotCars, 4, "五車種のシートから作った車（Tsumuji・Hibari・Ikazuchi・Oboro）は 3D モデル");
+            Assert.GreaterOrEqual(shotCars, 5, "五車種のシートから作った車（Tsumuji・Kogarashi・Hibari・Ikazuchi・Oboro）は 3D モデル");
         }
     }
 }

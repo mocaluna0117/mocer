@@ -195,7 +195,8 @@ namespace Mocer.Vehicle
             spec.displayName = "Kogarashi S";
             var size = new Vector3(1.68f, 1.23f, 3.95f);
             spec.body = new BodySpec { mass = 1020f, wheelbase = 2.27f, frontWeightRatio = 0.51f, comHeight = 0.44f,
-                                       inertia = InertiaFor(1020f, size), size = size, groundClearance = 0.13f, style = BodyStyle.Roadster };
+                                       inertia = InertiaFor(1020f, size), size = size, groundClearance = 0.13f, style = BodyStyle.Roadster,
+                                       visualModel = "KogarashiS" }; // ユーザーの図（五車種のシート）から Claude が Blender で作った 3D モデル（屋根の無い車。2026-12-06）
             spec.front = Axle(1.42f, 30000f, 2200f, 3900f, 11000f, 0.30f, 0.205f, 0.95f, -1.5f,
                               new TireParams { peakFrictionLat = 1.06f, peakFrictionLong = 1.08f });
             spec.rear = Axle(1.43f, 26000f, 2000f, 3500f, 5000f, 0.30f, 0.205f, 1.0f, -1.0f,

@@ -116,6 +116,7 @@ def main():
     z_bot = np.zeros(len(xs))
     bot_valid = np.ones(len(xs), bool)
     deck = np.array(side["rearDeck"], float)
+    over = np.array(side["topOverride"], float) if "topOverride" in side else None
     for i, x in enumerate(xs):
         col = np.where(sil["side"][:, x - sx0])[0]
         if len(col) == 0:
@@ -124,6 +125,9 @@ def main():
         top_y = col.min() + sy0
         if x >= deck[0, 0]:  # 羽（リアウイング）の所は、トランクの線（設定の rearDeck）を使う
             top_y = np.interp(x, deck[:, 0], deck[:, 1])
+        if over is not None and over[0, 0] <= x <= over[-1, 0]:
+            # 屋根の無い車: フロントガラス・ロールバーの所は、ドアの上の縁の線（設定の topOverride）を使う（2026-12-06、Kogarashi S）
+            top_y = np.interp(x, over[:, 0], over[:, 1])
         z_top[i] = top_y
         z_bot[i] = col.max() + sy0
         for wx, _ in side["wheels"]:  # タイヤの所は、ボディの下の線がわからないので、前後からつなぐ
@@ -158,6 +162,19 @@ def main():
     u_top = (t_cols - top["front"]) / (top["rear"] - top["front"])
     u_side = (xs - side["front"]) / (side["rear"] - side["front"])
     plan_at_side = np.interp(u_side, u_top, plan)
+
+    # ---- 前・後ろの図の「屋根」の行 ----
+    # 前・後ろの図の行は、地面の行 → 0m、roof の行 → 車の高さ（height）として高さに直す（build_car.py の view_point と断面の形）。
+    # 屋根の無い車（Kogarashi S）は、車の高さ（座席の後ろのカバーの上）の所に、前・後ろの図では何も描いていない（フロントガラスが見える）。
+    # 設定に anchor: [その図の行, 横の図の行]（両方の図に描いてある物。ライトの真ん中など）があれば、その 2 つが同じ高さになるように
+    # roof の行を計算する（その上の、ボディでない行は skipY で飛ばす）。2026-12-06
+    height_m = float(Z(z_top.min()))
+    for name in ("front", "rear"):
+        v = cfg[name]
+        if "anchor" in v:
+            view_row, side_row = v["anchor"]
+            v["roof"] = int(round(v["ground"] - (v["ground"] - view_row) * height_m / float(Z(side_row))))
+            print(f"{name} の図の roof の行: {v['roof']:.1f}（{view_row} の行 = 横の図の {side_row} の行 = {float(Z(side_row)):.3f} m）")
 
     # ---- 前・後ろの図: 高さごとの幅（断面の形。いちばん広い所を 1 とした割合） ----
     def template(view, name):

@@ -70,8 +70,13 @@ namespace Mocer.Tests
 
             foreach (string part in CarFactory.ModelPartNames)
                 Assert.IsNotNull(model.transform.Find(part), part + " が無い");
-            foreach (string part in CarFactory.OptionalModelParts)
+            // 車によって無い部品のうち、Kaze 200T にあるもの（レンズ・インタークーラー・リベット）と、無いもの（屋根の無い車だけの部品）
+            foreach (string part in new[] { "Projectors", "Intercooler", "Rivets" })
                 Assert.IsNotNull(model.transform.Find(part), part + " が無い（Kaze 200T にはある）");
+            foreach (string part in new[] { "Windshield", "Seats", "RollHoops", "Steering" })
+                Assert.IsNull(model.transform.Find(part), part + " は屋根の無い車だけ（Kaze 200T には無い）");
+            foreach (string part in CarFactory.OptionalModelParts)
+                StringAssert.IsMatch("^(Projectors|Intercooler|Rivets|Windshield|Seats|RollHoops|Steering)$", part, "上の 2 つの一覧に無い、車によって無い部品");
             foreach ((string _, string part) in CarLooks.WingStyles)
                 Assert.IsNotNull(model.transform.Find(part), part + " が無い");
 
@@ -159,7 +164,9 @@ namespace Mocer.Tests
                 // ボディのいちばん下は 4cm より上（描いたタイヤが大きい図では車体を下げるので、地面すれすれになったことがある。
                 // 設定の minGroundClearance で持ち上げる。1 台目の Kaze 200T は 0.052m）
                 Assert.Greater(body.min.y, 0.04f, $"{entry.name} のボディの下が地面に近すぎる");
-                Assert.AreEqual(spec.body.size.y, body.max.y, 0.12f, $"{entry.name} の屋根の高さ（性能データの高さと大きくは違わない）");
+                // 屋根の高さ（性能データの高さと大きくは違わない）。屋根の無い車は、フロントガラスの上の枠（CarFactory.ModelBodyBounds。当たり判定の箱の上）
+                Assert.IsTrue(CarFactory.ModelBodyBounds(spec, out Bounds outer));
+                Assert.AreEqual(spec.body.size.y, outer.max.y, 0.12f, $"{entry.name} の屋根の高さ（性能データの高さと大きくは違わない）");
                 Assert.Greater(body.max.z, halfBase + wheelRadius, $"{entry.name} の前の端は、前のタイヤより前（前が +Z）");
                 Assert.Less(body.min.z, -halfBase - wheelRadius, $"{entry.name} の後ろの端は、後ろのタイヤより後ろ");
                 // 車輪はボディの幅の中（タイヤの外側 = トレッドの半分 + タイヤの幅の半分）
@@ -180,10 +187,21 @@ namespace Mocer.Tests
                 Assert.Less(MeshBounds(model.transform.Find("Exhaust")).center.z, -1.3f, $"{entry.name} のマフラーは後ろ");
                 Assert.Greater(SubMeshBounds(model.transform.Find("Body"), "Headlight").center.z, 1.3f, $"{entry.name} のヘッドライトは前");
                 Assert.Greater(MeshBounds(model.transform.Find("Wing_GT")).center.y, body.max.y * 0.7f, $"{entry.name} のウイングは上");
+                // 屋根の無い車: フロントガラスは前の方の上、座席はボディの中（床がボディの下より上）
+                Transform windshield = model.transform.Find("Windshield");
+                if (windshield != null)
+                {
+                    Bounds glass = MeshBounds(windshield);
+                    Assert.Greater(glass.center.z, 0f, $"{entry.name} のフロントガラスは前の方");
+                    Assert.Greater(glass.max.y, body.max.y, $"{entry.name} のフロントガラスはボディより上まである");
+                    Bounds seats = MeshBounds(model.transform.Find("Seats"));
+                    Assert.Greater(seats.min.y, body.min.y, $"{entry.name} の座席は床の上");
+                    Assert.Less(seats.max.x, body.max.x, $"{entry.name} の座席はボディの幅の中");
+                }
                 Object.DestroyImmediate(spec);
             }
             Debug.Log(log.ToString());
-            Assert.GreaterOrEqual(count, 5, "3D モデルのある車が 5 台以上（Kaze 200T・Tsumuji 16V・Hibari MR・Ikazuchi 4WD・Oboro GT）");
+            Assert.GreaterOrEqual(count, 6, "6 台とも 3D モデル（Kaze 200T・Tsumuji 16V・Kogarashi S・Hibari MR・Ikazuchi 4WD・Oboro GT）");
         }
     }
 }
