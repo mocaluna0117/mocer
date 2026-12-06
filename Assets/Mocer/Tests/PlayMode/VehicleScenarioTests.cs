@@ -677,6 +677,97 @@ namespace Mocer.Tests
         }
 
         /// <summary>
+        /// ユーザーの試走（2026-12-07）を、上達と切り分けて確かめる（数値を残すだけ。合否は付けない）。
+        /// 試走はアッカーマン率 0 → 0.25 → 0.5 → 0.75 → 1 の順に走ったので、上達の分と区別できない。
+        /// さらに 0 の走りだけ、後輪が 65〜75% 減っていた。そこで、同じ押し方にそろえて比べる。
+        /// 車はユーザーのセーブと同じ: Kaze 200T に 6 つのパーツ（切れ角 50° のキット・LSD・軽量化・車高調・ブレーキ・エアロ）とドリフト用タイヤ。
+        /// 押し方は「ヘアピンの調査_減速してから…」と同じ（減速 → ↓と→ を 0.3 秒 → →と↑ → 20° からは角度を見て ←→ を押し分ける。↑ は押しっぱなし）。
+        /// 角度を見てから押すまでの遅れは 0.15 秒と 0.4 秒の 2 通り（遅いほど人に近い）。
+        /// </summary>
+        [Test]
+        public void ヘアピンの調査_ユーザーの車で_アッカーマン率と後輪の減りを比べる()
+        {
+            var sb = new StringBuilder();
+            string[] userParts = { "aero2", "weight3", "susp1", "steer1", "lsd2", "brake2" };
+            foreach (float rearWear in new[] { 0.05f, 0.7f })
+            foreach (float delay in new[] { 0.15f, 0.4f })
+            foreach (float ack in new[] { 0f, 0.75f, 1f })
+            {
+                int spins = 0, runs = 0;
+                float angleSum = 0f, speedSum = 0f;
+                var parts = new StringBuilder();
+                foreach ((float entry, float turn) in new[] { (70f, 40f), (80f, 45f), (90f, 50f) })
+                {
+                    TearDown(); SetUp();
+                    RebuildCar("drift", userParts);
+                    spec.steering.ackermann = ack;
+                    UseRearTires(rearWear, 60f); // ユーザーの記録では、ドリフト中の後輪は 55〜60℃くらい
+                    int phase = 0;
+                    float accelAt = 0f, maxDrift = 0f, driftSum = 0f, kmhAt3 = -1f;
+                    int driftCount = 0;
+                    // 遅れて見えるドリフト角（delay 秒前の角度）
+                    var history = new float[Mathf.Max(1, Mathf.RoundToInt(delay / Dt))];
+                    int head = 0;
+                    DriftResult r = Drive(ControlProfile.Keyboard(), entry, 3, 8f, (t, seen) =>
+                    {
+                        float now = DriftAngle();
+                        float late = history[head];
+                        history[head] = now;
+                        head = (head + 1) % history.Length;
+                        float kmh = car.Body.linearVelocity.magnitude * 3.6f;
+                        if (phase == 0 && kmh <= turn) { phase = 1; accelAt = t; }
+                        if (phase == 1 && t - accelAt >= 0.3f) { phase = 2; accelAt = t; }
+                        if (phase < 2) return new RawInput { steer = phase == 1 ? 1f : 0f, brake = 1f };
+                        float since = t - accelAt;
+                        if (since < 4f)
+                        {
+                            maxDrift = Mathf.Max(maxDrift, Mathf.Abs(now));
+                            if (since >= 1f) { driftSum += Mathf.Abs(now); driftCount++; }
+                        }
+                        if (kmhAt3 < 0f && since >= 3f) kmhAt3 = kmh;
+                        if (phase == 2 && late >= 20f) phase = 3;
+                        if (phase == 2) return new RawInput { steer = 1f, throttle = 1f };
+                        float steer = late > 35f ? -1f : (late < 15f ? 1f : 0f);
+                        return new RawInput { steer = steer, throttle = 1f };
+                    });
+                    runs++;
+                    if (r.spun) spins++;
+                    else { angleSum += driftCount > 0 ? driftSum / driftCount : 0f; speedSum += kmhAt3; }
+                    parts.Append($" {entry:0}→{turn:0}[{(r.spun ? "スピン" : $"最大{maxDrift:0}° 平均{(driftCount > 0 ? driftSum / driftCount : 0f):0}° 3秒後{kmhAt3:0}km/h")}]");
+                }
+                int ok = runs - spins;
+                sb.Append($"\n  後輪{rearWear * 100f:0}% 遅れ{delay:0.00}秒 アッカーマン{ack:0.00}: スピン{spins}/{runs} " +
+                          $"平均角{(ok > 0 ? angleSum / ok : 0f):0}° 3秒後{(ok > 0 ? speedSum / ok : 0f):0}km/h |{parts}");
+            }
+            Report("ヘアピンの調査（ユーザーの車・アッカーマン率と後輪の減り）:" + sb);
+        }
+
+        /// <summary>
+        /// アッカーマン率を 0.5 以上にすると、熱いタイヤで切り返したあとの速さが急に落ちる（0.25 で 46km/h → 0.5 で 11km/h）。
+        /// その理由を見るため、同じ操作（70km/h → と↑で 25° から 1 秒 → ← と↑を押し続ける）を 0.25 と 0.5 で、0.25 秒ごとに記録する。
+        /// </summary>
+        [Test]
+        public void アッカーマンの調査_熱いタイヤで切り返したあとの速さ()
+        {
+            var sb = new StringBuilder();
+            int savedEvery = driveLogEvery;
+            driveLogEvery = 25;
+            foreach (float ack in new[] { 0.25f, 0.5f })
+            {
+                TearDown(); SetUp();
+                spec.steering.ackermann = ack;
+                car.simulateTires = true;
+                car.tires[0] = car.tires[1] = new TireState { wear = 0.02f, temperature = 45f };
+                car.tires[2] = car.tires[3] = new TireState { wear = 0.27f, temperature = 115f };
+                FeelResult f = TryDrift(70f, 3, 8f, t => RightAndThrottle, 25f, 1f, t => new RawInput { steer = -1f, throttle = 1f });
+                sb.Append($"\n アッカーマン{ack:0.00}: {f.angleAtChange:0}°で切り替え→ {(f.switchTime >= 0f ? $"{f.switchTime:0.0}秒で反対向き" : "反対向きにならない")} " +
+                          $"最大{f.maxAngle:0}° 終了時{f.endSpeed:0}km/h{(f.spun ? " スピン" : "")}{f.log}");
+            }
+            driveLogEvery = savedEvery;
+            Report("アッカーマンの調査（熱いタイヤで切り返し）:" + sb);
+        }
+
+        /// <summary>
         /// アクセルの効き方（EngineSpec.throttleProgression）を比べる（2026-12-07 の試し。数値を残すだけ）。
         /// ・アクセル半分で、全開の何割の空気を吸えるか（回転ごと）
         /// ・まっすぐ、アクセル半分で発進したときの 3 秒後の速さ

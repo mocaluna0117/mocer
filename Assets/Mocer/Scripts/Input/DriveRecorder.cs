@@ -151,7 +151,12 @@ namespace Mocer.Controls
             writer.WriteLine($"# 日時: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             writer.WriteLine($"# シーン: {scene}");
             writer.WriteLine($"# 車: {(spec != null ? spec.displayName : "-")}（{(spec != null ? spec.drivetrain.LayoutName : "-")}） 切れ角 {(spec != null ? spec.steering.maxAngleDeg : 0f):0}°");
-            writer.WriteLine($"# 操作: {device} / キー配置: {(input != null ? input.Layout.displayName : "-")} / ドリフト補助: {(input != null && input.DriftAssist ? "入" : "切")}");
+            // 試走で値を変えて比べるしくみ（アッカーマン・アクセルの効き方・AT）の値も残す。
+            // 記録だけではどの値で走ったか分からず、走った順番から推し量るしかなかったため（2026-12-07）
+            if (spec != null)
+                writer.WriteLine($"# 試しの設定: アッカーマン率 {spec.steering.ackermann:0.00} / アクセルの効き方 {spec.engine.throttleProgression:0.00} / " +
+                                 $"AT 空転中も上限で上げる {(spec.gearbox.upshiftAtLimiterWhileSliding ? "入" : "切")}");
+            writer.WriteLine($"# 操作: {device} / キー配置:{(input != null ? input.Layout.displayName : "-")} / ドリフト補助: {(input != null && input.DriftAssist ? "入" : "切")}");
             writer.WriteLine("# 列: t=秒 ev=出来事 mark=印の番号 kmh=速さ gear=ギア rpm=エンジン回転 dev=K(キーボード)/P(ゲームパッド)");
             writer.WriteLine("#     in_*=押したキー（steer 右+ / thr アクセル / brk ブレーキ / hb サイドブレーキ）");
             writer.WriteLine("#     steer_deg=前輪の角度（右+） thr/brk/hb=補助のあとで車に渡した値");

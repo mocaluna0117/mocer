@@ -55,6 +55,7 @@ namespace Mocer.Tests
             Directory.Delete(folder, true);
 
             Assert.IsTrue(lines[0].StartsWith("# MOCER 走りの記録"), "先頭に説明がある");
+            Assert.IsTrue(lines.Any(l => l.StartsWith("# 試しの設定: アッカーマン率")), "試しの設定の値が残る");
             string[] header = lines.First(l => l.StartsWith("t,")).Split(',');
             string[][] rows = lines.Where(l => !l.StartsWith("#") && !l.StartsWith("t,")).Select(l => l.Split(',')).ToArray();
             int markCol = System.Array.IndexOf(header, "mark"), evCol = System.Array.IndexOf(header, "ev");
