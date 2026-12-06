@@ -55,6 +55,11 @@ namespace Mocer.Vehicle
         /// <summary>いまのブレーキの踏み具合 0〜1（車体側が毎ステップ書き込む。ブレーキ中のシフトダウンの判断に使う）。</summary>
         public float BrakeInput;
 
+        /// <summary>GearboxSpec.upshiftAtLimiterWhileSliding で、上限に当たり続けてから上げるまでの時間 [秒]。</summary>
+        public const float LimiterUpshiftDelay = 0.3f;
+
+        float limiterTime; // 空転しながら回転の上限に当たっている時間 [秒]
+
         /// <summary>
         /// ブレーキ中のシフトダウンで、落としたあとの回転がこれ以下なら1段下げる [rpm]。
         /// 「シフトアップする回転 − この値」を上限にする（車ごとに回せる回転が違うため）。
@@ -168,6 +173,9 @@ namespace Mocer.Vehicle
             EngineSpec e = spec.engine;
             float rpm = omega * RadToRpm;
 
+            // アクセルの効き方（低い回転では、浅く踏んでも力が出る）。アイドリング維持の自動のアクセルには掛けない
+            throttle = EffectiveThrottle(throttle, rpm);
+
             // アイドリング維持: 回転が落ちすぎたら自動で少しアクセルを開ける
             if (rpm < e.idleRpm)
                 throttle = Mathf.Max(throttle, Mathf.Clamp01((e.idleRpm - rpm) / 150f));
@@ -184,6 +192,29 @@ namespace Mocer.Vehicle
             float friction = e.frictionBase + e.frictionPerKrpm * rpm / 1000f;
             return throttle * (full + friction) - friction;
         }
+
+        /// <summary>
+        /// ペダルの踏み量 throttle（0〜1）から、エンジンが実際に吸える空気の割合（0〜1）を求める。
+        ///
+        /// アクセルは、エンジンが吸う空気を絞る弁（スロットル）を開け閉めする。
+        /// 低い回転では、エンジンが 1 秒に吸いたい空気が少ないので、弁を少し開けただけで足りて、全開に近い力が出る。
+        /// 高い回転では、たくさん吸いたいので、弁の開き方どおりに力が絞られる。
+        /// これを「1 − (1 − 踏み量)^k」で表す。k は低い回転（アイドリング）で LowRpmProgression、回転の上限で 1（比例）。
+        /// EngineSpec.throttleProgression（0〜1）で、比例（0）と本物寄り（1）の間を決める。0 なら踏み量そのまま（前と同じ）。
+        /// 踏み量が 0 と 1 のときは、どの値でも 0 と 1 のまま（全開の力とエンジンブレーキは変わらない）。
+        /// </summary>
+        public float EffectiveThrottle(float throttle, float rpm)
+        {
+            EngineSpec e = spec.engine;
+            float progression = Mathf.Clamp01(e.throttleProgression);
+            if (progression <= 0f || throttle <= 0f || throttle >= 1f) return throttle;
+            float high = Mathf.InverseLerp(e.idleRpm, e.redlineRpm, rpm); // 0 = アイドリング、1 = 回転の上限
+            float k = Mathf.Lerp(1f, Mathf.Lerp(LowRpmProgression, 1f, high), progression);
+            return 1f - Mathf.Pow(1f - throttle, k);
+        }
+
+        /// <summary>アイドリング付近での k（大きいほど、浅く踏んでも力が出る）。3 なら、アクセル半分で全開の約 9 割の空気。</summary>
+        public const float LowRpmProgression = 3f;
 
         // ---- ターボ ---------------------------------------------------------
         /// <summary>その回転数で、十分待てばブーストがどこまでかかるか 0〜1。低回転では排気が弱くかからない。</summary>
@@ -218,7 +249,8 @@ namespace Mocer.Vehicle
                 return;
             }
             float rpm = EngineRpm;
-            float target = Mathf.Clamp01(throttle) * SteadyBoost(rpm);
+            // ブーストは吸う空気の量で決まるので、エンジンの力と同じ「アクセルの効き方」を使う
+            float target = EffectiveThrottle(Mathf.Clamp01(throttle), rpm) * SteadyBoost(rpm);
             float tau = target > Boost
                 ? e.turboLag * Mathf.Clamp(4000f / Mathf.Max(rpm, 500f), 0.6f, 2.5f)
                 : 0.35f; // アクセルを戻したとき。タービンは惰性で回り続けるので、すぐには落ちない
@@ -537,7 +569,21 @@ namespace Mocer.Vehicle
             if (wheels[FrontLeft].driveShare > 0f && wheels[RearLeft].driveShare > 0f)
                 maxSlip = Mathf.Max(maxSlip, Mathf.Max(Mathf.Abs(wheels[FrontLeft].slipRatio), Mathf.Abs(wheels[FrontRight].slipRatio)));
             bool sliding = maxSlip > 0.25f;
-            if (sliding) return;
+            if (sliding)
+            {
+                // 試し（初期値は切）: 空転したまま回転の上限に当たり続けているなら、1 段上げる
+                if (g.upshiftAtLimiterWhileSliding && Gear < GearCount && throttle > 0.5f)
+                {
+                    limiterTime = EngineRpm > spec.engine.redlineRpm - 300f ? limiterTime + dt : 0f;
+                    if (limiterTime > LimiterUpshiftDelay)
+                    {
+                        limiterTime = 0f;
+                        BeginShift(Gear + 1);
+                    }
+                }
+                return;
+            }
+            limiterTime = 0f;
 
             // 「路面の速さ」から、いまのギアでのエンジン回転数を求める（車輪の回転ではなく実際の車速を使う）
             float roadSpeed = 0.5f * (Mathf.Abs(wa.vLong) + Mathf.Abs(wb.vLong));

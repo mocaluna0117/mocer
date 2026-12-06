@@ -619,6 +619,90 @@ namespace Mocer.Tests
             Report("ヘアピンの調査（→と↑を押し続ける）:" + sb);
         }
 
+        /// <summary>
+        /// ヘアピンで、減速してからドリフトに入るときの AT のギアの選び方を比べる（2026-12-07 の試し。数値を残すだけ）。
+        /// ユーザーの記録では、40〜55km/h で全開にすると AT が 1 速まで落とし、後輪が空転して回転の上限に張りついていた
+        /// （空転している間は変速しないため）。
+        /// ・空転していても、上限に当たり続けたら上げる（GearboxSpec.upshiftAtLimiterWhileSliding）: 切（いま）/ 入
+        /// （キックダウンの上限を 4000rpm にする案も試したが、ブレーキ中のシフトダウンで ↑ の前に 1 速に入っているので効かなかった）
+        /// 減速（↓）→ ↓と→ を 0.3 秒 → → と ↑。20° になったら、35° を超えたら ←、15° を切ったら → を押す（↑ は押しっぱなし）
+        /// </summary>
+        [Test]
+        public void ヘアピンの調査_減速してからドリフトに入るときの_ATのギアの選び方()
+        {
+            var sb = new StringBuilder();
+            var configs = new (string name, bool upshift)[]
+            {
+                ("いま（空転中は変速しない）", false),
+                ("空転中も上限で上げる", true),
+            };
+            foreach ((float entry, float turn) in new[] { (70f, 40f), (80f, 45f), (90f, 50f) })
+            foreach (var c in configs)
+            {
+                TearDown(); SetUp();
+                car.spec.gearbox.upshiftAtLimiterWhileSliding = c.upshift;
+                int phase = 0;
+                float accelAt = 0f, firstGearTime = 0f, limiterTime = 0f, maxDrift = 0f, driftSum = 0f, kmhAt3 = -1f;
+                int driftCount = 0, gearAtAccel = 0;
+                string gears = "";
+                DriftResult r = Drive(ControlProfile.Keyboard(), entry, 3, 8f, (t, seen) =>
+                {
+                    float kmh = car.Body.linearVelocity.magnitude * 3.6f;
+                    if (phase == 0 && kmh <= turn) { phase = 1; accelAt = t; }
+                    if (phase == 1 && t - accelAt >= 0.3f) { phase = 2; accelAt = t; }
+                    if (phase < 2) return new RawInput { steer = phase == 1 ? 1f : 0f, brake = 1f };
+                    float since = t - accelAt;
+                    if (gearAtAccel == 0) gearAtAccel = car.Powertrain.Gear;
+                    if (since < 4f)
+                    {
+                        if (car.Powertrain.Gear == 1) firstGearTime += Dt;
+                        if (car.Powertrain.EngineRpm >= car.spec.engine.redlineRpm - 200f) limiterTime += Dt;
+                        float drift = Mathf.Abs(DriftAngle());
+                        maxDrift = Mathf.Max(maxDrift, drift);
+                        if (since >= 1f) { driftSum += drift; driftCount++; }
+                        string g = car.Powertrain.Gear.ToString();
+                        if (!gears.EndsWith(g)) gears += (gears.Length > 0 ? "→" : "") + g;
+                    }
+                    if (kmhAt3 < 0f && since >= 3f) kmhAt3 = kmh;
+                    // 「ヘアピンの立ち上がり」のテストと同じ押し方: 20° になるまで → と ↑、そのあとは角度を見て ←→ を押し分ける
+                    if (phase == 2 && seen >= 20f) phase = 3;
+                    if (phase == 2) return new RawInput { steer = 1f, throttle = 1f };
+                    float steer = seen > 35f ? -1f : (seen < 15f ? 1f : 0f);
+                    return new RawInput { steer = steer, throttle = 1f };
+                });
+                sb.Append($"\n  {entry:0}→{turn:0}km/h {c.name}: ↑のときのギア{gearAtAccel}速 ギア{gears} 1速{firstGearTime:0.0}秒 上限{limiterTime:0.0}秒 " +
+                          $"ドリフト角 最大{maxDrift:0}° 1〜4秒の平均{(driftCount > 0 ? driftSum / driftCount : 0f):0}° 3秒後{kmhAt3:0}km/h{(r.spun ? " スピン" : "")}");
+            }
+            Report("ヘアピンの調査（減速→ドリフト、AT のギア）:" + sb);
+        }
+
+        /// <summary>
+        /// アクセルの効き方（EngineSpec.throttleProgression）を比べる（2026-12-07 の試し。数値を残すだけ）。
+        /// ・アクセル半分で、全開の何割の空気を吸えるか（回転ごと）
+        /// ・まっすぐ、アクセル半分で発進したときの 3 秒後の速さ
+        /// </summary>
+        [Test]
+        public void アクセルの効き方の調査_アクセル半分の発進()
+        {
+            var sb = new StringBuilder();
+            float original = spec.engine.throttleProgression;
+            foreach (float p in new[] { 0f, 0.5f, 1f })
+            {
+                TearDown(); SetUp();
+                spec.engine.throttleProgression = p;
+                sb.Append($"\n  効き方{p:0.0}: 全開の何割の空気 [アクセル 1/4・1/2・3/4]");
+                foreach (float rpm in new[] { 1500f, 3000f, 5000f, 7000f })
+                    sb.Append($" {rpm:0}rpm[{car.Powertrain.EffectiveThrottle(0.25f, rpm):0.00}・{car.Powertrain.EffectiveThrottle(0.5f, rpm):0.00}・{car.Powertrain.EffectiveThrottle(0.75f, rpm):0.00}]");
+                Settle(1f);
+                car.Powertrain.AutoShift = true;
+                float s0 = time;
+                while (time - s0 < 3f) Step(new DriverCommand { throttle = 0.5f });
+                sb.Append($" / アクセル半分の発進: 3秒で{car.SpeedKmh:0.0}km/h");
+            }
+            spec.engine.throttleProgression = original;
+            Report("アクセルの効き方:" + sb);
+        }
+
         [Test]
         public void キーボード_サイドブレーキで振り出して押しっぱなしでもスピンしない()
         {

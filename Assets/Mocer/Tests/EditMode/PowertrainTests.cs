@@ -428,5 +428,33 @@ namespace Mocer.Tests
             }
             Assert.GreaterOrEqual(powertrain.Gear, 3, $"53m/s(約190km/h)なら3速以上のはず");
         }
+
+        // ---- アクセルの効き方（2026-12-07 の試し） ----
+
+        [Test]
+        public void アクセルの効き方0なら_踏み量そのまま()
+        {
+            spec.engine.throttleProgression = 0f;
+            foreach (float rpm in new[] { 1000f, 3000f, 6000f })
+            foreach (float a in new[] { 0f, 0.25f, 0.5f, 0.75f, 1f })
+                Assert.AreEqual(a, powertrain.EffectiveThrottle(a, rpm), 0f, $"{rpm}rpm 踏み量{a}");
+        }
+
+        [Test]
+        public void アクセルの効き方1なら_低い回転では浅く踏んでも力が出て_高い回転では踏み量に近い()
+        {
+            spec.engine.throttleProgression = 1f;
+            float idle = spec.engine.idleRpm, redline = spec.engine.redlineRpm;
+            // アイドリングでは k = 3: アクセル半分で 1 − 0.5³ = 0.875
+            Assert.AreEqual(0.875f, powertrain.EffectiveThrottle(0.5f, idle), 1e-4f);
+            // 回転の上限では比例（踏み量そのまま）
+            Assert.AreEqual(0.5f, powertrain.EffectiveThrottle(0.5f, redline), 1e-4f);
+            // 全開と、離したときは変わらない（全開の力・エンジンブレーキは同じ）
+            Assert.AreEqual(1f, powertrain.EffectiveThrottle(1f, 2000f));
+            Assert.AreEqual(0f, powertrain.EffectiveThrottle(0f, 2000f));
+            // 踏むほど、回転が低いほど大きい
+            Assert.Less(powertrain.EffectiveThrottle(0.25f, 2000f), powertrain.EffectiveThrottle(0.5f, 2000f));
+            Assert.Greater(powertrain.EffectiveThrottle(0.5f, 2000f), powertrain.EffectiveThrottle(0.5f, 5000f));
+        }
     }
 }

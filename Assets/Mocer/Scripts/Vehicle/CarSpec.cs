@@ -124,6 +124,12 @@ namespace Mocer.Vehicle
         [Tooltip("エンジン内部の抵抗 [N·m / 1000rpm]。エンジンブレーキの強さを決める")]
         public float frictionPerKrpm = 9f;
 
+        [Tooltip("アクセルの効き方 0〜1（2026-12-07 に試しに作った。どれにするかはユーザーと決める）。\n" +
+                 "0 = アクセルの量とエンジンの力が比例する（アクセル半分なら、全開の約半分の力）。前と同じ。\n" +
+                 "1 = 本物のエンジンに近い効き方。アクセルは吸う空気を絞る弁なので、空気をあまり吸わない低い回転では、浅く踏んでも全開に近い力が出る。" +
+                 "高い回転ほど、アクセルの量どおりの力に近づく。全開とアクセルを離したときの力は変わらない")]
+        [Range(0f, 1f)] public float throttleProgression = 0f;
+
         [Header("ターボ")]
         [Tooltip("ターボ付きか。ターボは排気の勢いで空気を押し込むので、踏んでから力が出るまでに遅れ（ターボラグ）がある")]
         public bool turbo = true;
@@ -147,6 +153,10 @@ namespace Mocer.Vehicle
     {
         [Tooltip("各ギアのギア比（1速から順に）")]
         public float[] ratios = { 3.321f, 1.902f, 1.308f, 1.000f, 0.759f };
+
+        [Tooltip("AT で、駆動輪が空転していても、回転の上限に 0.3 秒当たり続けたら 1 段上げるか（2026-12-07 に試しに作った。どうするかはユーザーと決める）。\n" +
+                 "切（前と同じ）: 空転している間は変速しない。ヘアピンでブレーキして 1 速に入ったまま全開にすると、後輪が空転して回転の上限に張りつくことがある")]
+        public bool upshiftAtLimiterWhileSliding = false;
 
         [Tooltip("バックギアのギア比")]
         public float reverseRatio = 3.382f;
