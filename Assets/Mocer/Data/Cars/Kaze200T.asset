@@ -202,6 +202,7 @@ MonoBehaviour:
     inertia: 0.2
     frictionBase: 15
     frictionPerKrpm: 9
+    throttleProgression: 0
     turbo: 1
     boostGain: 0.7
     spoolStartRpm: 1800
@@ -214,6 +215,7 @@ MonoBehaviour:
     - 1.308
     - 1
     - 0.759
+    upshiftAtLimiterWhileSliding: 0
     reverseRatio: 3.382
     finalDrive: 4.083
     shiftTime: 0.22
@@ -245,6 +247,7 @@ MonoBehaviour:
     handbrakeTorque: 2600
   steering:
     maxAngleDeg: 40
+    ackermann: 0.75
   aero:
     dragArea: 0.57
     downforceFront: 0.05
