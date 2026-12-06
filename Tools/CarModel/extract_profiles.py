@@ -34,7 +34,22 @@ def load(config_path):
     gray = cv2.imdecode(np.fromfile(image_path, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)  # 日本語のファイル名でも読めるように
     if gray is None:
         sys.exit(f"画像が読めません: {image_path}")
+    erase_annotations(gray, cfg.get("erase", []))
     return cfg, gray
+
+
+def erase_annotations(gray, items):
+    """図に書き込まれた寸法の線・点線・文字など、車でない物を白で消す（設定の erase に書いたときだけ。2026-12-07、H1〜H4 の図から）。
+    元の画像は変えない（読みこんだあとの画素だけを消す）。
+      {"rect": [左, 上, 右, 下]}                 … 四角の範囲を消す
+      {"line": [[x, y], [x, y], ...], "width": 6} … 折れ線に沿って、その太さで消す（車の線をまたぐ点線など）"""
+    for item in items:
+        if "rect" in item:
+            x0, y0, x1, y1 = (int(round(v)) for v in item["rect"])
+            gray[y0:y1, x0:x1] = 255
+        elif "line" in item:
+            points = np.round(np.array(item["line"], float)).astype(np.int32).reshape(-1, 1, 2)
+            cv2.polylines(gray, [points], False, 255, int(item.get("width", 6)))
 
 
 def silhouette(gray, view):
@@ -51,6 +66,13 @@ def silhouette(gray, view):
     cv2.floodFill(pad, mask, (0, 0), 128)
     car = (pad[1:-1, 1:-1] != 128).astype(np.uint8)
     car = cv2.erode(car, np.ones((3, 3), np.uint8))
+    if view.get("keepLargest"):
+        # 図のまわりの寸法の点線などが、車から離れた小さな島として残るので、いちばん大きなかたまり（車）だけを残す
+        # （設定の図に keepLargest: true と書いたときだけ。2026-12-07、H1〜H4 の図から）
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(car, connectivity=8)
+        if count > 2:
+            biggest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+            car = (labels == biggest).astype(np.uint8)
     return car.astype(bool)
 
 
