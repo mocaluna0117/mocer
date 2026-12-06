@@ -178,9 +178,9 @@ docs/                   この資料と README の画像
 
 ## 車の見た目
 
-- `CarFactory` が組み立てる。`CarSpec.body.visualModel` に名前がある車（いまは Kaze 200T の `Kaze200T`）は、`Resources/Cars/<名前>.fbx` の 3D モデルで、無い車は箱と円柱の仮ボディで作る（モデルが読めないときも仮ボディ）
-- 3D モデルは、ユーザーの三面図から Claude が Blender で作る（`Tools/CarModel/`。[car-looks.md](car-looks.md#車のデザイン2026-12-06)）。FBX には、ボディ・部品・ウイングぜんぶ・車輪 1 つ（原点・右の向き）・ブレーキの右と左が入っている。取り込みの設定は `Editor/CarModelImport.cs`（大きさ 1・軸の違いを焼き込む・動きやカメラは取り込まない）
-- 材料は、FBX の材料の名前（`Paint`・`Glass`・`Rim` など）を見て、URP の材料に付け替える（`CarFactory.ModelMaterial`）。ボディの色・ホイールの色・ガラス・タイヤ・ライトは、仮ボディと同じ `CarVisualMaterials`（ガレージの色・シーンの相手の車の色）。光る材料（ヘッドライトのレンズ・テールランプの帯）は `_EMISSION` を入れ、「GI での光り方」を Baked にする
+- `CarFactory` が組み立てる。`CarSpec.body.visualModel` に名前がある車（いまは Kaze 200T・Tsumuji 16V・Hibari MR・Ikazuchi 4WD・Oboro GT。FBX の名前は車の名前から空白を除いたもの。Kogarashi S はまだ無い）は、`Resources/Cars/<名前>.fbx` の 3D モデルで、無い車は箱と円柱の仮ボディで作る（モデルが読めないときも仮ボディ）
+- 3D モデルは、ユーザーの三面図から Claude が Blender で作る（`Tools/CarModel/`。[car-looks.md](car-looks.md#車のデザイン2026-12-06)）。FBX には、ボディ・部品・ウイングぜんぶ・車輪 1 つ（原点・右の向き）・ブレーキの右と左が入っている。取り込みの設定は `Editor/CarModelImport.cs`（大きさ 1・軸の違いを焼き込む・動きやカメラは取り込まない。`Resources/Cars/` のどの FBX にも効く）。どの車にも要る部品は `CarFactory.ModelPartNames`、車によって無い部品（ヘッドライトの丸いレンズ `Projectors`・インタークーラー・リベット）は `OptionalModelParts`。使える材料の名前は `ModelMaterialNames`（EditMode のテストが、どの FBX の材料もこの中にあるかを確かめる）
+- 材料は、FBX の材料の名前（`Paint`・`Glass`・`Rim` など）を見て、URP の材料に付け替える（`CarFactory.ModelMaterial`）。ボディの色・ホイールの色・ガラス・タイヤ・ライトは、仮ボディと同じ `CarVisualMaterials`（ガレージの色・シーンの相手の車の色）。光る材料（ヘッドライトのレンズ・テールランプの帯）は `_EMISSION` を入れ、「GI での光り方」を Baked にする。ヘッドライトの光（Light）は、丸いレンズ（`Projectors`）の所、無い車はボディのライトの材料（`Headlight`）の所に置く（`CarFactory.MaterialArea`）
 - リアウイングは、エアロパーツの段階で替わる: 0 = リップ・1 = ダックテール・2 = GT ウイング。段階 2（フルエアロ）のときだけ、スプリッター・カナード・サイドスカートも出す（`CarFactory.FullAeroParts`）。GT ウイングの形は 5 つ（`CarLooks.WingStyles`）から、ガレージの「見た目」で選ぶ（`PlayerProfile.wingStyle`、車ごと。2,000 円。見た目だけで走りは同じ）。3D モデルの無い車は、これまでどおり箱のウイング（形は選べない）
 - 車輪: 走り（CarSpec）の位置に 4 つのピボット（`Wheel_FL` など。`VehicleController` が上下・ハンドル・回転を付ける）を作り、その下にモデルの車輪を写す（左は 180 度回す）。ブレーキは回らないので、別の入れ物（`Brake_FL` など、`VehicleController.brakeVisuals`）に入れ、上下とハンドルの向きだけを合わせる
 - **当たり判定**: 3D モデルのある車は、モデルのボディ（`Body` の部品）の大きさの箱（`CarFactory.ModelBodyBounds`。Kaze 200T: 長さ 4.08m・幅 1.746m・上は屋根の高さ 1.14m。下の面は `groundClearance` のまま）。2026-12-06 にユーザーが合わせると決めた（前は `CarSpec.body.size` の 4.45m × 1.70m）。無い車は、いままでどおり `CarSpec.body.size` の箱。回りにくさ（慣性モーメント）と重心は性能データの数字なので、箱の大きさでは変わらない。AI が前の車との間をはかる長さ（`AIDriver`）は、いまも `CarSpec.body.size.z`
@@ -223,6 +223,6 @@ docs/                   この資料と README の画像
 | カメラは Cinemachine の追従カメラ | **Cinemachine は使っていない**（パッケージも入れていない）。自作の `ChaseCamera` で、車の向きと実際に進む方向を混ぜた方向の後ろにカメラを置く（ドリフト中に進む先が見えるように） |
 | スプライン（Splines パッケージ）から道路を作る | **Splines は使っていない**（パッケージも入れていない）。コースの形は `TrackLibrary` の点の並びから、自作の `TrackPath` / `TrackMeshBuilder` で作る |
 | タイヤの力にセルフアライニングトルク（ハンドルが自然にまっすぐ戻る力）を含める | **タイヤの力の計算には入っていない。** ハンドルの補正（`SteeringFilter`）の中で、手を離すと前輪が進む方向を向くように、似た動きをさせている |
-| 車の見た目を M9 で差し替える | **Kaze 200T だけ 3D モデルにした（2026-12-06）**。ユーザーの三面図から Claude が Blender で作った（上の「車の見た目」）。ほかの 5 台は、まだ箱を組み合わせた形 |
+| 車の見た目を M9 で差し替える | **6 台のうち 5 台を 3D モデルにした（2026-12-06）**。ユーザーの三面図から Claude が Blender で作った（上の「車の見た目」）。Kogarashi S（オープンカー）は、まだ箱を組み合わせた形 |
 
 **計画になかったが、途中の要望で足したもの**: 走行ライン（緑・黄・赤）、ドリフト補助（F キー）、キー配置の切り替え（K キー）、タイトル画面・設定・一時停止メニュー、旧セーブの引き継ぎ、テストの消音。

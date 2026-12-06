@@ -1,5 +1,10 @@
 # 車の図（四面図）と、図から作った設定・形の数字は git に入れる（図から車を作り直せるように）。
 # 道具で作り直せるもの（画像・.blend・見比べる画像など）は入れない。
+# 1 台目（Kaze 200T）は out/ の直下、2 台目からは out/<車の名前>/ の中（config.json と profiles.json だけ入れる）
 out/*
 !out/car1_config.json
 !out/profiles.json
+!out/*/
+out/*/*
+!out/*/config.json
+!out/*/profiles.json

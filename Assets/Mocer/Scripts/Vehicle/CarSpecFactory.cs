@@ -158,7 +158,8 @@ namespace Mocer.Vehicle
             spec.displayName = "Tsumuji 16V";
             var size = new Vector3(1.69f, 1.36f, 3.95f);
             spec.body = new BodySpec { mass = 1060f, wheelbase = 2.45f, frontWeightRatio = 0.62f, comHeight = 0.48f,
-                                       inertia = InertiaFor(1060f, size), size = size, groundClearance = 0.14f, style = BodyStyle.Hatchback };
+                                       inertia = InertiaFor(1060f, size), size = size, groundClearance = 0.14f, style = BodyStyle.Hatchback,
+                                       visualModel = "Tsumuji16V" }; // ユーザーの図（五車種のシート）から Claude が Blender で作った 3D モデル（2026-12-06）
             spec.front = Axle(1.47f, 32000f, 2300f, 4000f, 9000f, 0.30f, 0.195f, 0.9f, -1.5f,
                               new TireParams { peakFrictionLat = 1.05f, peakFrictionLong = 1.08f });
             // 後ろのスタビを強めにして、アクセルを戻したときに少しお尻が回る（FFでも曲がりやすく）
@@ -226,7 +227,8 @@ namespace Mocer.Vehicle
             var size = new Vector3(1.70f, 1.20f, 3.90f);
             // エンジンが真ん中にあり、重さが後ろ寄り（後輪がよく踏ん張るぶん、限界を超えると急に回る）
             spec.body = new BodySpec { mass = 1000f, wheelbase = 2.40f, frontWeightRatio = 0.42f, comHeight = 0.45f,
-                                       inertia = InertiaFor(1000f, size), size = size, groundClearance = 0.13f, style = BodyStyle.Midship };
+                                       inertia = InertiaFor(1000f, size), size = size, groundClearance = 0.13f, style = BodyStyle.Midship,
+                                       visualModel = "HibariMR" }; // ユーザーの図（五車種のシート）から Claude が Blender で作った 3D モデル（2026-12-06）
             spec.front = Axle(1.45f, 30000f, 2200f, 3900f, 9000f, 0.30f, 0.195f, 0.9f, -1.5f,
                               new TireParams { peakFrictionLat = 1.04f, peakFrictionLong = 1.06f });
             spec.rear = Axle(1.45f, 38000f, 2600f, 4400f, 7000f, 0.31f, 0.225f, 1.1f, -1.2f,
@@ -256,7 +258,8 @@ namespace Mocer.Vehicle
             spec.displayName = "Ikazuchi 4WD";
             var size = new Vector3(1.74f, 1.44f, 4.45f);
             spec.body = new BodySpec { mass = 1420f, wheelbase = 2.62f, frontWeightRatio = 0.58f, comHeight = 0.50f,
-                                       inertia = InertiaFor(1420f, size), size = size, groundClearance = 0.15f, style = BodyStyle.Sedan };
+                                       inertia = InertiaFor(1420f, size), size = size, groundClearance = 0.15f, style = BodyStyle.Sedan,
+                                       visualModel = "Ikazuchi4WD" }; // ユーザーの図（五車種のシート）から Claude が Blender で作った 3D モデル（2026-12-06）
             spec.front = Axle(1.51f, 40000f, 2700f, 4800f, 13000f, 0.32f, 0.225f, 1.2f, -1.5f,
                               new TireParams { peakFrictionLat = 1.06f, peakFrictionLong = 1.08f });
             spec.rear = Axle(1.51f, 36000f, 2500f, 4400f, 9000f, 0.32f, 0.225f, 1.2f, -1.0f,
@@ -291,7 +294,8 @@ namespace Mocer.Vehicle
             spec.displayName = "Oboro GT";
             var size = new Vector3(1.78f, 1.30f, 4.60f);
             spec.body = new BodySpec { mass = 1480f, wheelbase = 2.65f, frontWeightRatio = 0.53f, comHeight = 0.48f,
-                                       inertia = InertiaFor(1480f, size), size = size, groundClearance = 0.13f, style = BodyStyle.GT };
+                                       inertia = InertiaFor(1480f, size), size = size, groundClearance = 0.13f, style = BodyStyle.GT,
+                                       visualModel = "OboroGT" }; // ユーザーの図（五車種のシート）から Claude が Blender で作った 3D モデル（2026-12-06）
             spec.front = Axle(1.52f, 42000f, 2800f, 5000f, 15000f, 0.33f, 0.235f, 1.3f, -1.5f,
                               new TireParams { peakFrictionLat = 1.10f, peakFrictionLong = 1.12f });
             spec.rear = Axle(1.53f, 38000f, 2600f, 4600f, 7000f, 0.33f, 0.255f, 1.4f, -1.0f,

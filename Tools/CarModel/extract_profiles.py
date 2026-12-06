@@ -92,16 +92,19 @@ def main():
     (fx, fy), (rx, ry) = side["wheels"]
     s = phys["wheelbase"] / (rx - fx)                                # 1 画素 = s [m]
     x_mid = (fx + rx) / 2
+    # 横の図が、縦と横で違う割合で描かれていることがある（タイヤが横長の楕円に見える。AI で描いた図など）。
+    # 設定に tireRadiusPxV（タイヤの縦の半径の画素）があれば、タイヤが丸くなるように縦の縮尺を直す
+    s_v = s * side["tireRadiusPx"] / side["tireRadiusPxV"] if "tireRadiusPxV" in side else s
     # 描いたタイヤは、ゲームのタイヤより小さいことがある。タイヤの中心の高さをゲームに合わせるため、車体を持ち上げる
     wheel_center_px = side["ground"] - (fy + ry) / 2
-    raise_m = phys["tireRadius"] - wheel_center_px * s
-    print(f"縮尺 {s * 1000:.3f} mm/画素  描いたタイヤの半径 {side['tireRadiusPx'] * s:.3f} m（ゲーム {phys['tireRadius']} m）  車体を {raise_m * 100:.1f} cm 上げる")
+    raise_m = phys["tireRadius"] - wheel_center_px * s_v
+    print(f"縮尺 {s * 1000:.3f} mm/画素（縦 {s_v * 1000:.3f}）  描いたタイヤの半径 {side['tireRadiusPx'] * s:.3f} m（ゲーム {phys['tireRadius']} m）  車体を {raise_m * 100:.1f} cm 上げる")
 
     def Y(x):  # 画像の横の位置 → 車の前後（前が +）
         return (x_mid - np.asarray(x, float)) * s
 
     def Z(y):  # 画像の縦の位置 → 高さ
-        return (side["ground"] - np.asarray(y, float)) * s + raise_m
+        return (side["ground"] - np.asarray(y, float)) * s_v + raise_m
 
     # ---- 横の図: 前後の各位置での、上の線と下の線 ----
     sil = {}
@@ -127,6 +130,15 @@ def main():
             if abs(x - wx) < side["wheelSkip"]:
                 bot_valid[i] = False
     z_bot = interpolate_gaps(z_bot, bot_valid)
+    # ボディの下の線の高さ [m]。描いたタイヤがゲームより大きい図では、車体を下げるので（raise がマイナス）、
+    # 地面すれすれに描いた横の板やリップが、地面の高さ（0m）まで下がった。設定に minGroundClearance があれば、
+    # それより下は持ち上げる（2026-12-06。1 台目は設定に無いので今のまま。1 台目のいちばん低い所は 0.052m）
+    bottom_m = Z(z_bot)
+    if "minGroundClearance" in cfg:
+        low = bottom_m < cfg["minGroundClearance"]
+        if low.any():
+            print(f"ボディの下を {cfg['minGroundClearance']} m まで持ち上げた所: {low.sum()} か所（いちばん低かったのは {bottom_m.min():.3f} m）")
+        bottom_m = np.maximum(bottom_m, cfg["minGroundClearance"])
     print(f"長さ {(xs[-1] - xs[0]) * s:.3f} m  高さ {Z(z_top.min()):.3f} m")
 
     # ---- 上の図: 前後の各位置での幅（いちばん広い所を 1 とした割合） ----
@@ -191,7 +203,8 @@ def main():
                 if area is not None:
                     lab[area & sil[name]] = code
         # 中に細かい線が多い所（ライト）は、塗りつぶしではなく、外の縁をなぞった多角形で決める
-        for key, code in (("lightPolys", LABEL_LIGHT), ("tailPolys", LABEL_TAIL), ("darkPolys", LABEL_DARK)):
+        # glassPolys: 塗りつぶせないガラス（黒く塗って描いてあるピラーなど。2026-12-06 から）
+        for key, code in (("glassPolys", LABEL_GLASS), ("lightPolys", LABEL_LIGHT), ("tailPolys", LABEL_TAIL), ("darkPolys", LABEL_DARK)):
             for poly in view.get(key, []):
                 pts = (np.array(poly, np.int32) - [x0, y0]).reshape(-1, 1, 2)
                 area = np.zeros_like(lab)
@@ -211,7 +224,12 @@ def main():
                 pad = np.concatenate([pts[-k:], pts, pts[:k]])
                 kernel = np.ones(2 * k + 1) / (2 * k + 1)
                 smooth = np.stack([np.convolve(pad[:, 0], kernel, "valid"), np.convolve(pad[:, 1], kernel, "valid")], axis=1)
-                simple = cv2.approxPolyDP(smooth.astype(np.float32).reshape(-1, 1, 2), 0.6, True)[:, 0, :]
+                # 線を減らすときの、元の線からのずれの許し [画素]。0.6 だと、小さな丸いランプ（半径 9 画素）が
+                # 8 角形になったので、設定に "fineRegions": true があれば、小さい形ほど細かくする（2026-12-06。1 台目は今のまま）
+                eps = 0.6
+                if cfg.get("fineRegions"):
+                    eps = min(0.6, 0.012 * np.sqrt(cv2.contourArea(c)))
+                simple = cv2.approxPolyDP(smooth.astype(np.float32).reshape(-1, 1, 2), eps, True)[:, 0, :]
                 regions.append({"view": name, "label": int(code), "points": (simple + [x0, y0]).round(2).tolist()})
         tint = preview[y0:y1, x0:x1]
         for code, c in colors.items():
@@ -221,7 +239,7 @@ def main():
     cv2.imwrite(os.path.join(out, "check_labels.png"), preview)
 
     # 画像の位置と、車の座標のつなぎ方（Blender で、面がどの図のどこに当たるかを調べるため）
-    views_out["side"].update({"xMid": x_mid, "ground": side["ground"], "scale": s, "raise": raise_m})
+    views_out["side"].update({"xMid": x_mid, "ground": side["ground"], "scale": s, "scaleV": s_v, "raise": raise_m})
     # 上の図: 前後は横の図の長さに合わせ、左右は幅（half_width）に合わせる
     t_center = None
     col_mid = np.where(sil["top"][:, (top["front"] + top["rear"]) // 2 - tx0])[0]
@@ -240,7 +258,7 @@ def main():
         "halfWidth": half_width,
         "stationsY": Y(xs).tolist(),           # 前から後ろへ
         "zTop": Z(z_top).tolist(),
-        "zBottom": Z(z_bot).tolist(),
+        "zBottom": bottom_m.tolist(),
         "plan": plan_at_side.tolist(),          # その位置の幅の割合（いちばん広い所 = 1）
         "frontTemplate": {"t": tf.tolist(), "w": wf.tolist()},
         "rearTemplate": {"t": tr.tolist(), "w": wr.tolist()},

@@ -108,7 +108,7 @@ namespace Mocer.Tests
             FindButton("ブルー").onClick.Invoke();
             yield return null;
             Assert.AreEqual(4, GameProfile.Current.paint, "青に塗った");
-            Color shown = garage.car.transform.Find("Visual/BodyCenter").GetComponent<Renderer>().sharedMaterial.color;
+            Color shown = CarFactory.PaintColor(garage.car); // 仮ボディでも 3D モデルでも、ボディの色
             Assert.AreEqual(CarLooks.Paint(4).b, shown.b, 0.01f, "回転台の車も青になる");
             Capture(ui, "Logs/garage_looks.png");
             // 元の車へ戻す（このあとの確認のため）
@@ -200,8 +200,12 @@ namespace Mocer.Tests
             float mass = car.Body.mass;
             Vector3 colliderSize = car.GetComponentInChildren<BoxCollider>().size;
             Transform visual = car.transform.Find("Visual");
-            Color bodyColor = visual.Find("BodyCenter").GetComponent<Renderer>().sharedMaterial.color;
-            bool gtWing = visual.Find("WingStayL") != null;
+            Color bodyColor = CarFactory.PaintColor(car); // 仮ボディでも 3D モデルでも、ボディの色
+            // GT ウイング: 3D モデルの車は、選んだ形の部品が出ている。仮ボディは支柱の箱がある
+            bool hasModel = CarFactory.ModelBodyBounds(car.spec, out Bounds modelBody);
+            Transform modelWing = visual.Find("Model/" + CarLooks.WingStyles[CarLooks.ClampWingStyle(profile.wingStyle)].part);
+            bool gtWing = hasModel ? modelWing != null && modelWing.gameObject.activeSelf : visual.Find("WingStayL") != null;
+            float expectedLength = hasModel ? modelBody.size.z : 3.90f; // 3D モデルの車の当たり判定は、ボディの大きさ（2026-12-06 の決定）
             int wheels = car.wheelVisuals != null ? car.wheelVisuals.Length : 0;
             bool lights = car.headlights != null && car.headlights.Length == 2 && car.headlights[0] != null;
             Debug.Log($"[SCENARIO] 乗り換えた車: {name}（{layout}） 車重{mass:0}kg 当たり判定{colliderSize} 色{bodyColor} GTウイング{gtWing} ホイール{wheels} ライト{lights}");
@@ -212,7 +216,7 @@ namespace Mocer.Tests
             Assert.AreEqual("Hibari MR", name);
             Assert.AreEqual("MR", layout);
             Assert.AreEqual(1000f, mass, 1f);
-            Assert.AreEqual(3.90f, colliderSize.z, 0.01f, "当たり判定もその車の大きさ");
+            Assert.AreEqual(expectedLength, colliderSize.z, 0.01f, "当たり判定もその車の大きさ");
             Assert.AreEqual(CarLooks.Paint(4).r, bodyColor.r, 0.01f, "ボディの色");
             Assert.IsTrue(gtWing, "エアロLv2でGTウイング");
             Assert.AreEqual(4, wheels);

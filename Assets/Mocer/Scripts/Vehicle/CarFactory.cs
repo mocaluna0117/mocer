@@ -17,7 +17,7 @@ namespace Mocer.Vehicle
     /// <summary>
     /// CarSpec から車の GameObject を組み立てる。
     /// 見た目は 2 通り:
-    /// - 3D モデル（BodySpec.visualModel に名前がある車。Resources/Cars/ の FBX。いまは Kaze 200T だけ）
+    /// - 3D モデル（BodySpec.visualModel に名前がある車。Resources/Cars/ の FBX。Kaze 200T・Oboro GT など）
     /// - 箱と円柱を組み合わせた「仮ボディ」（3D モデルがまだ無い車。モデルが読めないときもこちら）
     /// エディタのシーン作成メニューと、自動テストの両方から使う。
     /// </summary>
@@ -31,12 +31,19 @@ namespace Mocer.Vehicle
         /// <summary>
         /// 3D モデルの中の部品の名前（Blender の Tools/CarModel/build_car.py の EXPORT_PARTS と同じ。GT ウイングのいろいろは CarLooks.WingStyles）。
         /// Wheel は原点に置いた車輪 1 つ（右の車輪の向き）、Brake_R / Brake_L は右と左のブレーキ。ここで 4 つの車輪の位置に置き直す。
+        /// どの車にもある部品だけ。車によって無いことがある部品は OptionalModelParts。
         /// </summary>
         public static readonly string[] ModelPartNames =
         {
-            "Body", "Mirror_R", "Mirror_L", "Exhaust", "Projectors", "Intercooler", "Rivets",
+            "Body", "Mirror_R", "Mirror_L", "Exhaust",
             "Splitter", "Canards", "SideSkirts", "Wing_Lip", "Wing_Duck", "Wing_GT", "Wheel", "Brake_R", "Brake_L"
         };
+
+        /// <summary>
+        /// 車によって無いことがある部品（図に描いてある車だけ作る）: ヘッドライトの丸いレンズ・グリルの奥のインタークーラー・
+        /// オーバーフェンダーのリベット。無ければ、ヘッドライトの光はボディのヘッドライトの面の所に置く。
+        /// </summary>
+        public static readonly string[] OptionalModelParts = { "Projectors", "Intercooler", "Rivets" };
 
         /// <summary>エアロの「フルエアロ」（ウイングの段階 2）のときだけ出す部品（前の下の板・前の角の小さな羽・横の下の板）。</summary>
         public static readonly string[] FullAeroParts = { "Splitter", "Canards", "SideSkirts" };
@@ -312,6 +319,9 @@ namespace Mocer.Vehicle
             model.name = "Model";
             model.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
 
+            // ボディのヘッドライトの面の範囲（レンズの部品が無い車で、ヘッドライトの光を置く所。付け替える前の材料の名前で探す）
+            Bounds? headlightArea = MaterialArea(model.transform.Find("Body"), "Headlight");
+
             // 材料を付け替える（同じ名前の材料は、この車の中で 1 つを使い回す）
             var made = new Dictionary<string, Material>();
             foreach (Renderer r in model.GetComponentsInChildren<Renderer>(true))
@@ -377,15 +387,29 @@ namespace Mocer.Vehicle
             foreach (Transform template in new[] { wheelTemplate, brakeRight, brakeLeft })
                 Object.DestroyImmediate(template.gameObject);
 
-            // ヘッドライトの光は、モデルのヘッドライトのレンズ（左右 2 つの丸）の前に置く
+            // ヘッドライトの光は、モデルのヘッドライトのレンズ（左右 2 つの丸）の前に置く。
+            // レンズ（Projectors）の無い車は、ボディのヘッドライトの面（材料 Headlight の所）の、左右の端から少し内側に置く
             Transform projectors = model.transform.Find("Projectors");
-            Bounds lamps = projectors.GetComponent<MeshFilter>().sharedMesh.bounds;
-            lamps.center += projectors.localPosition;
-            float lampRadius = lamps.extents.y;
+            Vector3 beamL, beamR;
+            if (projectors != null)
+            {
+                Bounds lamps = projectors.GetComponent<MeshFilter>().sharedMesh.bounds;
+                lamps.center += projectors.localPosition;
+                float lampRadius = lamps.extents.y;
+                beamL = new Vector3(lamps.min.x + lampRadius, lamps.center.y, lamps.max.z + 0.05f);
+                beamR = new Vector3(lamps.max.x - lampRadius, lamps.center.y, lamps.max.z + 0.05f);
+            }
+            else
+            {
+                Bounds lights = headlightArea ?? new Bounds(new Vector3(0f, 0.65f, 2f), new Vector3(1.4f, 0.1f, 0.2f));
+                float inset = Mathf.Min(0.12f, lights.extents.x * 0.3f);
+                beamL = new Vector3(lights.min.x + inset, lights.center.y, lights.max.z + 0.05f);
+                beamR = new Vector3(lights.max.x - inset, lights.center.y, lights.max.z + 0.05f);
+            }
             vehicle.headlights = new[]
             {
-                Headlight(visualRoot, "HeadlightBeamL", new Vector3(lamps.min.x + lampRadius, lamps.center.y, lamps.max.z + 0.05f)),
-                Headlight(visualRoot, "HeadlightBeamR", new Vector3(lamps.max.x - lampRadius, lamps.center.y, lamps.max.z + 0.05f))
+                Headlight(visualRoot, "HeadlightBeamL", beamL),
+                Headlight(visualRoot, "HeadlightBeamR", beamR)
             };
 
             SetLayer(visualRoot, layer);
@@ -396,11 +420,41 @@ namespace Mocer.Vehicle
             }
         }
 
+        /// <summary>
+        /// 部品の中の、ある材料の所（材料ごとに分かれた面のまとまり＝サブメッシュ）の範囲（車の中の座標）。無ければ null。
+        /// </summary>
+        public static Bounds? MaterialArea(Transform part, string materialName)
+        {
+            if (part == null || !part.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null) return null;
+            if (!part.TryGetComponent(out MeshRenderer renderer)) return null;
+            Material[] mats = renderer.sharedMaterials;
+            Mesh mesh = filter.sharedMesh;
+            for (int i = 0; i < mats.Length && i < mesh.subMeshCount; i++)
+            {
+                if (mats[i] == null || mats[i].name != materialName) continue;
+                Bounds b = mesh.GetSubMesh(i).bounds;
+                b.center += part.localPosition;
+                return b;
+            }
+            return null;
+        }
+
         static void SetLayer(Transform t, int layer)
         {
             t.gameObject.layer = layer;
             foreach (Transform child in t) SetLayer(child, layer);
         }
+
+        /// <summary>
+        /// ModelMaterial が色を決めている材料の名前（下の switch と同じ。新しい材料を足したら、両方に書く）。
+        /// テストで、どの車の 3D モデルの材料もこの中にあるか（色が決まっていない材料が無いか）を確かめる。
+        /// </summary>
+        public static readonly string[] ModelMaterialNames =
+        {
+            "Paint", "Rim", "Glass", "Tire", "Headlight", "Taillight", "Dark", "WheelWell", "Gap", "RimInner", "Nut",
+            "BrakeDisc", "Caliper", "WingCarbon", "Carbon", "Chrome", "Aluminium", "LightHousing", "Plate", "MirrorGlass",
+            "Lens", "TaillightBar"
+        };
 
         /// <summary>
         /// 3D モデルの材料の名前（Blender の build_car.py で付けた名前）から、URP の材料を作る。

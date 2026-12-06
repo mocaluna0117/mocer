@@ -15,6 +15,7 @@ namespace Mocer.Tests
     /// <summary>
     /// 3D モデルの車（Kaze 200T）の見た目: 部品の出し分け（ウイング・フルエアロ）、材料、車輪とブレーキ、レイヤー。
     /// 峠のコースで、ゲームのカメラ・斜め・夜から画像を撮る（Logs/carmodel_*.png）。
+    /// ほかの 3D モデルの車も、ガレージで乗り換えて峠で撮る（Logs/carmodel_<車の id>_*.png）。
     /// </summary>
     public class CarModelVisualTests
     {
@@ -108,6 +109,7 @@ namespace Mocer.Tests
 
             // 乗り換え: 3D モデルの無い車にすると、箱は性能データの大きさ。Kaze 200T に戻すと、またボディの大きさ
             CarSpec boxCar = CarSpecFactory.CreateFFHatch();
+            boxCar.body.visualModel = ""; // 3D モデルの無い車として（ほかの車にもモデルができてきたので、名前を消して確かめる）
             car.spec = boxCar;
             CarFactory.RebuildBody(car, new CarLook());
             yield return null;
@@ -202,6 +204,89 @@ namespace Mocer.Tests
             Object.Destroy(camObject);
             foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects()) Object.Destroy(root);
             yield return null;
+        }
+
+        /// <summary>
+        /// Kaze 200T のほかの、3D モデルのある車（五車種のシートから作った車。2026-12-06）を、ガレージで買ってフルエアロにし、
+        /// 峠で撮る（Logs/carmodel_<車の id>_*.png）。Blender の画像ではなく、Unity で材料を付け直した見た目を確かめるため。
+        /// どの車も、3D モデルで作られ、材料が URP、当たり判定の箱はボディの大きさ、GT ウイングとヘッドライトの光がある。
+        /// </summary>
+        [UnityTest]
+        [Timeout(600000)]
+        public IEnumerator ほかの車の3Dモデルを峠で撮る()
+        {
+            int shotCars = 0;
+            foreach (CarModel model in CarCatalog.Models)
+            {
+                if (model.id == CarCatalog.StarterId) continue; // 最初の車（Kaze 200T）は上のテストで撮る
+                CarSpec fresh = model.create();
+                bool hasModel = CarFactory.ModelBodyBounds(fresh, out Bounds body);
+                string displayName = fresh.displayName;
+                Object.DestroyImmediate(fresh);
+                if (!hasModel) continue; // まだ 3D モデルの無い車（仮ボディ）
+
+                // セーブ: その車を買って乗り、フルエアロ（GT ウイングとスプリッターなど）を付ける
+                TestProfileIsolation.ClearSave();
+                PlayerProfile profile = GameProfile.Current;
+                profile.money = 999999;
+                Assert.AreEqual(PurchaseResult.Ok, GarageLogic.BuyCar(profile, model.id), displayName + " を買う");
+                profile.ownedParts.Add("aero2");
+                GarageLogic.Install(profile, "aero2");
+                GameProfile.Save();
+
+                yield return SceneManager.LoadSceneAsync("Touge", LoadSceneMode.Single);
+                yield return null;
+                yield return null;
+                VehicleController car = Object.FindAnyObjectByType<PlayerDriverInput>().GetComponent<VehicleController>();
+                Assert.AreEqual(displayName, car.spec.displayName, "ガレージで乗り換えた車がコースに出る");
+                Assert.IsNotNull(Model(car), displayName + " は 3D モデルで作る");
+                var hud = Object.FindAnyObjectByType<Mocer.Hud.TelemetryHUD>();
+                if (hud != null && hud.Canvas != null) hud.Canvas.enabled = false; // 車が見えるよう、表示を消して撮る
+
+                // 材料: どれも URP の材料（ピンク＝材料が無い、にならない）
+                foreach (Renderer r in car.GetComponentsInChildren<Renderer>(true))
+                    foreach (Material m in r.sharedMaterials)
+                    {
+                        Assert.IsNotNull(m, $"{displayName} の {r.name} の材料が無い");
+                        StringAssert.Contains("Universal Render Pipeline", m.shader.name, $"{displayName} の {r.name}");
+                    }
+                // 当たり判定の箱はボディの大きさ（下の面は地面とのすき間のまま）
+                BoxCollider box = car.transform.Find("BodyCollider").GetComponent<BoxCollider>();
+                Debug.Log($"[CARMODEL] {displayName} 当たり判定の箱 大きさ{box.size} 中心{box.center} ボディ{body.size}");
+                Assert.AreEqual(body.size.z, box.size.z, 0.01f, displayName + " の当たり判定の長さ");
+                Assert.AreEqual(body.size.x, box.size.x, 0.01f, displayName + " の当たり判定の幅");
+                Assert.AreEqual(car.spec.body.groundClearance, box.center.y - box.size.y * 0.5f, 0.005f, displayName + " の箱の下の面");
+                // フルエアロ: GT ウイング（初めの形）とフルエアロの部品が出る
+                Assert.IsTrue(Shown(car, CarLooks.WingStyles[0].part), displayName + " の GT ウイング");
+                foreach (string part in CarFactory.FullAeroParts) Assert.IsTrue(Shown(car, part), $"{displayName} の {part}");
+                // ヘッドライトの光は 2 つ、ボディの前の方（ライトの所）にある
+                Assert.AreEqual(2, car.headlights.Length);
+                Assert.Greater(car.headlights[0].transform.localPosition.z, body.max.z - 0.6f, displayName + " のヘッドライトの光は前の方");
+                Assert.AreEqual(4, car.wheelVisuals.Length);
+
+                // 撮る: ゲームのカメラ（後ろ 6.2m・高さ 2.1m）・斜め前・斜め後ろ
+                var camObject = new GameObject("ShotCamera");
+                Camera shot = camObject.AddComponent<Camera>();
+                shot.CopyFrom(Camera.main);
+                shot.enabled = false;
+                void Shoot(string name, Vector3 localEye, Vector3 localTarget, float fov)
+                {
+                    Transform t = car.transform;
+                    shot.fieldOfView = fov;
+                    shot.transform.position = t.TransformPoint(localEye);
+                    shot.transform.LookAt(t.TransformPoint(localTarget));
+                    SkidPadSceneTestsCapture.Save(shot, $"Logs/carmodel_{model.id}_{name}.png", 1280, 720);
+                }
+                Shoot("chase", new Vector3(0f, 2.1f, -6.2f), new Vector3(0f, 1.0f, 0f), 60f);
+                Shoot("front34", new Vector3(3.6f, 1.3f, 4.6f), new Vector3(0f, 0.55f, 0.1f), 40f);
+                Shoot("rear34", new Vector3(-3.4f, 1.6f, -4.8f), new Vector3(0f, 0.6f, -0.3f), 40f);
+                Object.Destroy(camObject);
+                foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects()) Object.Destroy(root);
+                yield return null;
+                shotCars++;
+            }
+            Debug.Log($"[CARMODEL] ほかの車を {shotCars} 台撮った");
+            Assert.GreaterOrEqual(shotCars, 4, "五車種のシートから作った車（Tsumuji・Hibari・Ikazuchi・Oboro）は 3D モデル");
         }
     }
 }

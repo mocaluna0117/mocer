@@ -42,6 +42,19 @@ with open(os.path.join(OUT, "profiles.json"), encoding="utf-8") as f:
 PHYS = P["physics"]
 HALF_W = P["halfWidth"]
 HEIGHT = P["height"]
+# 1 台目（Kaze 200T）は、設定に書いていない部品の位置を、この中の値（1 台目の図の画素）で決めている。
+# 2 台目からは、その値を使うと別の車の図の場所を指してしまうので、書き忘れたら止める（2026-12-06）
+FIRST_CAR = P.get("car") == "Kaze 200T"
+
+
+def part_config(key, first_car_value):
+    """設定の parts.<key>。無ければ、1 台目は first_car_value、2 台目からは止める（書き忘れに気づくように）。"""
+    value = P.get("parts", {}).get(key)
+    if value is not None:
+        return value
+    if FIRST_CAR:
+        return first_car_value
+    raise SystemExit(f"[CAR] 設定（config.json）の parts.{key} が無い。2 台目からは、図を見て書くこと")
 
 STATION_STEP = 0.02   # 断面の間隔 [m]
 SIDE_POINTS = 26      # 断面の横の面の点の数
@@ -89,7 +102,7 @@ FENDER_FADE = 0.10   # オーバーフェンダーの線の外側で、これだ
 def side_poly(points):
     """横の図の画素の多角形 → (Y, Z) [m] の点の並び。"""
     v = P["views"]["side"]
-    return [((v["xMid"] - px) * v["scale"], (v["ground"] - py) * v["scale"] + v["raise"]) for px, py in points]
+    return [((v["xMid"] - px) * v["scale"], (v["ground"] - py) * v.get("scaleV", v["scale"]) + v["raise"]) for px, py in points]
 
 
 # オーバーフェンダー（ボルトで留める、張り出したフェンダー）。図の横の線で囲んだ所。
@@ -345,7 +358,7 @@ def view_point(view, px, py):
     """図の画素 → その図の面の上の 2 つの座標（横: (Y, Z)、上: (X, Y)、前・後ろ: (X, Z)）。"""
     v = P["views"][view]
     if view == "side":
-        return ((v["xMid"] - px) * v["scale"], (v["ground"] - py) * v["scale"] + v["raise"])
+        return ((v["xMid"] - px) * v["scale"], (v["ground"] - py) * v.get("scaleV", v["scale"]) + v["raise"])
     if view == "top":
         u = (px - v["front"]) / (v["rear"] - v["front"])
         return ((v["centerY"] - py) / v["halfPx"] * HALF_W, Y_FRONT - u * (Y_FRONT - Y_REAR))
@@ -371,7 +384,9 @@ def view_ranges(view):
     if view == "side":
         return [((0.15, 1.5), 1), ((-1.5, -0.15), -1)]
     if view == "top":
-        return [((0.65, 2.0), 1)]
+        # 上の図で形を変えるのは、この高さより上の面だけ。1 台目は 0.65m。低い車（ボンネットやエンジンのふたが
+        # 0.65m より下になる車）もあるので、2 台目からは 0.45m（2026-12-06）
+        return [((0.65 if FIRST_CAR else 0.45, 2.0), 1)]
     if view == "front":
         return [((Y_FRONT - 0.7, Y_FRONT + 0.5), 1)]
     return [((Y_REAR - 0.5, Y_REAR + 0.7), -1)]
@@ -453,6 +468,22 @@ def push_direction(view, sign):
     return Vector((0, 1, 0))
 
 
+def visible_from(bm, faces, centers, candidates, direction):
+    """
+    candidates の面のうち、direction の向きに見たとき、いちばん手前にある面（ほかの面に隠れていない面）か。
+    面の真ん中へ、外から光線を当てて、最初に当たった所が、その面の真ん中のすぐ近くなら「見える」。
+    """
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromBMesh(bm)
+    result = np.zeros(len(faces), bool)
+    d = Vector(direction).normalized()
+    for i in np.nonzero(candidates)[0]:
+        c = Vector(centers[i])
+        loc, _, _, _ = tree.ray_cast(c - d * 3.0, d, 3.5)
+        result[i] = loc is not None and (loc - c).length < 0.01
+    return result
+
+
 def shape_regions(body):
     """図の線でボディの面を切り、内側の面の材料を替えて、押しこむ（へこみ・すじ）か押し出す（オーバーフェンダー）。"""
     shapes = region_shapes()
@@ -504,6 +535,10 @@ def shape_regions(body):
         else:
             pts, d, facing = centers[:, [0, 2]], centers[:, 1], normals[:, 1] * sign
         hit = paint & (facing > 0.15) & (d > s["range"][0]) & (d < s["range"][1]) & inside(pts, s["poly"])
+        if not FIRST_CAR and hit.any():
+            # 2 台目から: その図の向きから見える面だけにする。見えない面（例: 後ろのランプの形の中に入るが、
+            # ランプの面より前にある、後ろのフェンダーの上の面）まで赤くなったので（2026-12-06）
+            hit &= visible_from(bm, faces, centers, hit, push_direction(view, sign))
         sel = [faces[i] for i in np.nonzero(hit)[0]]
         counts[s["name"]] = counts.get(s["name"], 0) + len(sel)
         if not sel:
@@ -549,6 +584,10 @@ def shape_regions(body):
     bm.to_mesh(body.data)
     bm.free()
     print("[CAR] 形を変えた面の数:", counts)
+    for name, count in counts.items():
+        if count < 6:
+            # 面が少ないのは、図の位置がボディの面に当たっていない（ほとんど何もしていない）しるし
+            print(f"[CAR] 注意: 「{name}」で形を変えた面が {count} しかない。図の位置・どの図か（view）を見直す")
 
 
 # =====================================================================================
@@ -578,7 +617,12 @@ def build_wheel_mesh():
     """
     r = PHYS["tireRadius"]
     half = PHYS["tireWidth"] / 2
-    rim_r = 0.2286   # 18 インチ
+    # ホイールの形は、設定の parts.wheel（spokes = スポークの数、split = 2 本ずつ並んだスポーク、rimInch = ホイールの大きさ）。
+    # 無ければ 1 台目（8 本・18 インチ）
+    wheel_cfg = P.get("parts", {}).get("wheel", {})
+    spokes = wheel_cfg.get("spokes", 8)
+    split = wheel_cfg.get("split", False)
+    rim_r = wheel_cfg.get("rimInch", 18) * 0.0254 / 2   # 18 インチ = 0.2286m
     bm = bmesh.new()
     # タイヤ: ビード（ホイールにはまる所）→ 横の面（少しふくらむ）→ 角の丸み → 接地面
     prof = [(-half * 0.93, rim_r), (-half * 1.0, rim_r + 0.03), (-half * 1.02, rim_r + 0.06)]
@@ -595,16 +639,20 @@ def build_wheel_mesh():
     lip = [(half * 0.93, rim_r), (half * 0.97, rim_r - 0.008), (half * 0.95, rim_r - 0.022), (half * 0.80, rim_r - 0.026)]
     for f in revolve(bm, lip, 72):
         f.material_index = 1
-    # 8 本のスポーク（図のとおり）。外側（ふち）より、真ん中が奥へ引っこむ形（コンケーブ）
+    # スポーク（1 台目は 8 本。図のとおり）。外側（ふち）より、真ん中が奥へ引っこむ形（コンケーブ）。
+    # split なら、1 本の所に細いスポークを 2 本、少し角度をずらして並べる
     x_out, x_hub = half * 0.80, half * 0.50
-    for k in range(8):
-        a = 2 * math.pi * k / 8
+    angles = []
+    for k in range(spokes):
+        a = 2 * math.pi * k / spokes
+        angles += [a - 0.075, a + 0.075] if split else [a]
+    for a in angles:
         ca, sa = math.cos(a), math.sin(a)
         def p(x, radial, side):
             # radial: 中心からの距離、side: スポークの幅の向き
             return (x, radial * ca - side * sa, radial * sa + side * ca)
         r0, r1 = 0.07, rim_r - 0.024
-        w0, w1 = 0.020, 0.012     # 幅の半分（真ん中・ふち）
+        w0, w1 = (0.011, 0.008) if split else (0.020, 0.012)     # 幅の半分（真ん中・ふち）
         t = 0.022                 # 厚み
         corners = [p(x_hub - t, r0, -w0), p(x_hub - t, r0, w0), p(x_out - t, r1, w1), p(x_out - t, r1, -w1),
                    p(x_hub, r0, -w0), p(x_hub, r0, w0), p(x_out, r1, w1), p(x_out, r1, -w1)]
@@ -677,13 +725,46 @@ def build_wheels(tire_mat, rim_mat, inner_mat, nut_mat, disc_mat, caliper_mat):
     return objs
 
 
+# 1 台目（Kaze 200T）の GT ウイングの位置。ウイングのいろいろ（WING_VARIANTS）は、この位置からのずれで書いてある
+BASE_WING = {"span": 1.56, "chord": 0.30, "yCenter": -1.92, "zTop": 1.09, "stayX": 0.44}
+
+
+def wing_frame():
+    """
+    この車の GT ウイングの位置 [m]。設定の parts.wing（横の図の画素）から決める。無ければ 1 台目の値。
+      side.le / side.te: 翼の前のふち・後ろのふち（横の図の画素）、side.top: 翼の上の面の高さ（画素）
+      spanRatio: 翼の幅 ÷ ボディの幅（後ろの図に羽が無い図もあるので、割合で決める。1 台目は 0.894）
+    """
+    cfg = part_config("wing", {})
+    if not cfg:
+        return dict(BASE_WING)
+    (y_le, _), (y_te, _) = view_point("side", *cfg["side"]["le"]), view_point("side", *cfg["side"]["te"])
+    _, z_top = view_point("side", 0, cfg["side"]["top"])
+    span = cfg.get("spanRatio", BASE_WING["span"] / (2 * 0.8725)) * 2 * HALF_W
+    return {"span": span, "chord": cfg.get("chord", min(0.34, max(0.24, y_le - y_te))), "yCenter": (y_le + y_te) / 2,
+            "zTop": z_top, "stayX": BASE_WING["stayX"] * span / BASE_WING["span"]}
+
+
+def wing_variant(spec):
+    """WING_VARIANTS の 1 つを、この車のウイングの位置に合わせて動かす（1 台目ではそのまま）。"""
+    w, b = wing_frame(), BASE_WING
+    base_le = b["yCenter"] + b["chord"] / 2
+    le_y, le_z = spec["le"]
+    out = dict(spec)
+    out["le"] = (w["yCenter"] + w["chord"] / 2 + (le_y - base_le), w["zTop"] + (le_z - b["zTop"]))
+    out["span"] = spec["span"] + (w["span"] - b["span"])
+    out["stay_x"] = spec["stay_x"] * w["span"] / b["span"]
+    return out
+
+
 def build_wing_gt(wing_mat, stay_mat):
     """
     大きな GT ウイング（図の羽）。ボディとは別の部品（ゲームでは、エアロパーツで出したり消したりする）。
     位置と大きさは、横・上・後ろの図から Claude が測った値: 幅 約 1.56m・翼の長さ（前後）0.30m・上の面の高さ 約 1.09m
     """
-    span, chord = 1.56, 0.30
-    y_center, z_top = -1.92, 1.09
+    w = wing_frame()
+    span, chord = w["span"], w["chord"]
+    y_center, z_top = w["yCenter"], w["zTop"]
     aoa = math.radians(8)     # 後ろを少し上げる（迎え角）
     bm = bmesh.new()
     # 翼の断面（上がふくらんだ形）。前（+Y）から後ろへ
@@ -722,8 +803,8 @@ def build_wing_gt(wing_mat, stay_mat):
             f.material_index = 0
     # 支柱 2 本（トランクから翼の下へ。後ろの図で、真ん中から左右に約 0.44m）
     for sx in (-1, 1):
-        x0 = sx * 0.44
-        yb = -1.86
+        x0 = sx * w["stayX"]
+        yb = y_center + 0.06
         zb = z_top_fn(yb) - 0.03   # トランクの面に少しめりこませる
         zt = z_top - 0.05
         corners = [(x0 - 0.006, yb + 0.07, zb), (x0 - 0.006, yb - 0.09, zb), (x0 + 0.006, yb - 0.09, zb), (x0 + 0.006, yb + 0.07, zb),
@@ -742,8 +823,15 @@ def build_wing_gt(wing_mat, stay_mat):
 
 
 def deck_edge_y():
-    """トランクの後ろの端（上の面が、急に下がり始める所）の前後の位置 [m]。"""
-    y = -1.6
+    """
+    トランクの後ろの端（上の面が、急に下がり始める所）の前後の位置 [m]。
+    設定に parts.deckEdge（横の図の画素の横の位置）があればそれを使う（ハッチバックは屋根の後ろの端）。
+    無ければ、後ろのタイヤより 0.36m 後ろから探す（1 台目の Kaze 200T は -1.6m から）
+    """
+    edge = P.get("parts", {}).get("deckEdge")
+    if edge is not None:
+        return view_point("side", edge, 0)[0]
+    y = P["wheelsY"][1] - 0.3625
     while y > Y_REAR + 0.02:
         if (z_top(y) - z_top(y - 0.01)) / 0.01 > 0.6:  # 1cm 後ろへ行くと 6mm 以上下がる所
             return y
@@ -859,8 +947,7 @@ def build_exhausts(chrome, dark):
     マフラーの出口 2 本（後ろの図の丸の位置・大きさ）と、ディフューザーのひれ 4 枚。
     出口は、へこませたディフューザーの面から 4cm 外へ出す。筒の中は暗くする
     """
-    parts = P.get("parts", {})
-    ex = parts.get("exhausts", {"centers": [[1165, 787.5], [1417.5, 787.5]], "radiusPx": 16})
+    ex = part_config("exhausts", {"centers": [[1165, 787.5], [1417.5, 787.5]], "radiusPx": 16})
     v = P["views"]["rear"]
     bm = bmesh.new()
     to_y = __import__("mathutils").Matrix.Rotation(math.pi / 2, 3, "Z")  # X の軸 → +Y の軸（出口から前へ、ボディの中へのびる）
@@ -877,11 +964,15 @@ def build_exhausts(chrome, dark):
         cap = [(0.10, 0.0), (0.10, r - 0.012)]
         place_revolved(bm, cap, 40, to_y, (x, tip, z), 1)
     # ディフューザーのひれ（下のふちは、ボディの下の面より 2cm 下まで）
-    for x in (-0.372, -0.233, 0.233, 0.372):
+    # ひれの位置は、設定の parts.exhausts.fins（幅の半分に対する割合）。無ければ 1 台目の値（±0.372m・±0.233m）
+    fins = ex.get("fins", [0.372 / 0.8725, 0.233 / 0.8725])
+    # ひれの後ろの端の上の高さ [m]。設定の parts.exhausts.finTopPx（後ろの図の画素の縦の位置）。無ければ 1 台目の 0.21m
+    fin_top = rear_px(0, ex["finTopPx"])[1] if "finTopPx" in ex else 0.21
+    for x in sorted([sx * f * HALF_W for f in fins for sx in (-1, 1)]):
         y0, y1 = Y_REAR + 0.40, Y_REAR + 0.01
         b0, b1 = z_bot(y0) - 0.02, z_bot(y1) - 0.02
         corners = [(x - 0.005, y0, b0), (x - 0.005, y1, b1), (x + 0.005, y1, b1), (x + 0.005, y0, b0),
-                   (x - 0.005, y0, b0 + 0.06), (x - 0.005, y1, 0.21), (x + 0.005, y1, 0.21), (x + 0.005, y0, b0 + 0.06)]
+                   (x - 0.005, y0, b0 + 0.06), (x - 0.005, y1, fin_top), (x + 0.005, y1, fin_top), (x + 0.005, y0, b0 + 0.06)]
         for f in box_between(bm, corners):
             f.material_index = 1
     return finish("Exhaust", bm, [chrome, dark])
@@ -898,14 +989,20 @@ def build_projectors(chrome, lens):
     for px, py in pr["centers"]:
         x, z = front_px(px, py)
         r = pr["radiusPx"] / v["halfPx"] * HALF_W
-        loc, _ = surface((x, Y_FRONT + 1.0, z), (0, -1, 0))
+        loc, nrm = surface((x, Y_FRONT + 1.0, z), (0, -1, 0))
         if loc is None:
             continue
         # 銀のふち（輪）と、まん中のレンズ。X の軸で作って、前（+Y）へ向ける
+        rotation, at = to_front, Vector((x, loc.y - 0.004, z))
+        if pr.get("alignToSurface"):
+            # ライトが車の角にあって、面が横を向いている車（Oboro GT など）は、前へ向けると外のふちが面から浮くので、
+            # 面の向きにそろえて、面に沿って置く（2026-12-06）
+            rotation = Vector((1, 0, 0)).rotation_difference(nrm).to_matrix()
+            at = loc - nrm * 0.004
         ring = [(0.0, r), (0.012, r), (0.014, r * 0.78), (0.0, r * 0.78)]
-        place_revolved(bm, ring, 32, to_front, (x, loc.y - 0.004, z), 0)
+        place_revolved(bm, ring, 32, rotation, at, 0)
         glass = [(0.016, 0.0), (0.012, r * 0.78)]
-        place_revolved(bm, glass, 32, to_front, (x, loc.y - 0.004, z), 1)
+        place_revolved(bm, glass, 32, rotation, at, 1)
     return finish("Projectors", bm, [chrome, lens])
 
 
@@ -961,6 +1058,9 @@ def build_rivets(metal):
                 place_revolved(bm, head, 12, rot, (loc.x - sx * 0.001, y, z), 0)
                 count += 1
     print("[CAR] リベットの数:", count)
+    if count == 0:
+        bm.free()
+        return None
     return finish("Rivets", bm, [metal])
 
 
@@ -985,7 +1085,7 @@ def build_splitter(carbon):
     z_top_s = z_bot(y_ref) + 0.004
     z_low = z_top_s - 0.016
     rings = []
-    xs = np.linspace(-0.80, 0.80, 33)
+    xs = np.linspace(-0.80, 0.80, 33) * (HALF_W / 0.8725)  # 1 台目（幅の半分 0.8725m）で ±0.80m
     fronts = []
     for x in xs:
         loc, _ = surface((x, Y_FRONT + 1.0, z_top_s + 0.03), (0, -1, 0))
@@ -1023,10 +1123,14 @@ def build_canards(carbon):
 
 def build_side_skirts(carbon):
     """前後のオーバーフェンダーの間の、下の板（サイドスカート）。外のふちはフェンダーとそろえる。"""
-    if len(FLARES) < 2:
-        return None
-    y_front = min(ya for _, _, _, (ya, yb) in FLARES if ya + yb > 0) + 0.03   # 前のフェンダーの後ろの端
-    y_rear = max(yb for _, _, _, (ya, yb) in FLARES if ya + yb < 0) - 0.03    # 後ろのフェンダーの前の端
+    if len(FLARES) >= 2:
+        y_front = min(ya for _, _, _, (ya, yb) in FLARES if ya + yb > 0) + 0.03   # 前のフェンダーの後ろの端
+        y_rear = max(yb for _, _, _, (ya, yb) in FLARES if ya + yb < 0) - 0.03    # 後ろのフェンダーの前の端
+    else:
+        # オーバーフェンダーの無い車: 前後のタイヤの所の切り抜き（タイヤ + すき間）の間
+        arch_r = PHYS["tireRadius"] + ARCH_GAP
+        y_front = P["wheelsY"][0] - arch_r - 0.02
+        y_rear = P["wheelsY"][1] + arch_r + 0.02
     bm = bmesh.new()
     for sx in (1, -1):
         rings = []
@@ -1175,10 +1279,9 @@ def build_mirrors(paint, dark, mirror):
       - 腕: ボディの横の面から、ケースの内側の下へ（ボディの色）
     材料: 0 = ボディの色、1 = 黒、2 = 鏡。右を作り、左は裏返して写す
     """
-    side = P["views"]["side"]
-    s = side["scale"]
-    y0 = (side["xMid"] - 458) * s                    # ケースの前後の真ん中
-    zc = (side["ground"] - 201) * s + side["raise"]  # ケースの高さの真ん中
+    # 位置は設定の parts.mirror.side（横の図の、ケースの真ん中の画素）。無ければ 1 台目（Kaze 200T）の値
+    px, py = part_config("mirror", {"side": [458, 201]})["side"]
+    y0, zc = view_point("side", px, py)              # ケースの前後の真ん中・高さの真ん中
     hw, hh, depth = 0.080, 0.0525, 0.12
     z_arm = zc - 0.055                               # 腕の付け根の高さ（窓の下の端のあたり）
     hit, _ = surface((2.0, y0 + 0.015, z_arm), (-1.0, 0.0, 0.0))
@@ -1266,7 +1369,7 @@ def export_fbx(path):
     向き: Blender の X（右）・Y（前）・Z（上）が、Unity の X（右）・Z（前）・Y（上）になるように書き出す
     （Unity のテスト CarModelImportTests で、長さ・幅・向きを確かめる）。
     """
-    names = EXPORT_PARTS + list(WING_VARIANTS)
+    names = [n for n in EXPORT_PARTS + list(WING_VARIANTS) if n in bpy.data.objects]  # 車によって無い部品（リベットなど）は飛ばす
     wheel = bpy.data.objects.new("Wheel", bpy.data.objects["Wheel_FR"].data)
     brake_r = bpy.data.objects.new("Brake_R", bpy.data.objects["Brake_FR"].data)
     # 左のブレーキは、右を裏返した形（キャリパーが後ろ上に来るように）。裏返すと面の表裏も逆になるので、向きを直す
@@ -1426,7 +1529,10 @@ def render_all(meta):
     # 近くから（前と後ろのフェンダー・ミラー。映りこみのでこぼこを見る）
     wheel_y = P["wheelsY"]
     for name, loc, target in (("close_flare_front", (-2.4, wheel_y[0] + 2.0, 1.25), (-0.8, wheel_y[0] + 0.25, 0.6)),
-                              ("close_flare_rear", (-2.6, wheel_y[1] - 1.6, 1.35), (-0.8, wheel_y[1] - 0.1, 0.62))):
+                              ("close_flare_rear", (-2.6, wheel_y[1] - 1.6, 1.35), (-0.8, wheel_y[1] - 0.1, 0.62)),
+                              # 後ろのランプ・前のライトを近くから（丸いランプの形・すじの端を見る。2026-12-06）
+                              ("close_rear", (0.9, Y_REAR - 2.2, 1.15), (-0.35, Y_REAR, 0.7)),
+                              ("close_front", (0.9, Y_FRONT + 2.2, 1.1), (-0.35, Y_FRONT, 0.6))):
         if not want(name):
             continue
         cam = camera(f"Cam_{name}", loc, (0, 0, 0), lens=50)
@@ -1533,7 +1639,7 @@ def main():
     duck = build_trunk_spoiler("Wing_Duck", 0.06, 0.20, paint)
     build_wing_gt(wing, dark)
     # GT ウイングのいろいろ（図の羽のほかに）。ふつうの画像では隠し、render_wingset で 1 つずつ見せる
-    variants = [build_wing(name, spec, carbon, dark) for name, spec in WING_VARIANTS.items()]
+    variants = [build_wing(name, wing_variant(spec), carbon, dark) for name, spec in WING_VARIANTS.items()]
     for obj in [lip, duck] + variants:
         obj.hide_render = True  # ふつうの画像は、図と同じ GT ウイングで作る
     build_exhausts(chrome, dark)
