@@ -100,6 +100,7 @@ for _f in P.get("features", []):
         _poly = side_poly(_f["points"])
         _ys = [q[0] for q in _poly]
         FLARES.append((_f["depth"], _poly, tuple(_f.get("fade", [0.12, 0.12])), (min(_ys), max(_ys))))
+LEADS = []  # FLARES と同じ順の、前のふちの辺（leading_edges。関数があとで定義されるので、main の前に作る）
 
 
 def poly_distance(poly, y, z):
@@ -113,6 +114,32 @@ def poly_distance(poly, y, z):
         t = min(1.0, max(0.0, ((y - y1) * dy + (z - z1) * dz) / (dy * dy + dz * dz + 1e-12)))
         best = min(best, math.hypot(y - (y1 + t * dy), z - (z1 + t * dz)))
     return 0.0 if inside_ else best
+
+
+LEAD_FADE = 0.12   # オーバーフェンダーの前のふち（前を向いた線）では段差を 0 にし、これだけ内側までに元の段差へ [m]
+
+
+def leading_edges(poly):
+    """多角形の辺のうち、外向きの向きが前（+Y）を向いた辺（前のふち）。横の図で、前から見える段差になる所。"""
+    # 多角形の回る向き（面積の符号）で、外向きを決める
+    area = sum(y1 * z2 - y2 * z1 for (y1, z1), (y2, z2) in zip(poly, poly[1:] + poly[:1])) / 2
+    edges = []
+    for (y1, z1), (y2, z2) in zip(poly, poly[1:] + poly[:1]):
+        dy, dz = y2 - y1, z2 - z1
+        length = math.hypot(dy, dz) + 1e-12
+        ny, nz = (dz / length, -dy / length) if area > 0 else (-dz / length, dy / length)
+        if ny > 0.45 and min(z1, z2) > 0.05:  # 下の端（地面の高さ）の辺は除く
+            edges.append(((y1, z1), (y2, z2)))
+    return edges
+
+
+def segment_distance(edges, y, z):
+    best = 1e9
+    for (y1, z1), (y2, z2) in edges:
+        dy, dz = y2 - y1, z2 - z1
+        t = min(1.0, max(0.0, ((y - y1) * dy + (z - z1) * dz) / (dy * dy + dz * dz + 1e-12)))
+        best = min(best, math.hypot(y - (y1 + t * dy), z - (z1 + t * dz)))
+    return best
 
 
 def flare_weights(y, z):
@@ -148,6 +175,13 @@ def fender(y, z):
     return best
 
 
+def lead_factor(index, y, z):
+    """前のふちからの近さで、段差を消す割合（ふちの上で 0、LEAD_FADE 内側で 1）。前から見て白い線に見えないように（2026-12-06）。"""
+    if not LEADS or not LEADS[index]:
+        return 1.0
+    return smoothstep(0.0, LEAD_FADE, segment_distance(LEADS[index], y, z))
+
+
 def flare_inset(y, z):
     """
     オーバーフェンダーを出っぱらせるために、先にボディをどれだけ内側へ下げておくか [m]。
@@ -155,7 +189,7 @@ def flare_inset(y, z):
     すると、線の外側（フェンダーの上や、バンパー）との間に段差ができる。前後の端では 0 に近づけて、なめらかに消す。
     線から離れると、張り出し（fender）と同じ割合で消す（張り出しより先に段差だけが消えて、くぼみができないように）
     """
-    return max([d * w for d, w in flare_weights(y, z)] + [0.0])
+    return max([d * w * (lead_factor(i, y, z) if w > 0 else 1.0) for i, (d, w) in enumerate(flare_weights(y, z))] + [0.0])
 
 
 def section_width(y, z, with_flare=False):
@@ -483,14 +517,35 @@ def shape_regions(body):
         new_verts = [g for g in ret["geom"] if isinstance(g, bmesh.types.BMVert)]
         bmesh.ops.delete(bm, geom=sel, context="FACES")
         wall = index[s["wall"]]
+        if s["depth"] == "flare" and os.environ.get("CAR_DEBUG_FLARE_WALL"):
+            # 確かめる用: オーバーフェンダーの段差の壁を緑にする（白い線が壁の面かを見る）
+            if "DebugWall" not in index:
+                body.data.materials.append(material("DebugWall", (0.0, 0.9, 0.0), roughness=0.5))
+                index["DebugWall"] = len(body.data.materials) - 1
+            wall = index["DebugWall"]
         for v in new_verts:
             for f in v.link_faces:
                 if f not in top:
                     f.material_index = wall
         direction = push_direction(view, sign)
         for v in new_verts:
-            amount = -flare_inset(v.co.y, v.co.z) if s["depth"] == "flare" else s["depth"]
+            if s["depth"] == "flare":
+                # 外へ押し出す量。ただし、図の幅（section_width の with_flare）より外へは出さない。
+                # ボディの点は断面を並べ直して作るので、計算の高さと少しずれることがあり、段差を消す所（前のふち）で
+                # 段差の量が高さで変わると、押し出しすぎてボディが数 mm 広がった（2026-12-06）
+                room = max(0.0, section_width(v.co.y, v.co.z, with_flare=True) - abs(v.co.x))
+                amount = -min(flare_inset(v.co.y, v.co.z), room)
+            else:
+                amount = s["depth"]
             v.co += direction * amount
+        if s["depth"] == "flare" and wall == index["Paint"]:
+            # オーバーフェンダーの前のふちの壁（前を向いた段差の面）は、空を映して白い線に見えたので（2026-12-06）、
+            # ドアのすき間と同じ暗い色にする（ボルトで留めた部品と、ボディの間の継ぎ目に見える）。上や横を向いた壁はボディの色のまま
+            walls = {f for v in new_verts for f in v.link_faces if f not in top}
+            for f in walls:
+                f.normal_update()
+                if f.normal.y > 0.35:
+                    f.material_index = index["Gap"]
     bm.to_mesh(body.data)
     bm.free()
     print("[CAR] 形を変えた面の数:", counts)
@@ -1321,6 +1376,14 @@ def look_at(obj, target):
     obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
 
+# 描く画像を絞る（確かめるときに速くする）。例: CAR_RENDER_ONLY=front34,close_flare_front。空ならぜんぶ
+RENDER_ONLY = {n for n in os.environ.get("CAR_RENDER_ONLY", "").split(",") if n}
+
+
+def want(name):
+    return not RENDER_ONLY or name in RENDER_ONLY
+
+
 def render_all(meta):
     sc = bpy.context.scene
     sc.render.engine = "BLENDER_EEVEE"
@@ -1339,6 +1402,8 @@ def render_all(meta):
     }
     meta["ortho"] = {}
     for name, (loc, rot, w, h, right, up) in ortho.items():
+        if not want(name):
+            continue
         cam = camera(f"Cam_{name}", loc, rot, ortho_scale=max(w, h) * MPP)
         sc.camera = cam
         sc.render.resolution_x, sc.render.resolution_y = w, h
@@ -1350,13 +1415,28 @@ def render_all(meta):
     # 斜めから（ゲームの写真のような見え方）
     sc.render.resolution_x, sc.render.resolution_y = 1600, 900
     for name, loc in (("front34", (-5.2, 5.6, 1.6)), ("rear34", (4.8, -5.8, 1.9)), ("low_front", (-2.6, 5.4, 0.55))):
+        if not want(name):
+            continue
         cam = camera(f"Cam_{name}", loc, (0, 0, 0), lens=50)
         look_at(cam, (0, 0, 0.55))
         sc.camera = cam
         sc.render.filepath = os.path.join(OUT, f"render_{name}.png")
         bpy.ops.render.render(write_still=True)
     # ゲームで追いかけるカメラと同じ位置（ChaseCamera: 後ろ 6.2m・高さ 2.1m・車の 1.0m 上を見る・縦の視野 60 度）
+    # 近くから（前と後ろのフェンダー・ミラー。映りこみのでこぼこを見る）
+    wheel_y = P["wheelsY"]
+    for name, loc, target in (("close_flare_front", (-2.4, wheel_y[0] + 2.0, 1.25), (-0.8, wheel_y[0] + 0.25, 0.6)),
+                              ("close_flare_rear", (-2.6, wheel_y[1] - 1.6, 1.35), (-0.8, wheel_y[1] - 0.1, 0.62))):
+        if not want(name):
+            continue
+        cam = camera(f"Cam_{name}", loc, (0, 0, 0), lens=50)
+        look_at(cam, target)
+        sc.camera = cam
+        sc.render.filepath = os.path.join(OUT, f"render_{name}.png")
+        bpy.ops.render.render(write_still=True)
     for name, loc in (("chase", (0, -6.2, 2.1)), ("chase_side", (-2.4, -5.7, 2.1))):
+        if not want(name):
+            continue
         cam = camera(f"Cam_{name}", loc, (0, 0, 0))
         cam.data.sensor_fit = "VERTICAL"
         cam.data.angle_y = math.radians(60)
@@ -1364,6 +1444,10 @@ def render_all(meta):
         sc.camera = cam
         sc.render.filepath = os.path.join(OUT, f"render_{name}.png")
         bpy.ops.render.render(write_still=True)
+    if not want("wing"):
+        with open(os.path.join(OUT, "renders.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=1)
+        return
     # ウイングの 3 段階を、同じ位置から見比べる（render_wing_0.png・_1・_2）
     levels = [bpy.data.objects[n] for n in ("Wing_Lip", "Wing_Duck", "Wing_GT")]
     cam = camera("Cam_wing", (2.9, -5.0, 1.75), (0, 0, 0), lens=50)
@@ -1405,6 +1489,9 @@ def render_all(meta):
 
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    LEADS[:] = [leading_edges(poly) for _, poly, _, _ in FLARES]
+    for (_, poly, _, _), lead in zip(FLARES, LEADS):
+        print("[CAR] オーバーフェンダーの前のふちの辺:", [(round(a[0], 2), round(a[1], 2)) for a, _ in lead])
     paint = material("Paint", (0.55, 0.03, 0.03), metallic=0.6, roughness=0.32, coat=1.0)
     glass = material("Glass", (0.01, 0.012, 0.015), roughness=0.04)
     head = material("Headlight", (0.8, 0.82, 0.85), metallic=0.9, roughness=0.08, emission=(1, 1, 1), strength=0.4)
@@ -1462,8 +1549,22 @@ def main():
     for name in ("Body", "Wheel_FR", "Splitter", "Canards", "SideSkirts", "Rivets", "Wing_GT_D"):
         obj = bpy.data.objects.get(name)
         if obj:
-            xs = [abs((obj.matrix_world @ v.co).x) for v in obj.data.vertices]
-            print(f"[CAR] 幅 {name}: 右半分 {max(xs):.4f} m（全体 {2 * max(xs):.3f} m）")
+            pts = [obj.matrix_world @ v.co for v in obj.data.vertices]
+            far = max(pts, key=lambda q: abs(q.x))
+            print(f"[CAR] 幅 {name}: 右半分 {abs(far.x):.4f} m（全体 {2 * abs(far.x):.3f} m。いちばん外の所 前後 {far.y:.2f} m・高さ {far.z:.2f} m）")
+    # 部品ごとの点の数と範囲（道具を直したとき、形が変わっていないかを比べる用。parts.json）
+    summary = {}
+    for obj in bpy.data.objects:
+        if obj.type != "MESH":
+            continue
+        pts = [obj.matrix_world @ v.co for v in obj.data.vertices]
+        if not pts:
+            continue
+        summary[obj.name] = {"verts": len(pts),
+                             "min": [round(min(q[i] for q in pts), 4) for i in range(3)],
+                             "max": [round(max(q[i] for q in pts), 4) for i in range(3)]}
+    with open(os.path.join(OUT, "parts.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, ensure_ascii=False, indent=1, sort_keys=True)
     meta = {"faces": len(body.data.polygons)}
     print(f"[CAR] ボディの面の数: {meta['faces']}")
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "car.blend"))
@@ -1474,4 +1575,11 @@ def main():
     print("[CAR] できた:", OUT)
 
 
-main()
+if os.environ.get("CAR_PROBE"):
+    # 確かめる用: CAR_PROBE="y,z" で、その位置の幅の数字を出して終わる
+    LEADS[:] = [leading_edges(poly) for _, poly, _, _ in FLARES]
+    _y, _z = (float(v) for v in os.environ["CAR_PROBE"].split(","))
+    print(f"[PROBE] fender={fender(_y, _z):.3f} inset={flare_inset(_y, _z):.4f} weights={flare_weights(_y, _z)} "
+          f"lead={[round(lead_factor(i, _y, _z), 3) for i in range(len(FLARES))]} w={section_width(_y, _z):.4f} w_flare={section_width(_y, _z, True):.4f} HALF_W={HALF_W:.4f}")
+else:
+    main()
