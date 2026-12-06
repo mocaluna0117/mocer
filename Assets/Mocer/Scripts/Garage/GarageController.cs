@@ -152,6 +152,13 @@ namespace Mocer.Garage
             else if (r == PurchaseResult.NotEnoughMoney) GameMessages.Post("お金が足りません", new Color(1f, 0.5f, 0.4f));
         }
 
+        public void ChangeWing(int index)
+        {
+            PurchaseResult r = GarageLogic.ChangeWing(Profile, index);
+            if (r == PurchaseResult.Ok) { GameProfile.Save(); Rebuild(); GameMessages.Post($"GTウイングを{CarLooks.WingStyles[index].name}にしました（-¥{CarLooks.WingPrice:N0}）", 3f); }
+            else if (r == PurchaseResult.NotEnoughMoney) GameMessages.Post("お金が足りません", new Color(1f, 0.5f, 0.4f));
+        }
+
         public void InstallPart(string partId)
         {
             string before = Summary();

@@ -31,6 +31,9 @@ namespace Mocer.Vehicle
         [Tooltip("見た目のホイール（左前・右前・左後・右後の順）。無くても物理は動く")]
         public Transform[] wheelVisuals = new Transform[4];
 
+        [Tooltip("見た目のブレーキ（ホイールと同じ順）。ホイールと一緒に上下し、ハンドルで向きを変えるが、回らない。無くてもよい")]
+        public Transform[] brakeVisuals = new Transform[0];
+
         [Tooltip("true にすると FixedUpdate で自動計算しない（テストから手動で Step を呼ぶ用）")]
         public bool externalStepping;
 
@@ -693,9 +696,12 @@ namespace Mocer.Vehicle
 
                 // 向き = ハンドルの切れ角 → キャンバー（傾き）→ 回転 の順に重ねる
                 float steer = w.steered ? SteerAngleDeg : 0f;
-                visual.localRotation = Quaternion.Euler(0f, steer, 0f)
-                                       * Quaternion.Euler(0f, 0f, -wheelLeanLocalDeg[i])
-                                       * Quaternion.Euler(w.spinAngle * Mathf.Rad2Deg, 0f, 0f);
+                Quaternion steerAndLean = Quaternion.Euler(0f, steer, 0f) * Quaternion.Euler(0f, 0f, -wheelLeanLocalDeg[i]);
+                visual.localRotation = steerAndLean * Quaternion.Euler(w.spinAngle * Mathf.Rad2Deg, 0f, 0f);
+
+                // ブレーキ（キャリパー）は回らないので、回転だけを除いて同じ位置・向きにする
+                if (brakeVisuals != null && i < brakeVisuals.Length && brakeVisuals[i] != null)
+                    brakeVisuals[i].SetLocalPositionAndRotation(visual.localPosition, steerAndLean);
             }
         }
 

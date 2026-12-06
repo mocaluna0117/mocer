@@ -2,14 +2,17 @@ using UnityEngine;
 
 namespace Mocer.Vehicle
 {
-    /// <summary>車の見た目（ボディの色・ホイールの色・リアウイングの大きさ）。</summary>
+    /// <summary>車の見た目（ボディの色・ホイールの色・リアウイングの大きさと形）。</summary>
     public class CarLook
     {
         public Color paint = new Color(0.80f, 0.08f, 0.10f);
         public Color rim = new Color(0.75f, 0.75f, 0.78f);
 
-        /// <summary>リアウイング: 0=小さなリップ, 1=スポイラー, 2=大きなGTウイング（エアロパーツで変わる）。</summary>
+        /// <summary>リアウイング: 0=小さなリップ, 1=スポイラー（3D モデルの車はダックテール）, 2=大きなGTウイング（エアロパーツで変わる）。</summary>
         public int wing;
+
+        /// <summary>GT ウイングの形（CarLooks.WingStyles の番号）。3D モデルのある車で、wing が 2 のときだけ使う。見た目だけ。</summary>
+        public int wingStyle;
     }
 
     /// <summary>選べる色。</summary>
@@ -43,6 +46,25 @@ namespace Mocer.Vehicle
 
         /// <summary>ホイールの色を変える値段（円）。</summary>
         public const long RimPrice = 1000;
+
+        /// <summary>
+        /// GT ウイングの形（3D モデルのある車だけ。エアロの「フルエアロ」を付けると、ガレージで選べる）。
+        /// 名前と、3D モデルの中の部品の名前。形は見た目だけで、走り（ダウンフォース）はどれも同じ。
+        /// 形と名前は Claude が作った（1 つ目はユーザーの図のウイング）。2026-12-06 にユーザーが選び方を決めた。
+        /// </summary>
+        public static readonly (string name, string part)[] WingStyles =
+        {
+            ("GTウイング", "Wing_GT"),
+            ("スワンネック", "Wing_GT_B"),
+            ("2段ウイング", "Wing_GT_C"),
+            ("ハイマウント", "Wing_GT_D"),
+            ("3Dウイング", "Wing_GT_E"),
+        };
+
+        /// <summary>GT ウイングの形を替える値段（円）。塗り替え（3,000 円）とホイールの色（1,000 円）の間にした。</summary>
+        public const long WingPrice = 2000;
+
+        public static int ClampWingStyle(int index) => Mathf.Clamp(index, 0, WingStyles.Length - 1);
 
         public static Color Paint(int index) => Paints[Mathf.Clamp(index, 0, Paints.Length - 1)].color;
         public static Color Rim(int index) => Rims[Mathf.Clamp(index, 0, Rims.Length - 1)].color;

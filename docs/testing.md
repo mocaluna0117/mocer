@@ -28,6 +28,7 @@
 - サーキットレースの「実際の時間で動かしても…」は、AI がそれぞれのスタートの位置から 8 秒で 40m より進むかを見る。前は「先頭のスタートの位置から 50m より先にいるか」で見ていたので、後ろの列の車ほど不利で、駆動ロスを入れて加速が約 1 割遅くなっただけで落ちた
 - 複製を2つ使って同時に流すと、まれにビルドの道具が「bee_backend」のエラーで止まる（[pitfalls.md](pitfalls.md#unity-のハマりどころ)）
 - 峠の名所（トンネル・橋・展望台）の見た目は、`TougeLandmarkTests` の「峠の名所の見た目を撮る」で `Logs/landmark_*.png` に撮れる
+- 車の 3D モデルは、EditMode の `CarModelImportTests`（FBX の部品がそろい、どれも回転 0・大きさ 1、長さ・幅・前後・車輪の軸がゲームと同じ）と、PlayMode の `CarModelVisualTests`（ウイングとフルエアロの部品の出し分け・材料・レイヤー・車輪とブレーキ。峠で `Logs/carmodel_*.png` に撮る: ゲームのカメラ・斜め前・斜め後ろ・横、フルエアロ、GT ウイング 5 つ、夜）。FBX を書き出し直したら、この 2 つを流す
 - ゼロヨンは `DragRaceTests`（AI どうしで走りきる・3 本勝負の車線の入れ替え・フライング・はみ出し・ブレーキで待っても AT がバックに入らない・6 台の ET・プレイヤーの車は MT で始まり AT に変えると覚える・信号の柱と振り下ろす人が合図の時計どおりに光り動く）。画面は `Logs/drag_*.png`（信号の柱・振り下ろし・走っているところ・1 本の結果・勝負の結果・フライング。コースの上の柱と人は、左右の車線から `drag_tree_left/right`・`drag_flagger_left/right`・`drag_flagger_go_left/right`）に撮れる。6 台の ET は 2026-12-03 に測った値から 0.3 秒より大きくずれたら落ちる（物理や車の性能をわざと変えたときは、測り直して `ExpectedEt` を書きかえる）。ゼロヨンのシーンだけを作り直すときは `Mocer.EditorTools.TrackSceneBuilder.BuildDragFromCommandLine` をバッチモードで呼んでから、`RACE_KEEP_SCENES=1 RACE_FILTER="DragRaceTests"` で流す
 - サーキット「湾岸」の景色は、`CircuitSceneryTests` の「サーキットの景色を撮る」で `Logs/circuit_*.png` に撮れる（スタート・1 周・ブレーキの目安の看板・横の設備・上から・夜）。景色の作り方だけを複製で手早く確かめるときは、`Mocer.EditorTools.TrackSceneBuilder.BuildCircuitFromCommandLine`（サーキットの 2 つのシーンだけを作り直す）をバッチモードで呼んでから、`RACE_KEEP_SCENES=1 RACE_FILTER="サーキットの景色"` で流す
 

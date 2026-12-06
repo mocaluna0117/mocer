@@ -44,6 +44,9 @@ namespace Mocer.Vehicle
 
         [Tooltip("車体の形（見た目だけ）")]
         public BodyStyle style = BodyStyle.Coupe;
+
+        [Tooltip("見た目の 3D モデル（Resources/Cars/ の中の名前。空なら、箱を組み合わせた仮のボディ）。見た目だけで、走りには使わない")]
+        public string visualModel = "";
     }
 
     /// <summary>車軸1本分（前または後ろ）のサスペンションとタイヤ。</summary>

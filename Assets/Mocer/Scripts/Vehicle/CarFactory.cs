@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Mocer.Vehicle
@@ -15,12 +16,33 @@ namespace Mocer.Vehicle
 
     /// <summary>
     /// CarSpec から車の GameObject を組み立てる。
-    /// いまは箱と円柱を組み合わせた「仮ボディ」。後で3Dモデルに差し替える（M9）。
+    /// 見た目は 2 通り:
+    /// - 3D モデル（BodySpec.visualModel に名前がある車。Resources/Cars/ の FBX。いまは Kaze 200T だけ）
+    /// - 箱と円柱を組み合わせた「仮ボディ」（3D モデルがまだ無い車。モデルが読めないときもこちら）
     /// エディタのシーン作成メニューと、自動テストの両方から使う。
     /// </summary>
     public static class CarFactory
     {
         public const string VehicleLayerName = "Vehicle";
+
+        /// <summary>3D モデルを置く場所（Resources の中のフォルダ）。FBX の取り込みの設定は Editor/CarModelImport.cs。</summary>
+        public const string ModelFolder = "Cars/";
+
+        /// <summary>
+        /// 3D モデルの中の部品の名前（Blender の Tools/CarModel/build_car.py の EXPORT_PARTS と同じ。GT ウイングのいろいろは CarLooks.WingStyles）。
+        /// Wheel は原点に置いた車輪 1 つ（右の車輪の向き）、Brake_R / Brake_L は右と左のブレーキ。ここで 4 つの車輪の位置に置き直す。
+        /// </summary>
+        public static readonly string[] ModelPartNames =
+        {
+            "Body", "Mirror_R", "Mirror_L", "Exhaust", "Projectors", "Intercooler", "Rivets",
+            "Splitter", "Canards", "SideSkirts", "Wing_Lip", "Wing_Duck", "Wing_GT", "Wheel", "Brake_R", "Brake_L"
+        };
+
+        /// <summary>エアロの「フルエアロ」（ウイングの段階 2）のときだけ出す部品（前の下の板・前の角の小さな羽・横の下の板）。</summary>
+        public static readonly string[] FullAeroParts = { "Splitter", "Canards", "SideSkirts" };
+
+        static readonly string[] WheelNames = { "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR" };
+        static readonly string[] BrakeNames = { "Brake_FL", "Brake_FR", "Brake_RL", "Brake_RR" };
 
         /// <summary>
         /// 車を1台作る。
@@ -64,7 +86,7 @@ namespace Mocer.Vehicle
             Transform root = vehicle.transform;
             int layer = root.gameObject.layer;
             UpdateCollider(root, vehicle.spec, layer);
-            foreach (string name in new[] { "Visual", "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR" })
+            foreach (string name in new[] { "Visual", "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR", "Brake_FL", "Brake_FR", "Brake_RL", "Brake_RR" })
             {
                 Transform old = root.Find(name);
                 if (old != null) Object.DestroyImmediate(old.gameObject);
@@ -74,6 +96,25 @@ namespace Mocer.Vehicle
 
         /// <summary>この車に見た目（ボディの箱）が付いているか（テスト用の車には付いていない）。</summary>
         public static bool HasVisuals(VehicleController vehicle) => vehicle.transform.Find("Visual") != null;
+
+        /// <summary>この車の 3D モデル（無ければ null）。Resources から読む（ゲームのアプリの中でも読める）。</summary>
+        public static GameObject LoadModel(CarSpec spec)
+        {
+            if (spec == null || string.IsNullOrEmpty(spec.body.visualModel)) return null;
+            return Resources.Load<GameObject>(ModelFolder + spec.body.visualModel);
+        }
+
+        /// <summary>この車に 3D モデルがあるか（GT ウイングの形を選べるのは、3D モデルのある車だけ）。</summary>
+        public static bool HasModel(CarSpec spec) => LoadModel(spec) != null;
+
+        /// <summary>見た目のボディの色（テストで確かめる用）。仮ボディは真ん中の箱、3D モデルはミラー（ボディの色だけの部品）の色。</summary>
+        public static Color PaintColor(VehicleController vehicle)
+        {
+            Transform visual = vehicle.transform.Find("Visual");
+            Transform part = visual.Find("BodyCenter");
+            if (part == null) part = visual.Find("Model/Mirror_R");
+            return part.GetComponent<Renderer>().sharedMaterial.color;
+        }
 
         static void UpdateCollider(Transform root, CarSpec spec, int layer)
         {
@@ -112,6 +153,13 @@ namespace Mocer.Vehicle
             m.rim = m.rim != null ? m.rim : MakeMaterial(new Color(0.75f, 0.75f, 0.78f), 0.8f);
             m.headlight = m.headlight != null ? m.headlight : MakeMaterial(new Color(1f, 0.97f, 0.85f), 0.9f);
             m.taillight = m.taillight != null ? m.taillight : MakeMaterial(new Color(0.9f, 0.05f, 0.05f), 0.6f);
+
+            GameObject model = LoadModel(spec);
+            if (model != null)
+            {
+                BuildModelVisuals(root, spec, vehicle, m, layer, look, model);
+                return;
+            }
 
             BodySpec b = spec.body;
             var visualRoot = new GameObject("Visual").transform;
@@ -224,6 +272,153 @@ namespace Mocer.Vehicle
             }
         }
 
+        // ---- 3D モデルの見た目 -------------------------------------------------------
+
+        /// <summary>
+        /// 3D モデル（Blender で作った FBX）で見た目を作る。
+        /// - ボディと部品は「Visual/Model」の下。材料は名前（Paint・Glass など）を見て、URP の材料に付け替える
+        ///   （ボディの色・ホイールの色・ガラス・タイヤ・ライトは、仮ボディと同じ材料 m を使う。シーンの相手の車の色もこれで付く）
+        /// - リアウイングは、段階 0 = リップ・1 = ダックテール・2 = GT ウイング（形は look.wingStyle）。
+        ///   段階 2（フルエアロ）のときだけ、スプリッター・カナード・サイドスカートも出す
+        /// - 車輪は、走り（CarSpec）の位置に置いた 4 つのピボット（VehicleController が動かす）の下に、モデルの車輪を写して置く。
+        ///   ブレーキは回らないので、別の入れ物（Brake_FL など）に入れ、VehicleController が位置と向きだけを合わせる
+        /// </summary>
+        static void BuildModelVisuals(Transform root, CarSpec spec, VehicleController vehicle, CarVisualMaterials m, int layer, CarLook look, GameObject prefab)
+        {
+            var visualRoot = new GameObject("Visual").transform;
+            visualRoot.SetParent(root, false);
+            GameObject model = Object.Instantiate(prefab, visualRoot, false);
+            model.name = "Model";
+            model.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+
+            // 材料を付け替える（同じ名前の材料は、この車の中で 1 つを使い回す）
+            var made = new Dictionary<string, Material>();
+            foreach (Renderer r in model.GetComponentsInChildren<Renderer>(true))
+            {
+                Material[] shared = r.sharedMaterials;
+                for (int i = 0; i < shared.Length; i++)
+                {
+                    string key = shared[i] != null ? shared[i].name : "";
+                    if (!made.TryGetValue(key, out Material mat)) made[key] = mat = ModelMaterial(key, m);
+                    shared[i] = mat;
+                }
+                r.sharedMaterials = shared;
+            }
+
+            // リアウイングと、フルエアロの部品
+            int wing = look != null ? look.wing : 1;
+            int style = look != null ? CarLooks.ClampWingStyle(look.wingStyle) : 0;
+            string wingPart = wing <= 0 ? "Wing_Lip" : wing == 1 ? "Wing_Duck" : CarLooks.WingStyles[style].part;
+            foreach (Transform part in model.transform)
+                if (part.name.StartsWith("Wing_")) part.gameObject.SetActive(part.name == wingPart);
+            foreach (string name in FullAeroParts)
+            {
+                Transform part = model.transform.Find(name);
+                if (part != null) part.gameObject.SetActive(wing >= 2);
+            }
+
+            // 車輪とブレーキ
+            Transform wheelTemplate = model.transform.Find("Wheel");
+            Transform brakeRight = model.transform.Find("Brake_R");
+            Transform brakeLeft = model.transform.Find("Brake_L");
+            float modelRadius = wheelTemplate.GetComponent<MeshFilter>().sharedMesh.bounds.extents.y; // モデルのタイヤの半径
+            vehicle.wheelVisuals = new Transform[4];
+            vehicle.brakeVisuals = new Transform[4];
+            for (int i = 0; i < 4; i++)
+            {
+                bool isFront = i < 2;
+                bool isLeft = i % 2 == 0;
+                AxleSpec axle = isFront ? spec.front : spec.rear;
+                var position = new Vector3((isLeft ? -0.5f : 0.5f) * axle.track, axle.wheelRadius, (isFront ? 0.5f : -0.5f) * spec.body.wheelbase);
+                // タイヤの大きさが違う車でも使えるように、走りのタイヤの半径に合わせて大きさを変える（Kaze 200T ではほぼ 1 倍）
+                float scale = axle.wheelRadius / Mathf.Max(0.05f, modelRadius);
+
+                var pivot = new GameObject(WheelNames[i]).transform;
+                pivot.SetParent(root, false);
+                pivot.localPosition = position;
+                vehicle.wheelVisuals[i] = pivot;
+                // モデルの車輪は右の向き（外側が +X）。左は、上から見て 180 度回して外側を -X に向ける
+                Transform wheel = Object.Instantiate(wheelTemplate, pivot, false);
+                wheel.name = "Tire";
+                wheel.SetLocalPositionAndRotation(Vector3.zero, isLeft ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.identity);
+                wheel.localScale = Vector3.one * scale;
+
+                var hub = new GameObject(BrakeNames[i]).transform;
+                hub.SetParent(root, false);
+                hub.localPosition = position;
+                vehicle.brakeVisuals[i] = hub;
+                Transform brake = Object.Instantiate(isLeft ? brakeLeft : brakeRight, hub, false);
+                brake.name = "Brake";
+                brake.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                brake.localScale = Vector3.one * scale;
+            }
+            // 写しの元は要らないので消す
+            foreach (Transform template in new[] { wheelTemplate, brakeRight, brakeLeft })
+                Object.DestroyImmediate(template.gameObject);
+
+            // ヘッドライトの光は、モデルのヘッドライトのレンズ（左右 2 つの丸）の前に置く
+            Transform projectors = model.transform.Find("Projectors");
+            Bounds lamps = projectors.GetComponent<MeshFilter>().sharedMesh.bounds;
+            lamps.center += projectors.localPosition;
+            float lampRadius = lamps.extents.y;
+            vehicle.headlights = new[]
+            {
+                Headlight(visualRoot, "HeadlightBeamL", new Vector3(lamps.min.x + lampRadius, lamps.center.y, lamps.max.z + 0.05f)),
+                Headlight(visualRoot, "HeadlightBeamR", new Vector3(lamps.max.x - lampRadius, lamps.center.y, lamps.max.z + 0.05f))
+            };
+
+            SetLayer(visualRoot, layer);
+            for (int i = 0; i < 4; i++)
+            {
+                SetLayer(vehicle.wheelVisuals[i], layer);
+                SetLayer(vehicle.brakeVisuals[i], layer);
+            }
+        }
+
+        static void SetLayer(Transform t, int layer)
+        {
+            t.gameObject.layer = layer;
+            foreach (Transform child in t) SetLayer(child, layer);
+        }
+
+        /// <summary>
+        /// 3D モデルの材料の名前（Blender の build_car.py で付けた名前）から、URP の材料を作る。
+        /// ボディの色・ホイール・ガラス・タイヤ・ライトは m（ガレージの色・シーンの材料）を使い、ほかはここで作る。
+        /// 色は画面の色（sRGB）で書く（Blender の数字は明るさが比例する色なので、そのままは使わない）。
+        /// </summary>
+        static Material ModelMaterial(string name, CarVisualMaterials m)
+        {
+            switch (name)
+            {
+                case "Paint": return m.body;
+                case "Rim": return m.rim;
+                case "Glass": return m.glass;
+                case "Tire": return m.tire;
+                case "Headlight": return m.headlight;
+                case "Taillight": return m.taillight;
+                case "Dark": return MakeMaterial(Grey(0.07f), 0.35f);                      // グリル・吸気口の奥
+                case "WheelWell": return MakeMaterial(Grey(0.04f), 0.1f);                  // タイヤハウスの中
+                case "Gap": return MakeMaterial(Grey(0.03f), 0.2f);                        // パネルのすき間・窓のふち
+                case "RimInner": return MakeMaterial(Grey(0.15f), 0.5f, 0.6f);             // ホイールの奥
+                case "Nut": return MakeMaterial(Grey(0.35f), 0.7f, 1f);                     // ナット・センターキャップ・リベット
+                case "BrakeDisc": return MakeMaterial(Grey(0.55f), 0.5f, 1f);
+                case "Caliper": return MakeMaterial(new Color(0.75f, 0.10f, 0.08f), 0.65f);  // 赤いブレーキのキャリパー
+                case "WingCarbon": return MakeMaterial(Grey(0.08f), 0.75f);                // 図の GT ウイング（つやのある炭素）
+                case "Carbon": return MakeMaterial(Grey(0.09f), 0.5f);                     // ほかのウイング・スプリッターなど
+                case "Chrome": return MakeMaterial(Grey(0.9f), 0.9f, 1f);                   // マフラー・レンズのふち
+                case "Aluminium": return MakeMaterial(Grey(0.75f), 0.6f, 1f);               // インタークーラー
+                case "LightHousing": return MakeMaterial(Grey(0.2f), 0.65f, 0.8f);         // ライトの中の黒いケース
+                case "Plate": return MakeMaterial(Grey(0.88f), 0.5f);                      // ナンバープレート（文字は無し）
+                case "Lens": return MakeMaterial(Grey(0.95f), 0.95f, 0f, new Color(0.9f, 0.92f, 1f) * 0.8f);              // ヘッドライトの丸いレンズ（いつも少し光る）
+                case "TaillightBar": return MakeMaterial(new Color(0.95f, 0.15f, 0.1f), 0.9f, 0f, new Color(1f, 0.08f, 0.04f) * 1.6f); // テールランプの中の光る帯
+                default:
+                    Debug.LogWarning($"[CarFactory] 3D モデルの材料「{name}」の色が決まっていないので、暗い灰色にした");
+                    return MakeMaterial(Grey(0.1f), 0.4f);
+            }
+        }
+
+        static Color Grey(float v) => new Color(v, v, v);
+
         static GameObject Box(Transform parent, string name, Vector3 localPosition, Vector3 size, Material material, int layer)
         {
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -264,13 +459,26 @@ namespace Mocer.Vehicle
         }
 
         /// <summary>URPの標準シェーダー（Lit）で単色のマテリアルを作る。</summary>
-        public static Material MakeMaterial(Color color, float smoothness)
+        public static Material MakeMaterial(Color color, float smoothness) => MakeMaterial(color, smoothness, 0f, Color.black);
+
+        /// <summary>
+        /// URP の Lit で、金属らしさ（metallic: 0〜1）と、自分で光る色（emission。黒なら光らない）も決めたマテリアルを作る。
+        /// 光る材料は、URP のキーワード _EMISSION を入れ、「GI での光り方」を Baked にする（None だと URP が光りを消す。pitfalls.md）。
+        /// </summary>
+        public static Material MakeMaterial(Color color, float smoothness, float metallic, Color emission = default)
         {
             Shader shader = Shader.Find("Universal Render Pipeline/Lit");
             if (shader == null) shader = Shader.Find("Standard");
             var material = new Material(shader) { color = color };
             if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
             if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", smoothness);
+            if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", metallic);
+            if (emission.maxColorComponent > 0f)
+            {
+                material.EnableKeyword("_EMISSION");
+                material.SetColor("_EmissionColor", emission);
+                material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
+            }
             return material;
         }
     }

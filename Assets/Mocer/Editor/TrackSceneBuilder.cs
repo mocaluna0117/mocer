@@ -274,13 +274,7 @@ namespace Mocer.EditorTools
             for (int i = 1; i < meshes.Count; i++) AssetDatabase.AddObjectToAsset(meshes[i], meshAssetPath);
 
             // ---- 車 ----
-            CarSpec spec = AssetDatabase.LoadAssetAtPath<CarSpec>(SkidPadBuilder.SpecAssetPath);
-            if (spec == null)
-            {
-                SkidPadBuilder.EnsureFolder(Path.GetDirectoryName(SkidPadBuilder.SpecAssetPath));
-                spec = CarSpecFactory.CreateFRTurboCoupe();
-                AssetDatabase.CreateAsset(spec, SkidPadBuilder.SpecAssetPath);
-            }
+            CarSpec spec = SkidPadBuilder.LoadOrCreateSpec();
             VehicleController car = CarFactory.Create(spec, true, CarMaterials());
             TrackFrame grid = path.Evaluate(def.startDistance - def.gridBehind);
             // ゼロヨンは左の車線に並ぶ（走るときの場所は DragRace が決め直す）

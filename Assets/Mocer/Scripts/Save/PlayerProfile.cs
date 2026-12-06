@@ -39,6 +39,7 @@ namespace Mocer.Save
         public List<TireState> tires = new List<TireState>();
         public int paint;
         public int rim;
+        public int wingStyle;
     }
 
     /// <summary>
@@ -115,6 +116,9 @@ namespace Mocer.Save
 
         [Tooltip("いま乗っている車のホイールの色（CarLooks.Rims の番号）")]
         public int rim;
+
+        [Tooltip("いま乗っている車の GT ウイングの形（CarLooks.WingStyles の番号。3D モデルのある車でフルエアロのときだけ見える）")]
+        public int wingStyle;
 
         [Tooltip("持っている車のうち、いま乗っていない車")]
         public List<StoredCar> storedCars = new List<StoredCar>();

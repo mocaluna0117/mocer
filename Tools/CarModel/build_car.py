@@ -2,12 +2,13 @@
 Blender で、三面図から取り出した数字（extract_profiles.py の profiles.json）から車の 3D モデルを作る（2026-12-06、1 台目の試し）。
 
 使い方:
-    Blender -b --factory-startup -P build_car.py -- <profiles.json のフォルダ> [--render]
+    Blender -b --factory-startup -P build_car.py -- <profiles.json のフォルダ> [--render] [--fbx <書き出す FBX のパス>]
 
 作るもの（このフォルダの中）:
   car.blend        … Blender のファイル（ユーザーも開いて見られる）
   render_*.png     … 確かめるための画像（--render のとき）。横・前・後ろ・上はまっすぐ見た図（三面図と重ねるため）、ほかは斜めから
   renders.json     … まっすぐ見た図の、カメラの位置と 1 画素の大きさ（overlay.py が三面図と重ねるのに使う）
+  --fbx のパス     … ゲーム（Unity）に入れる FBX（export_fbx を見る）
 
 車の座標（Blender）: X = 右、Y = 前、Z = 上。原点は「前後の車軸の真ん中・地面の高さ」（ゲームの車と同じ）。
 
@@ -34,6 +35,7 @@ from mathutils import Vector
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 OUT = os.path.abspath(ARGS[0])
 RENDER = "--render" in ARGS
+FBX = os.path.abspath(ARGS[ARGS.index("--fbx") + 1]) if "--fbx" in ARGS else None
 
 with open(os.path.join(OUT, "profiles.json"), encoding="utf-8") as f:
     P = json.load(f)
@@ -1073,15 +1075,75 @@ def build_mirrors(paint, glass):
     for sx in (1, -1):
         bpy.ops.mesh.primitive_cube_add(size=1, location=(sx * x, y, z))
         m = bpy.context.active_object
-        m.name = "Mirror"
+        m.name = "Mirror_R" if sx > 0 else "Mirror_L"
         m.scale = (0.17, 0.09, 0.075)
         bev = m.modifiers.new("Round", "BEVEL")
         bev.width = 0.025
         bev.segments = 3
         m.data.materials.append(paint)
         apply_modifiers(m)
+        # 大きさを形に焼き込む（ゲームの FBX で、部品の大きさが 1 になるように）
+        bpy.ops.object.select_all(action="DESELECT")
+        m.select_set(True)
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
         for p in m.data.polygons:
             p.use_smooth = True
+
+
+
+# =====================================================================================
+# ゲーム（Unity）に入れる FBX
+# =====================================================================================
+
+# FBX に入れる部品の名前（ゲームの CarFactory は、この名前で部品を探す）
+EXPORT_PARTS = ["Body", "Mirror_R", "Mirror_L", "Exhaust", "Projectors", "Intercooler", "Rivets",
+                "Splitter", "Canards", "SideSkirts", "Wing_Lip", "Wing_Duck", "Wing_GT"]
+
+
+def export_fbx(path):
+    """
+    ゲームに入れる FBX を書き出す。
+      - ボディと、ボディに付く部品（ウイングはぜんぶ。どれを出すかはゲームが決める）
+      - 車輪は、原点に置いた 1 つ（右の車輪の向き。外側が +X）と、ブレーキの右と左。
+        ゲームが、走り（CarSpec）の車輪の位置に 4 つ置き、タイヤとホイールを回す（ブレーキは回さない）
+    向き: Blender の X（右）・Y（前）・Z（上）が、Unity の X（右）・Z（前）・Y（上）になるように書き出す
+    （Unity のテスト CarModelImportTests で、長さ・幅・向きを確かめる）。
+    """
+    names = EXPORT_PARTS + list(WING_VARIANTS)
+    wheel = bpy.data.objects.new("Wheel", bpy.data.objects["Wheel_FR"].data)
+    brake_r = bpy.data.objects.new("Brake_R", bpy.data.objects["Brake_FR"].data)
+    # 左のブレーキは、右を裏返した形（キャリパーが後ろ上に来るように）。裏返すと面の表裏も逆になるので、向きを直す
+    left = bpy.data.objects["Brake_FR"].data.copy()
+    left.name = "BrakeLeft"
+    bm = bmesh.new()
+    bm.from_mesh(left)
+    for v in bm.verts:
+        v.co.x = -v.co.x
+    bmesh.ops.reverse_faces(bm, faces=list(bm.faces))
+    bm.to_mesh(left)
+    bm.free()
+    brake_l = bpy.data.objects.new("Brake_L", left)
+    for obj in (wheel, brake_r, brake_l):
+        bpy.context.scene.collection.objects.link(obj)
+    names += ["Wheel", "Brake_R", "Brake_L"]
+
+    bpy.ops.object.select_all(action="DESELECT")
+    tris = 0
+    for name in names:
+        obj = bpy.data.objects[name]
+        obj.select_set(True)
+        tris += sum(len(p.vertices) - 2 for p in obj.data.polygons)
+    bpy.ops.export_scene.fbx(
+        filepath=path, use_selection=True, object_types={"MESH"},
+        apply_unit_scale=True, apply_scale_options="FBX_SCALE_ALL",
+        axis_forward="-Z", axis_up="Y", bake_space_transform=True,
+        use_mesh_modifiers=True, mesh_smooth_type="FACE", use_tspace=False,
+        add_leaf_bones=False, bake_anim=False, path_mode="AUTO", embed_textures=False)
+    print(f"[CAR] FBX を書き出した: {path}（部品 {len(names)}・三角形 {tris}）")
+    # 書き出し用に足した物は消す（car.blend には残さない）
+    for obj in (wheel, brake_r, brake_l):
+        bpy.data.objects.remove(obj)
+    bpy.data.meshes.remove(left)
 
 
 # =====================================================================================
@@ -1302,6 +1364,8 @@ def main():
     meta = {"faces": len(body.data.polygons)}
     print(f"[CAR] ボディの面の数: {meta['faces']}")
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "car.blend"))
+    if FBX:
+        export_fbx(FBX)
     if RENDER:
         render_all(meta)
     print("[CAR] できた:", OUT)

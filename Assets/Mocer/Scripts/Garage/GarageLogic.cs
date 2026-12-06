@@ -85,13 +85,39 @@ namespace Mocer.Garage
 
         // ---- 見た目 ----------------------------------------------------------------
 
-        /// <summary>いま乗っている車の見た目（色と、エアロパーツで決まるリアウイング）。</summary>
+        /// <summary>いま乗っている車の見た目（色と、エアロパーツで決まるリアウイングと、GT ウイングの形）。</summary>
         public static CarLook Look(PlayerProfile profile)
+        {
+            return new CarLook
+            {
+                paint = CarLooks.Paint(profile.paint),
+                rim = CarLooks.Rim(profile.rim),
+                wing = WingLevel(profile),
+                wingStyle = CarLooks.ClampWingStyle(profile.wingStyle)
+            };
+        }
+
+        /// <summary>リアウイングの段階（付けているエアロパーツのレベル。0 = エアロなし）。</summary>
+        public static int WingLevel(PlayerProfile profile)
         {
             int wing = 0;
             foreach (PartDefinition p in InstalledParts(profile))
                 if (p.category == PartCategory.Aero) wing = UnityEngine.Mathf.Max(wing, p.level);
-            return new CarLook { paint = CarLooks.Paint(profile.paint), rim = CarLooks.Rim(profile.rim), wing = wing };
+            return wing;
+        }
+
+        /// <summary>
+        /// GT ウイングの形を替える（見た目だけ。走りは変わらない）。エアロの「フルエアロ」（レベル 2）を付けているときだけ替えられる。
+        /// 3D モデルの無い車では見た目が変わらないので、ガレージの画面はボタンを出さない（GarageUI）。
+        /// </summary>
+        public static PurchaseResult ChangeWing(PlayerProfile profile, int index)
+        {
+            if (index < 0 || index >= CarLooks.WingStyles.Length) return PurchaseResult.Unknown;
+            if (WingLevel(profile) < 2) return PurchaseResult.NotCompatible;
+            if (profile.wingStyle == index) return PurchaseResult.AlreadyOwned;
+            if (!profile.TrySpend(CarLooks.WingPrice)) return PurchaseResult.NotEnoughMoney;
+            profile.wingStyle = index;
+            return PurchaseResult.Ok;
         }
 
         /// <summary>ボディを塗り替える（同じ色なら何もしない）。</summary>
@@ -156,7 +182,8 @@ namespace Mocer.Garage
                 tuning = profile.tuning,
                 tires = profile.tires,
                 paint = profile.paint,
-                rim = profile.rim
+                rim = profile.rim,
+                wingStyle = profile.wingStyle
             });
             profile.currentCar = target.carId;
             profile.ownedParts = target.ownedParts ?? new List<string>();
@@ -166,6 +193,7 @@ namespace Mocer.Garage
             profile.tires = target.tires ?? new List<TireState>();
             profile.paint = target.paint;
             profile.rim = target.rim;
+            profile.wingStyle = target.wingStyle;
             return PurchaseResult.Ok;
         }
 

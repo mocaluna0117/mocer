@@ -1,0 +1,174 @@
+using System.Collections;
+using System.Text;
+using NUnit.Framework;
+using Mocer.Controls;
+using Mocer.Environment;
+using Mocer.Garage;
+using Mocer.Save;
+using Mocer.Vehicle;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace Mocer.Tests
+{
+    /// <summary>
+    /// 3D モデルの車（Kaze 200T）の見た目: 部品の出し分け（ウイング・フルエアロ）、材料、車輪とブレーキ、レイヤー。
+    /// 峠のコースで、ゲームのカメラ・斜め・夜から画像を撮る（Logs/carmodel_*.png）。
+    /// </summary>
+    public class CarModelVisualTests
+    {
+        [TearDown]
+        public void TearDown() { TestProfileIsolation.ClearSave(); }
+
+        static Transform Model(VehicleController car) => car.transform.Find("Visual/Model");
+
+        static bool Shown(VehicleController car, string part)
+        {
+            Transform t = Model(car).Find(part);
+            Assert.IsNotNull(t, part + " が無い");
+            return t.gameObject.activeSelf;
+        }
+
+        [UnityTest]
+        public IEnumerator 車の3Dモデル_ウイングとフルエアロの部品を出し分け_材料と車輪がそろう()
+        {
+            CarSpec spec = CarSpecFactory.CreateFRTurboCoupe();
+            VehicleController car = CarFactory.Create(spec, true, null, new CarLook { wing = 2, wingStyle = 3 });
+            yield return null;
+            Assert.IsNotNull(Model(car), "Kaze 200T は 3D モデルで作る");
+            Assert.IsNull(car.transform.Find("Visual/BodyCenter"), "仮ボディの箱は作らない");
+
+            // ウイング: 段階 2 で、選んだ形（4 番目 = ハイマウント）だけ。フルエアロの部品も出る
+            foreach ((string _, string part) in CarLooks.WingStyles)
+                Assert.AreEqual(part == "Wing_GT_D", Shown(car, part), part);
+            Assert.IsFalse(Shown(car, "Wing_Lip"));
+            Assert.IsFalse(Shown(car, "Wing_Duck"));
+            foreach (string part in CarFactory.FullAeroParts) Assert.IsTrue(Shown(car, part), part + " はフルエアロで出る");
+
+            // 材料: どれも URP の材料が付いている（ピンク＝材料が無い、にならない）。ボディの色は look の色
+            int vehicleLayer = car.gameObject.layer;
+            var names = new StringBuilder();
+            foreach (Renderer r in car.GetComponentsInChildren<Renderer>(true))
+            {
+                foreach (Material m in r.sharedMaterials)
+                {
+                    Assert.IsNotNull(m, r.name + " の材料が無い");
+                    StringAssert.Contains("Universal Render Pipeline", m.shader.name, r.name);
+                }
+                Assert.AreEqual(vehicleLayer, r.gameObject.layer, r.name + " のレイヤー（自分のレイに当たらないように Vehicle）");
+                names.Append(r.name).Append(' ');
+            }
+            Debug.Log("[CARMODEL] 見た目の部品: " + names);
+            Assert.AreEqual(new CarLook().paint.r, CarFactory.PaintColor(car).r, 0.01f);
+
+            // 車輪とブレーキ: 4 つずつ。車輪のピボットの下にタイヤ、ブレーキは別（回らない）
+            Assert.AreEqual(4, car.wheelVisuals.Length);
+            Assert.AreEqual(4, car.brakeVisuals.Length);
+            for (int i = 0; i < 4; i++)
+            {
+                Assert.IsNotNull(car.wheelVisuals[i].Find("Tire"), "車輪 " + i);
+                Assert.IsNotNull(car.brakeVisuals[i].Find("Brake"), "ブレーキ " + i);
+                Assert.AreEqual(car.wheelVisuals[i].localPosition.x, car.brakeVisuals[i].localPosition.x, 1e-3f);
+            }
+            Assert.IsNull(Model(car).Find("Wheel"), "写しの元の車輪は消す");
+            Assert.AreEqual(2, car.headlights.Length);
+            Assert.Greater(car.headlights[0].transform.localPosition.z, 1.9f, "ヘッドライトの光は前の端");
+            Assert.Less(car.headlights[0].transform.localPosition.x, 0f, "1 つ目は左");
+
+            // 段階 0 に作り直す: リップだけ・フルエアロの部品は消える・ブレーキの入れ物は重ならない
+            CarFactory.RebuildBody(car, new CarLook { wing = 0, paint = CarLooks.Paint(4) });
+            yield return null;
+            Assert.IsTrue(Shown(car, "Wing_Lip"));
+            Assert.IsFalse(Shown(car, "Wing_GT"));
+            foreach (string part in CarFactory.FullAeroParts) Assert.IsFalse(Shown(car, part), part + " はフルエアロのときだけ");
+            int brakes = 0;
+            foreach (Transform child in car.transform) if (child.name == "Brake_FL") brakes++;
+            Assert.AreEqual(1, brakes, "作り直しても、ブレーキの入れ物は 1 つ");
+            Assert.AreEqual(CarLooks.Paint(4).b, CarFactory.PaintColor(car).b, 0.01f, "塗り替えた色");
+
+            // 段階 1 はダックテール
+            CarFactory.RebuildBody(car, new CarLook { wing = 1 });
+            yield return null;
+            Assert.IsTrue(Shown(car, "Wing_Duck"));
+            Assert.IsFalse(Shown(car, "Wing_Lip"));
+
+            Object.Destroy(car.gameObject);
+            Object.Destroy(spec);
+            yield return null;
+        }
+
+        [UnityTest]
+        [Timeout(300000)]
+        public IEnumerator 車の3Dモデルを峠で撮る()
+        {
+            TestProfileIsolation.ClearSave();
+            PlayerProfile profile = GameProfile.Current;
+            profile.money = 999999;
+            GameProfile.Save();
+
+            yield return SceneManager.LoadSceneAsync("Touge", LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+            VehicleController car = Object.FindAnyObjectByType<PlayerDriverInput>().GetComponent<VehicleController>();
+            var build = car.GetComponent<PlayerCarBuild>();
+            var hud = Object.FindAnyObjectByType<Mocer.Hud.TelemetryHUD>();
+            if (hud != null && hud.Canvas != null) hud.Canvas.enabled = false; // 車が見えるよう、表示を消して撮る
+            Assert.IsNotNull(Model(car), "コースのプレイヤーの車も 3D モデル（シーンを作り直していないと古いまま）");
+
+            // カメラ: ゲームのカメラ（後ろ 6.2m・高さ 2.1m）と、斜め前・斜め後ろ・横
+            var camObject = new GameObject("ShotCamera");
+            Camera shot = camObject.AddComponent<Camera>();
+            shot.CopyFrom(Camera.main);
+            shot.enabled = false;
+            void Shoot(string name, Vector3 localEye, Vector3 localTarget, float fov)
+            {
+                Transform t = car.transform;
+                shot.fieldOfView = fov;
+                shot.transform.position = t.TransformPoint(localEye);
+                shot.transform.LookAt(t.TransformPoint(localTarget));
+                SkidPadSceneTestsCapture.Save(shot, $"Logs/carmodel_{name}.png", 1280, 720);
+            }
+            void ShootAll(string prefix)
+            {
+                Shoot(prefix + "chase", new Vector3(0f, 2.1f, -6.2f), new Vector3(0f, 1.0f, 0f), 60f);
+                Shoot(prefix + "front34", new Vector3(3.6f, 1.3f, 4.6f), new Vector3(0f, 0.55f, 0.1f), 40f);
+                Shoot(prefix + "rear34", new Vector3(-3.4f, 1.6f, -4.8f), new Vector3(0f, 0.6f, -0.3f), 40f);
+                Shoot(prefix + "side", new Vector3(5.5f, 1.9f, 0f), new Vector3(0f, 0.6f, 0f), 45f); // 低いと道の横の壁に隠れる
+            }
+
+            ShootAll("");
+            // フルエアロと、GT ウイングの形 5 つ（斜め後ろから）
+            profile.ownedParts.Add("aero2");
+            GarageLogic.Install(profile, "aero2");
+            for (int i = 0; i < CarLooks.WingStyles.Length; i++)
+            {
+                profile.wingStyle = i;
+                build.Apply();
+                yield return null;
+                Assert.IsTrue(Shown(car, CarLooks.WingStyles[i].part));
+                Shoot($"wing{i + 1}", new Vector3(-3.4f, 1.9f, -5.0f), new Vector3(0f, 0.75f, -0.6f), 40f);
+                Shoot($"wing{i + 1}_chase", new Vector3(0f, 2.1f, -6.2f), new Vector3(0f, 1.0f, 0f), 60f);
+            }
+            profile.wingStyle = 0;
+            build.Apply();
+            yield return null;
+            ShootAll("aero_");
+
+            // 夜（ヘッドライトが点く）
+            var weather = Object.FindAnyObjectByType<WeatherSystem>();
+            if (weather != null)
+            {
+                weather.SetWeather(WeatherPresets.Night, true);
+                for (int i = 0; i < 10; i++) yield return null;
+                Shoot("night_chase", new Vector3(0f, 2.1f, -6.2f), new Vector3(0f, 1.0f, 0f), 60f);
+                Shoot("night_front34", new Vector3(3.6f, 1.3f, 4.6f), new Vector3(0f, 0.55f, 0.1f), 40f);
+                Assert.IsTrue(car.headlights[0].enabled, "夜はヘッドライトが点く");
+            }
+
+            Object.Destroy(camObject);
+            foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects()) Object.Destroy(root);
+            yield return null;
+        }
+    }
+}

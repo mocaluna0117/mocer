@@ -296,6 +296,42 @@ namespace Mocer.Tests
         }
 
         [Test]
+        public void GTウイングの形は_フルエアロのときだけ有料で替えられ_走りは変わらない()
+        {
+            var profile = new PlayerProfile { money = 100000 };
+            Assert.AreEqual(PurchaseResult.NotCompatible, GarageLogic.ChangeWing(profile, 2), "エアロなしでは替えられない");
+            profile.ownedParts.Add("aero1"); profile.installedParts.Add("aero1");
+            Assert.AreEqual(PurchaseResult.NotCompatible, GarageLogic.ChangeWing(profile, 2), "リアウイング（Lv1）でも替えられない");
+            profile.ownedParts.Add("aero2");
+            Assert.AreEqual(PurchaseResult.Ok, GarageLogic.Install(profile, "aero2"), "フルエアロに付け替える（リアウイングは外れる）");
+            Assert.AreEqual(2, GarageLogic.WingLevel(profile));
+
+            CarSpec before = GarageLogic.BuildSpec(stock, profile);
+            Assert.AreEqual(PurchaseResult.AlreadyOwned, GarageLogic.ChangeWing(profile, 0), "いまの形ならお金はかからない");
+            Assert.AreEqual(100000, profile.money);
+            Assert.AreEqual(PurchaseResult.Ok, GarageLogic.ChangeWing(profile, 3));
+            Assert.AreEqual(100000 - CarLooks.WingPrice, profile.money);
+            Assert.AreEqual(3, GarageLogic.Look(profile).wingStyle);
+            Assert.AreEqual(PurchaseResult.Unknown, GarageLogic.ChangeWing(profile, CarLooks.WingStyles.Length));
+            CarSpec after = GarageLogic.BuildSpec(stock, profile);
+            Assert.AreEqual(JsonUtility.ToJson(before), JsonUtility.ToJson(after), "形を替えても性能データは同じ");
+            Object.DestroyImmediate(before);
+            Object.DestroyImmediate(after);
+
+            // 乗り換えても、その車の形を覚えている
+            profile.storedCars.Add(new StoredCar { carId = "hibari" });
+            Assert.AreEqual(PurchaseResult.Ok, GarageLogic.SwitchCar(profile, "hibari"));
+            Assert.AreEqual(0, profile.wingStyle, "ほかの車は最初の形");
+            Assert.AreEqual(PurchaseResult.Ok, GarageLogic.SwitchCar(profile, CarCatalog.StarterId));
+            Assert.AreEqual(3, profile.wingStyle, "戻ると前の形");
+
+            // 前のセーブ（形の項目が無い）は、最初の形（図の GT ウイング）で読める
+            PlayerProfile old = JsonUtility.FromJson<PlayerProfile>("{\"version\":1,\"money\":500,\"paint\":2}");
+            Assert.AreEqual(0, old.wingStyle);
+            Assert.AreEqual(0, GarageLogic.Look(old).wingStyle);
+        }
+
+        [Test]
         public void タイヤを買うと新品になり_種類も変えられる()
         {
             var profile = new PlayerProfile { money = 60000 };

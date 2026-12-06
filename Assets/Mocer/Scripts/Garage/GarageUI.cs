@@ -432,10 +432,31 @@ namespace Mocer.Garage
                 Swatch(12f + i * 82f, y, CarLooks.Rims[i].name, CarLooks.Rims[i].color, profile.rim == i, () => garage.PaintRims(index));
             }
             y += 56f;
-            Text note = Label(content, 12, y, 400, 44, 12);
+
+            // GT ウイングの形: 3D モデルのある車（いまは Kaze 200T）で、エアロの「フルエアロ」を付けているときだけ選べる（見た目だけ）
+            bool hasModel = CarFactory.HasModel(garage.BaseSpec);
+            bool canChooseWing = hasModel && GarageLogic.WingLevel(profile) >= 2;
+            if (canChooseWing)
+            {
+                Label(content, 12, y, 400, 22, 14, FontStyle.Bold).text = $"GTウイングの形（¥{CarLooks.WingPrice:N0}・見た目だけで走りは同じ）";
+                y += 26f;
+                for (int i = 0; i < CarLooks.WingStyles.Length; i++)
+                {
+                    int index = i;
+                    bool selected = CarLooks.ClampWingStyle(profile.wingStyle) == i;
+                    Button b = ButtonAt(content, 12f + (i % 3) * 136f, y + (i / 3) * 42f, 130, 36,
+                                        (selected ? "● " : "") + CarLooks.WingStyles[i].name, () => garage.ChangeWing(index));
+                    if (selected) b.GetComponent<Image>().color = SelectedColor;
+                }
+                y += 92f;
+            }
+
+            Text note = Label(content, 12, y, 400, 60, 12);
             note.horizontalOverflow = HorizontalWrapMode.Wrap;
             note.color = Grey;
-            note.text = "リアウイングは、パーツの「エアロ」で変わります（なし=小さなリップ、Lv1=スポイラー、Lv2=GTウイング）。色はクルマごとに覚えています。";
+            note.text = "リアウイングは、パーツの「エアロ」で変わります（なし=小さなリップ、Lv1=スポイラー、Lv2=GTウイング）。"
+                        + (hasModel && !canChooseWing ? "このクルマは、フルエアロを付けると、前と横の下の板も付き、GTウイングの形を選べます。" : "")
+                        + "色と形はクルマごとに覚えています。";
         }
 
         /// <summary>色の見本のボタン（いまの色には印を付ける）。</summary>

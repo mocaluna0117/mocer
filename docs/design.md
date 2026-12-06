@@ -34,14 +34,15 @@ Assets/Mocer/
   Editor/               シーンを作るメニュー（SkidPadBuilder、TrackSceneBuilder、GarageSceneBuilder、TitleSceneBuilder）、
                         TrackLandmarkBuilder（トンネル・橋・展望台）、TrackSceneryBuilder（看板・街灯・擁壁・岩）、
                         DragPropsBuilder（ゼロヨンの信号の柱と、振り下ろす人）、RocketboxImport（人の 3D モデルの取り込みの設定）、
-                        BuildScript、PreviewRenderer
+                        CarModelImport（車の 3D モデルの取り込みの設定）、BuildScript、PreviewRenderer
   Shaders/              WorldText（看板の文字を、手前の物に隠れるように描く）
   Tests/EditMode/       計算のテスト（タイヤ・駆動系・天候・セーブ・経済・走行ラインなど）
   Tests/PlayMode/       実際に車を走らせるテスト
   Data/Cars/            車の性能データ（CarSpec アセット）
+  Resources/Cars/       車の 3D モデル（Blender で作った FBX。ゲームの中で読むので Resources に置く。作り方は Tools/CarModel/README.md）
   ThirdParty/Rocketbox/ ほかの人の素材（ゼロヨンのスターターの人の 3D モデル。MIT。README とライセンスの文はそのフォルダ）
   Generated/ Materials/ Scenes/   シーンの作成で作られるもの
-Tools/                  テストとビルドのスクリプト（testing.md を参照）
+Tools/                  テストとビルドのスクリプト（testing.md を参照）。CarModel/ は、三面図から車の 3D モデルを作る Blender のスクリプト
 docs/                   この資料と README の画像
 ```
 
@@ -58,7 +59,7 @@ docs/                   この資料と README の画像
 - **駆動ロス**（2026-12-05）: エンジンの力のうち、タイヤに届くのは 2 輪駆動 87%・4WD 82%（`DrivetrainSpec.efficiency`。0 なら駆動方式の標準の値。古い車の性能データやシーンの車も 0 なので、作り直さなくても効く）。クラッチの計算（`Powertrain.Simulate`）で、エンジンがタイヤを押す向きのときだけ、デフに入るトルクを efficiency 倍にする（回転を一致させるトルクの式の、タイヤ側の項にも掛ける。掛けないと、つながっていても少し滑り続ける）。エンジンブレーキの向きは割り引かない（ブレーキからのドリフトの手応えを変えないため）。ガレージの馬力・トルクはエンジンの値（本物のカタログと同じ）。理由と、入れたあとの変化は [drag-race.md](drag-race.md#本物と比べて2026-12-03-に調べ2026-12-05-に駆動ロスを入れた)
 - **ローンチコントロール**（2026-12-05）: 止まっていて（接地している車輪の路面の速さが 2m/s＝約 7km/h より遅い）、ドライバーがクラッチを切っている（クラッチペダル、またはサイドブレーキで自動で切れている）間だけ、回転の上限（燃料カット）を「発進の回転」まで下げる（`EngineSpec.launchControlRpm`、`Powertrain.LaunchControlActive`。本物の「2 ステップ」と同じ）。値はガレージのセッティング `TuningSetup.launchRpm`（車ごと。0 なら使わない）から `CarBuild` で入る。回転の上限以上の値も使わない扱い。AI は使わない。キーボードではアクセルが「押す / 離す」しかないので、待つ回転を選べるようにするためのもの（[drag-race.md](drag-race.md#4-操作)）
 - スリップストリーム: 前の車の真後ろ 4〜30m で空気抵抗が最大 45% 減る（`VehicleController`）
-- 車の性能データ（`Data/Cars` の CarSpec アセット）は、シーンを作り直しても作り直されない（インスペクターでの調整を残すため）。`CarSpecFactory` を変えたら、メニューの「車の性能データを初期値に戻す」が要る
+- 車の性能データ（`Data/Cars` の CarSpec アセット）は、シーンを作り直しても作り直されない（インスペクターでの調整を残すため）。`CarSpecFactory` を変えたら、メニューの「車の性能データを初期値に戻す」が要る。ただし、見た目の 3D モデルの名前（`body.visualModel`）だけは、空ならシーンを作るときに初期値から入れる（`SkidPadBuilder.LoadOrCreateSpec`）
 
 ### 補助（`DriveAssist`）
 
@@ -175,9 +176,19 @@ docs/                   この資料と README の画像
 - テストの間は `DriveRecorder.Enabled = false`（SetUpFixture が行う）。アプリの自己確認（`-raceSelfCheck`）では、確認用のフォルダに書く
 - 売るときは、記録を止めるか、設定で選べるようにする（[status.md](status.md) のやり残し）
 
+## 車の見た目
+
+- `CarFactory` が組み立てる。`CarSpec.body.visualModel` に名前がある車（いまは Kaze 200T の `Kaze200T`）は、`Resources/Cars/<名前>.fbx` の 3D モデルで、無い車は箱と円柱の仮ボディで作る（モデルが読めないときも仮ボディ）
+- 3D モデルは、ユーザーの三面図から Claude が Blender で作る（`Tools/CarModel/`。[car-looks.md](car-looks.md#車のデザイン2026-12-06)）。FBX には、ボディ・部品・ウイングぜんぶ・車輪 1 つ（原点・右の向き）・ブレーキの右と左が入っている。取り込みの設定は `Editor/CarModelImport.cs`（大きさ 1・軸の違いを焼き込む・動きやカメラは取り込まない）
+- 材料は、FBX の材料の名前（`Paint`・`Glass`・`Rim` など）を見て、URP の材料に付け替える（`CarFactory.ModelMaterial`）。ボディの色・ホイールの色・ガラス・タイヤ・ライトは、仮ボディと同じ `CarVisualMaterials`（ガレージの色・シーンの相手の車の色）。光る材料（ヘッドライトのレンズ・テールランプの帯）は `_EMISSION` を入れ、「GI での光り方」を Baked にする
+- リアウイングは、エアロパーツの段階で替わる: 0 = リップ・1 = ダックテール・2 = GT ウイング。段階 2（フルエアロ）のときだけ、スプリッター・カナード・サイドスカートも出す（`CarFactory.FullAeroParts`）。GT ウイングの形は 5 つ（`CarLooks.WingStyles`）から、ガレージの「見た目」で選ぶ（`PlayerProfile.wingStyle`、車ごと。2,000 円。見た目だけで走りは同じ）。3D モデルの無い車は、これまでどおり箱のウイング（形は選べない）
+- 車輪: 走り（CarSpec）の位置に 4 つのピボット（`Wheel_FL` など。`VehicleController` が上下・ハンドル・回転を付ける）を作り、その下にモデルの車輪を写す（左は 180 度回す）。ブレーキは回らないので、別の入れ物（`Brake_FL` など、`VehicleController.brakeVisuals`）に入れ、上下とハンドルの向きだけを合わせる
+- **当たり判定は、3D モデルの大きさではなく、いままでどおり `CarSpec.body.size` の箱**（Kaze 200T: 長さ 4.45m・幅 1.70m。3D モデルは長さ 4.08m・幅 1.746m）。合わせるかはユーザーに聞く
+- シーンの車は、シーンを作るときに組み立てて保存する。ガレージで変えた見た目は、プレイヤーの車だけ、走る前に作り直す（`PlayerCarBuild`・`GarageController`・`TitleMenu`）
+
 ## セーブ
 
-- 場所は `~/Library/Application Support/DefaultCompany/MOCER/save.json`（JSON）。中身は `PlayerProfile`（所持金、記録、いま乗っている車とそのパーツ・セッティング・タイヤ、ほかの車 `storedCars`、キー配置、ドリフト補助、走行ライン、音量、AI の強さ、ゼロヨンの強さ・勝負の形・合図・変速 `dragLevel` / `dragFormat` / `dragSignal` / `dragShift`）
+- 場所は `~/Library/Application Support/DefaultCompany/MOCER/save.json`（JSON）。中身は `PlayerProfile`（所持金、記録、いま乗っている車とそのパーツ・セッティング・タイヤ、ほかの車 `storedCars`、色とウイングの形 `paint` / `rim` / `wingStyle`、キー配置、ドリフト補助、走行ライン、音量、AI の強さ、ゼロヨンの強さ・勝負の形・合図・変速 `dragLevel` / `dragFormat` / `dragSignal` / `dragShift`）
 - 車を乗り換えると、いま乗っている車の中身と `storedCars` の中身を入れ替える
 - 名前を変える前の `DefaultCompany/RaceGame/save.json` は、新しい場所にセーブが無いときだけ1回コピーする（`SaveSystem.MigrateLegacy`、元のファイルは残す）。テストの一時セーブでは動かない
 - テストは `GameProfile.PathOverride` で一時ファイルに書く。本物のセーブには書かない
@@ -212,6 +223,6 @@ docs/                   この資料と README の画像
 | カメラは Cinemachine の追従カメラ | **Cinemachine は使っていない**（パッケージも入れていない）。自作の `ChaseCamera` で、車の向きと実際に進む方向を混ぜた方向の後ろにカメラを置く（ドリフト中に進む先が見えるように） |
 | スプライン（Splines パッケージ）から道路を作る | **Splines は使っていない**（パッケージも入れていない）。コースの形は `TrackLibrary` の点の並びから、自作の `TrackPath` / `TrackMeshBuilder` で作る |
 | タイヤの力にセルフアライニングトルク（ハンドルが自然にまっすぐ戻る力）を含める | **タイヤの力の計算には入っていない。** ハンドルの補正（`SteeringFilter`）の中で、手を離すと前輪が進む方向を向くように、似た動きをさせている |
-| 車の見た目を M9 で差し替える | まだ。いまは箱を組み合わせた形（[status.md](status.md) を参照） |
+| 車の見た目を M9 で差し替える | **Kaze 200T だけ 3D モデルにした（2026-12-06）**。ユーザーの三面図から Claude が Blender で作った（上の「車の見た目」）。ほかの 5 台は、まだ箱を組み合わせた形 |
 
 **計画になかったが、途中の要望で足したもの**: 走行ライン（緑・黄・赤）、ドリフト補助（F キー）、キー配置の切り替え（K キー）、タイトル画面・設定・一時停止メニュー、旧セーブの引き継ぎ、テストの消音。

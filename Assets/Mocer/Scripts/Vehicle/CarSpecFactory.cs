@@ -27,7 +27,8 @@ namespace Mocer.Vehicle
                 comHeight = 0.47f,
                 inertia = new Vector3(1750f, 1900f, 480f),
                 size = new Vector3(1.70f, 1.10f, 4.45f),
-                groundClearance = 0.14f
+                groundClearance = 0.14f,
+                visualModel = "Kaze200T" // ユーザーの図から Claude が Blender で作った 3D モデル（2026-12-06）
             };
 
             // ---- 前輪 ----

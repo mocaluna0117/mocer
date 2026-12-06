@@ -1,7 +1,8 @@
 # 三面図から車の 3D モデルを作る道具（2026-12-06〜、試し）
 
 ユーザーが描いた車の三面図（横・前・後ろ・上から見た図）から、Claude が Blender で 3D モデルを作るためのスクリプトです。
-図と、図から作ったもの（数字・画像・`.blend`）は `design/` に置き、git には入れません（ユーザーが良いと言うまで）。
+図と、図から作ったもの（数字・画像・`.blend`）は `design/` に置き、git には入れません。
+ゲームに入れる FBX（`Assets/Mocer/Resources/Cars/<車>.fbx`）だけは、公開のリポジトリに入れます（ユーザー: 「公開していいです」、2026-12-06）。
 
 ## 使うもの
 
@@ -23,6 +24,12 @@
    ほかに、GT ウイングのいろいろ `render_wingset_<番号>_chase/_34/_above.png`
 4. **図と重ねる**: `python overlay.py <設定> <出力のフォルダ>` → `overlay_all.png`（図の線が赤）
 5. **見比べる画像を 1 枚にする**: `python sheet.py <出す画像> <横の数> "<名前>=<画像>" ...`（名前は日本語で書ける）
+6. **ゲームに入れる**: `Blender -b --factory-startup -P build_car.py -- <出力のフォルダ> --fbx <プロジェクト>/Assets/Mocer/Resources/Cars/Kaze200T.fbx`
+   → ボディ・部品・ウイングぜんぶ・車輪 1 つ（原点・右の向き）・ブレーキの右と左を 1 つの FBX にする。
+   Unity は `Assets/Mocer/Editor/CarModelImport.cs` の設定で取り込み、`CarFactory` が組み立てる
+   （材料は名前で付け替え、ウイングとフルエアロの部品を出し分け、車輪を走りの位置に置く）。
+   車に使うには、`CarSpecFactory` のその車の `body.visualModel` に FBX の名前を書く。
+   向きと大きさは EditMode のテスト `CarModelImportTests`、見た目は PlayMode の `CarModelVisualTests`（`Logs/carmodel_*.png`）で確かめる
 
 ## 決まり
 

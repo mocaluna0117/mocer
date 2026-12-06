@@ -68,6 +68,33 @@ namespace Mocer.EditorTools
             Debug.Log("[MOCER] 車の性能データを初期値に戻しました: " + SpecPath);
         }
 
+        /// <summary>
+        /// Kaze 200T の性能データ（Data/Cars/Kaze200T.asset）を読む。無ければ初期値で作る。
+        /// 性能データはインスペクターでの調整を残すため、シーンを作り直しても初期値に戻さない。
+        /// ただし、見た目の 3D モデルの名前（body.visualModel）は走りの調整ではないので、空なら初期値から入れる
+        /// （3D モデルを入れる前に作ったデータでも、シーンを作り直せば 3D モデルになるように。2026-12-06）。
+        /// </summary>
+        internal static CarSpec LoadOrCreateSpec()
+        {
+            CarSpec spec = AssetDatabase.LoadAssetAtPath<CarSpec>(SpecPath);
+            if (spec == null)
+            {
+                EnsureFolder(Path.GetDirectoryName(SpecPath));
+                spec = CarSpecFactory.CreateFRTurboCoupe();
+                AssetDatabase.CreateAsset(spec, SpecPath);
+                return spec;
+            }
+            if (string.IsNullOrEmpty(spec.body.visualModel))
+            {
+                CarSpec fresh = CarSpecFactory.CreateFRTurboCoupe();
+                spec.body.visualModel = fresh.body.visualModel;
+                Object.DestroyImmediate(fresh);
+                EditorUtility.SetDirty(spec);
+                AssetDatabase.SaveAssetIfDirty(spec);
+            }
+            return spec;
+        }
+
         /// <summary>コマンドラインから実行する用（-executeMethod で呼ぶ）。</summary>
         public static void BuildFromCommandLine()
         {
@@ -81,12 +108,7 @@ namespace Mocer.EditorTools
             EnsureFolder(GeneratedDir);
             EnsureFolder(MaterialDir);
 
-            CarSpec spec = AssetDatabase.LoadAssetAtPath<CarSpec>(SpecPath);
-            if (spec == null)
-            {
-                spec = CarSpecFactory.CreateFRTurboCoupe();
-                AssetDatabase.CreateAsset(spec, SpecPath);
-            }
+            CarSpec spec = LoadOrCreateSpec();
 
             // 新しいシーン（カメラとライト付き）
             var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);

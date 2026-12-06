@@ -46,13 +46,7 @@ namespace Mocer.EditorTools
             turntable.GetComponent<Renderer>().sharedMaterial = table;
 
             // 車（展示用）。色や車種は、再生したときにセーブの内容に合わせて作り直す
-            CarSpec spec = AssetDatabase.LoadAssetAtPath<CarSpec>(SkidPadBuilder.SpecAssetPath);
-            if (spec == null)
-            {
-                SkidPadBuilder.EnsureFolder(System.IO.Path.GetDirectoryName(SkidPadBuilder.SpecAssetPath));
-                spec = CarSpecFactory.CreateFRTurboCoupe();
-                AssetDatabase.CreateAsset(spec, SkidPadBuilder.SpecAssetPath);
-            }
+            CarSpec spec = SkidPadBuilder.LoadOrCreateSpec();
             VehicleController car = CarFactory.Create(spec, true, new CarVisualMaterials
             {
                 body = SkidPadBuilder.GetOrCreateMaterial("CarBody", new Color(0.80f, 0.08f, 0.10f), 0.78f, lit),
