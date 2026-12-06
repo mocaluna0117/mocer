@@ -1041,6 +1041,10 @@ def build_rivets(metal):
     for f in P.get("features", []):
         if f["kind"] != "flare":
             continue
+        if f.get("rivets") is False:
+            # ボディと一体にふくらんだフェンダー（ブリスターフェンダー）は、金具で留めないのでリベットを付けない
+            # （設定に "rivets": false と書いた形だけ。2026-12-07、H3 から）
+            continue
         poly = np.array(side_poly(f["points"]))
         # 上のふち = 線のいちばん高い所から 16cm 以内の点（図でもリベットは上のふちに並んでいる）
         top = [p for p in poly if p[1] > poly[:, 1].max() - 0.16]
