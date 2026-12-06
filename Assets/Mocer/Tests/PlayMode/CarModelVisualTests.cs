@@ -30,6 +30,18 @@ namespace Mocer.Tests
             return t.gameObject.activeSelf;
         }
 
+        /// <summary>当たり判定の箱が 3D モデルのボディの大きさ（長さ 4.08m・幅 1.746m・上は屋根）か。下の面は地面とのすき間のまま。</summary>
+        static BoxCollider AssertModelCollider(VehicleController car, CarSpec spec)
+        {
+            BoxCollider box = car.transform.Find("BodyCollider").GetComponent<BoxCollider>();
+            Debug.Log($"[CARMODEL] 当たり判定の箱 大きさ{box.size} 中心{box.center}");
+            Assert.AreEqual(4.08f, box.size.z, 0.03f, "当たり判定の長さ");
+            Assert.AreEqual(1.746f, box.size.x, 0.01f, "当たり判定の幅");
+            Assert.AreEqual(spec.body.groundClearance, box.center.y - box.size.y * 0.5f, 0.005f, "箱の下の面");
+            Assert.AreEqual(1.14f, box.center.y + box.size.y * 0.5f, 0.03f, "箱の上の面は屋根の高さ");
+            return box;
+        }
+
         [UnityTest]
         public IEnumerator 車の3Dモデル_ウイングとフルエアロの部品を出し分け_材料と車輪がそろう()
         {
@@ -37,13 +49,7 @@ namespace Mocer.Tests
             VehicleController car = CarFactory.Create(spec, true, null, new CarLook { wing = 2, wingStyle = 3 });
             yield return null;
             Assert.IsNotNull(Model(car), "Kaze 200T は 3D モデルで作る");
-            // 当たり判定の箱は 3D モデルのボディの大きさ（長さ 4.08m・幅 1.746m）。下の面は地面とのすき間のまま
-            BoxCollider box = car.transform.Find("BodyCollider").GetComponent<BoxCollider>();
-            Debug.Log($"[CARMODEL] 当たり判定の箱 大きさ{box.size} 中心{box.center}");
-            Assert.AreEqual(4.08f, box.size.z, 0.03f, "当たり判定の長さ");
-            Assert.AreEqual(1.746f, box.size.x, 0.01f, "当たり判定の幅");
-            Assert.AreEqual(spec.body.groundClearance, box.center.y - box.size.y * 0.5f, 0.005f, "箱の下の面");
-            Assert.AreEqual(1.14f, box.center.y + box.size.y * 0.5f, 0.03f, "箱の上の面は屋根の高さ");
+            BoxCollider box = AssertModelCollider(car, spec);
             Assert.IsNull(car.transform.Find("Visual/BodyCenter"), "仮ボディの箱は作らない");
 
             // ウイング: 段階 2 で、選んだ形（4 番目 = ハイマウント）だけ。フルエアロの部品も出る
@@ -100,8 +106,23 @@ namespace Mocer.Tests
             Assert.IsTrue(Shown(car, "Wing_Duck"));
             Assert.IsFalse(Shown(car, "Wing_Lip"));
 
+            // 乗り換え: 3D モデルの無い車にすると、箱は性能データの大きさ。Kaze 200T に戻すと、またボディの大きさ
+            CarSpec boxCar = CarSpecFactory.CreateFFHatch();
+            car.spec = boxCar;
+            CarFactory.RebuildBody(car, new CarLook());
+            yield return null;
+            Assert.IsNull(Model(car), "3D モデルの無い車は仮ボディ");
+            Assert.AreEqual(boxCar.body.size.z, box.size.z, 1e-3f, "モデルの無い車の箱の長さは性能データのまま");
+            Assert.AreEqual(boxCar.body.size.x, box.size.x, 1e-3f, "モデルの無い車の箱の幅は性能データのまま");
+            Assert.AreEqual(0f, box.center.z, 1e-3f);
+            car.spec = spec;
+            CarFactory.RebuildBody(car, new CarLook());
+            yield return null;
+            AssertModelCollider(car, spec);
+
             Object.Destroy(car.gameObject);
             Object.Destroy(spec);
+            Object.Destroy(boxCar);
             yield return null;
         }
 
@@ -122,6 +143,7 @@ namespace Mocer.Tests
             var hud = Object.FindAnyObjectByType<Mocer.Hud.TelemetryHUD>();
             if (hud != null && hud.Canvas != null) hud.Canvas.enabled = false; // 車が見えるよう、表示を消して撮る
             Assert.IsNotNull(Model(car), "コースのプレイヤーの車も 3D モデル（シーンを作り直していないと古いまま）");
+            AssertModelCollider(car, car.spec); // シーンに保存された車の箱も、ボディの大きさ
 
             // カメラ: ゲームのカメラ（後ろ 6.2m・高さ 2.1m）と、斜め前・斜め後ろ・横
             var camObject = new GameObject("ShotCamera");
@@ -162,6 +184,8 @@ namespace Mocer.Tests
             profile.wingStyle = 0;
             build.Apply();
             yield return null;
+            // ガレージの内容で作り直したコースの車も、当たり判定の箱はボディの大きさ
+            AssertModelCollider(car, car.spec);
             ShootAll("aero_");
 
             // 夜（ヘッドライトが点く）
