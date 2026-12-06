@@ -108,10 +108,11 @@ namespace Mocer.EditorTools
             EnsureFolder(GeneratedDir);
             EnsureFolder(MaterialDir);
 
-            CarSpec spec = LoadOrCreateSpec();
-
             // 新しいシーン（カメラとライト付き）
             var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+            // 車の性能データは、新しいシーンを開いたあとに読む（先に読むと、シーンを開いたときに Unity がデータをしまい、
+            // Unity の判定では null になる。3D モデルが読めず、箱の車になっていた。2026-12-06）
+            CarSpec spec = LoadOrCreateSpec();
 
             // ---- 地面 600m × 600m ----
             Texture2D grid = GetOrCreateGridTexture();

@@ -183,7 +183,7 @@ docs/                   この資料と README の画像
 - 材料は、FBX の材料の名前（`Paint`・`Glass`・`Rim` など）を見て、URP の材料に付け替える（`CarFactory.ModelMaterial`）。ボディの色・ホイールの色・ガラス・タイヤ・ライトは、仮ボディと同じ `CarVisualMaterials`（ガレージの色・シーンの相手の車の色）。光る材料（ヘッドライトのレンズ・テールランプの帯）は `_EMISSION` を入れ、「GI での光り方」を Baked にする
 - リアウイングは、エアロパーツの段階で替わる: 0 = リップ・1 = ダックテール・2 = GT ウイング。段階 2（フルエアロ）のときだけ、スプリッター・カナード・サイドスカートも出す（`CarFactory.FullAeroParts`）。GT ウイングの形は 5 つ（`CarLooks.WingStyles`）から、ガレージの「見た目」で選ぶ（`PlayerProfile.wingStyle`、車ごと。2,000 円。見た目だけで走りは同じ）。3D モデルの無い車は、これまでどおり箱のウイング（形は選べない）
 - 車輪: 走り（CarSpec）の位置に 4 つのピボット（`Wheel_FL` など。`VehicleController` が上下・ハンドル・回転を付ける）を作り、その下にモデルの車輪を写す（左は 180 度回す）。ブレーキは回らないので、別の入れ物（`Brake_FL` など、`VehicleController.brakeVisuals`）に入れ、上下とハンドルの向きだけを合わせる
-- **当たり判定は、3D モデルの大きさではなく、いままでどおり `CarSpec.body.size` の箱**（Kaze 200T: 長さ 4.45m・幅 1.70m。3D モデルは長さ 4.08m・幅 1.746m）。合わせるかはユーザーに聞く
+- **当たり判定**: 3D モデルのある車は、モデルのボディ（`Body` の部品）の大きさの箱（`CarFactory.ModelBodyBounds`。Kaze 200T: 長さ 4.08m・幅 1.746m・上は屋根の高さ 1.14m。下の面は `groundClearance` のまま）。2026-12-06 にユーザーが合わせると決めた（前は `CarSpec.body.size` の 4.45m × 1.70m）。無い車は、いままでどおり `CarSpec.body.size` の箱。回りにくさ（慣性モーメント）と重心は性能データの数字なので、箱の大きさでは変わらない。AI が前の車との間をはかる長さ（`AIDriver`）は、いまも `CarSpec.body.size.z`
 - シーンの車は、シーンを作るときに組み立てて保存する。ガレージで変えた見た目は、プレイヤーの車だけ、走る前に作り直す（`PlayerCarBuild`・`GarageController`・`TitleMenu`）
 
 ## セーブ

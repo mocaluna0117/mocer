@@ -37,6 +37,13 @@ namespace Mocer.Tests
             VehicleController car = CarFactory.Create(spec, true, null, new CarLook { wing = 2, wingStyle = 3 });
             yield return null;
             Assert.IsNotNull(Model(car), "Kaze 200T は 3D モデルで作る");
+            // 当たり判定の箱は 3D モデルのボディの大きさ（長さ 4.08m・幅 1.746m）。下の面は地面とのすき間のまま
+            BoxCollider box = car.transform.Find("BodyCollider").GetComponent<BoxCollider>();
+            Debug.Log($"[CARMODEL] 当たり判定の箱 大きさ{box.size} 中心{box.center}");
+            Assert.AreEqual(4.08f, box.size.z, 0.03f, "当たり判定の長さ");
+            Assert.AreEqual(1.746f, box.size.x, 0.01f, "当たり判定の幅");
+            Assert.AreEqual(spec.body.groundClearance, box.center.y - box.size.y * 0.5f, 0.005f, "箱の下の面");
+            Assert.AreEqual(1.14f, box.center.y + box.size.y * 0.5f, 0.03f, "箱の上の面は屋根の高さ");
             Assert.IsNull(car.transform.Find("Visual/BodyCenter"), "仮ボディの箱は作らない");
 
             // ウイング: 段階 2 で、選んだ形（4 番目 = ハイマウント）だけ。フルエアロの部品も出る

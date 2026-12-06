@@ -83,8 +83,61 @@ def smoothstep(a, b, x):
     return t * t * (3 - 2 * t)
 
 
+FENDER_FADE = 0.10   # オーバーフェンダーの線の外側で、これだけ離れる間に、もとの形へ戻す [m]
+
+
+def side_poly(points):
+    """横の図の画素の多角形 → (Y, Z) [m] の点の並び。"""
+    v = P["views"]["side"]
+    return [((v["xMid"] - px) * v["scale"], (v["ground"] - py) * v["scale"] + v["raise"]) for px, py in points]
+
+
+# オーバーフェンダー（ボルトで留める、張り出したフェンダー）。図の横の線で囲んだ所。
+# (深さ, 多角形, (後ろの端のぼかし, 前の端のぼかし), 前後の範囲)
+FLARES = []
+for _f in P.get("features", []):
+    if _f["kind"] == "flare":
+        _poly = side_poly(_f["points"])
+        _ys = [q[0] for q in _poly]
+        FLARES.append((_f["depth"], _poly, tuple(_f.get("fade", [0.12, 0.12])), (min(_ys), max(_ys))))
+
+
+def poly_distance(poly, y, z):
+    """横から見た点 (y, z) から、多角形までの距離 [m]。内側なら 0。"""
+    inside_ = False
+    best = 1e9
+    for (y1, z1), (y2, z2) in zip(poly, poly[1:] + poly[:1]):
+        if (z1 > z) != (z2 > z) and y < (y2 - y1) * (z - z1) / (z2 - z1) + y1:
+            inside_ = not inside_
+        dy, dz = y2 - y1, z2 - z1
+        t = min(1.0, max(0.0, ((y - y1) * dy + (z - z1) * dz) / (dy * dy + dz * dz + 1e-12)))
+        best = min(best, math.hypot(y - (y1 + t * dy), z - (z1 + t * dz)))
+    return 0.0 if inside_ else best
+
+
+def flare_weights(y, z):
+    """
+    オーバーフェンダーごとに (深さ, 効き 0〜1) を返す。効き = 前後の端のぼかし × 線からの近さ。
+    線の内側は 1、線の外側は FENDER_FADE 離れるまでに 0。高さで一律に切らず、図の線の形に沿って消すので、
+    フェンダーの上の面も、ドアの後ろも、線の形のままなめらかになる（2026-12-06 に直した。前は前後と高さを別々に
+    切っていたので、範囲のずれた所にこぶやくぼみができ、映りこみが波打っていた）
+    """
+    out = []
+    for depth, poly, (fade_rear, fade_front), (ya, yb) in FLARES:
+        if not (ya - FENDER_FADE < y < yb + FENDER_FADE):
+            out.append((depth, 0.0))
+            continue
+        band = smoothstep(ya, ya + fade_rear, y) * smoothstep(yb, yb - fade_front, y)
+        near = smoothstep(FENDER_FADE, 0.0, poly_distance(poly, y, z))
+        out.append((depth, band * near))
+    return out
+
+
 def fender(y, z):
-    """タイヤの近くで、どれだけフェンダーを張り出すか（0〜1）。タイヤの上の端より少し上まで、タイヤを覆う幅にする。"""
+    """タイヤの近くで、どれだけフェンダーを張り出すか（0〜1）。オーバーフェンダーの線の内側は、上から見てタイヤを覆う幅にする。"""
+    if FLARES:
+        return max(w for _, w in flare_weights(y, z))
+    # オーバーフェンダーの無い車: タイヤの上の端より少し上まで、タイヤを覆う幅にする
     arch_r = PHYS["tireRadius"] + ARCH_GAP
     arch_top = PHYS["tireRadius"] + arch_r
     best = 0.0
@@ -95,29 +148,14 @@ def fender(y, z):
     return best
 
 
-def side_poly(points):
-    """横の図の画素の多角形 → (Y, Z) [m] の配列。"""
-    v = P["views"]["side"]
-    return np.array([((v["xMid"] - px) * v["scale"], (v["ground"] - py) * v["scale"] + v["raise"]) for px, py in points])
-
-
-# オーバーフェンダー（ボルトで留める、張り出したフェンダー）。図の横の線で囲んだ所
-FLARES = [(f["depth"], side_poly(f["points"]), f.get("fade", [0.12, 0.12])) for f in P.get("features", []) if f["kind"] == "flare"]
-FLARE_TOP_FADE = (0.78, 0.86)  # これより上（フェンダーの上の面より上）は、へこませない [m]
-
-
 def flare_inset(y, z):
     """
     オーバーフェンダーを出っぱらせるために、先にボディをどれだけ内側へ下げておくか [m]。
     フェンダーの所（図の線の内側）は、あとで同じだけ外へ押し出して、もとの幅（図の幅）に戻す。
-    すると、線の外側（フェンダーの上や、バンパー）との間に段差ができる。前後の端では 0 に近づけて、なめらかに消す
+    すると、線の外側（フェンダーの上や、バンパー）との間に段差ができる。前後の端では 0 に近づけて、なめらかに消す。
+    線から離れると、張り出し（fender）と同じ割合で消す（張り出しより先に段差だけが消えて、くぼみができないように）
     """
-    best = 0.0
-    for depth, poly, (fade_rear, fade_front) in FLARES:
-        ya, yb = poly[:, 0].min(), poly[:, 0].max()
-        band = smoothstep(ya, ya + fade_rear, y) * smoothstep(yb, yb - fade_front, y)
-        best = max(best, depth * band)
-    return best * smoothstep(FLARE_TOP_FADE[1], FLARE_TOP_FADE[0], z)
+    return max([d * w for d, w in flare_weights(y, z)] + [0.0])
 
 
 def section_width(y, z, with_flare=False):
@@ -851,7 +889,7 @@ def build_rivets(metal):
     for f in P.get("features", []):
         if f["kind"] != "flare":
             continue
-        poly = side_poly(f["points"])
+        poly = np.array(side_poly(f["points"]))
         # 上のふち = 線のいちばん高い所から 16cm 以内の点（図でもリベットは上のふちに並んでいる）
         top = [p for p in poly if p[1] > poly[:, 1].max() - 0.16]
         seg = np.linalg.norm(np.diff(top, axis=0), axis=1)
@@ -930,11 +968,10 @@ def build_canards(carbon):
 
 def build_side_skirts(carbon):
     """前後のオーバーフェンダーの間の、下の板（サイドスカート）。外のふちはフェンダーとそろえる。"""
-    ys = [f for f in FLARES]
-    if len(ys) < 2:
+    if len(FLARES) < 2:
         return None
-    y_front = min(p[:, 0].min() for _, p, _ in FLARES if p[:, 0].mean() > 0) + 0.03   # 前のフェンダーの後ろの端
-    y_rear = max(p[:, 0].max() for _, p, _ in FLARES if p[:, 0].mean() < 0) - 0.03    # 後ろのフェンダーの前の端
+    y_front = min(ya for _, _, _, (ya, yb) in FLARES if ya + yb > 0) + 0.03   # 前のフェンダーの後ろの端
+    y_rear = max(yb for _, _, _, (ya, yb) in FLARES if ya + yb < 0) - 0.03    # 後ろのフェンダーの前の端
     bm = bmesh.new()
     for sx in (1, -1):
         rings = []
@@ -1064,30 +1101,95 @@ def build_wing(name, spec, wing_mat, stay_mat):
     return obj
 
 
-def build_mirrors(paint, glass):
-    """ドアミラー（荒い形）。位置は横の図と上の図から（Claude が画像で測った値）。"""
+def rounded_rect(hw, hh, k=32, n=3.2):
+    """丸みのある四角（スーパー楕円）の輪の点 (x, z)。hw・hh は半分の幅・高さ。n が大きいほど四角に近い。"""
+    pts = []
+    for i in range(k):
+        a = 2 * math.pi * i / k
+        c, s_ = math.cos(a), math.sin(a)
+        pts.append((hw * math.copysign(abs(c) ** (2 / n), c), hh * math.copysign(abs(s_) ** (2 / n), s_)))
+    return pts
+
+
+def build_mirrors(paint, dark, mirror):
+    """
+    ドアミラー。図の形: 横の図では丸みのある四角で、窓の前の下の角から腕で支える。前の図・後ろの図では横長の丸い四角、
+    上の図では外の端が後ろへ流れる涙の形。位置と大きさは、Claude が図で測った値（ケース 幅 16cm・高さ 10.5cm・前後 12cm）。
+      - ケース: 後ろ（鏡の面）から前へ断面をつなぎ、前は丸く細くする（ボディの色）
+      - 鏡: 後ろの面の内側を 9mm へこませ、ふちを黒、面を鏡にする
+      - 腕: ボディの横の面から、ケースの内側の下へ（ボディの色）
+    材料: 0 = ボディの色、1 = 黒、2 = 鏡。右を作り、左は裏返して写す
+    """
     side = P["views"]["side"]
     s = side["scale"]
-    y = (side["xMid"] - 457) * s
-    z = (side["ground"] - 205) * s + side["raise"]
-    # ボディの横の面に、少しめりこむ位置（浮かないように）
-    x = section_width(y, z - 0.05) + 0.17 / 2 - 0.03
-    for sx in (1, -1):
-        bpy.ops.mesh.primitive_cube_add(size=1, location=(sx * x, y, z))
-        m = bpy.context.active_object
-        m.name = "Mirror_R" if sx > 0 else "Mirror_L"
-        m.scale = (0.17, 0.09, 0.075)
-        bev = m.modifiers.new("Round", "BEVEL")
-        bev.width = 0.025
-        bev.segments = 3
-        m.data.materials.append(paint)
-        apply_modifiers(m)
-        # 大きさを形に焼き込む（ゲームの FBX で、部品の大きさが 1 になるように）
-        bpy.ops.object.select_all(action="DESELECT")
-        m.select_set(True)
-        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-        for p in m.data.polygons:
-            p.use_smooth = True
+    y0 = (side["xMid"] - 458) * s                    # ケースの前後の真ん中
+    zc = (side["ground"] - 201) * s + side["raise"]  # ケースの高さの真ん中
+    hw, hh, depth = 0.080, 0.0525, 0.12
+    z_arm = zc - 0.055                               # 腕の付け根の高さ（窓の下の端のあたり）
+    hit, _ = surface((2.0, y0 + 0.015, z_arm), (-1.0, 0.0, 0.0))
+    xb = hit.x if hit is not None else section_width(y0, z_arm)
+    x_in = xb + 0.05                                  # ケースの内側の端（付け根から 5cm 外）
+    cx = x_in + hw
+    ring = rounded_rect(hw, hh)
+
+    bm = bmesh.new()
+    # ケース: t = 0（後ろ）〜 1（前）。後ろ 35% は同じ大きさ、そこから前へ丸く細くなる。前ほど内側へ寄せる（外の端が後ろへ流れる）
+    rings = []
+    steps = 12
+    for i in range(steps + 1):
+        t = i / steps
+        y = y0 - depth / 2 + depth * t
+        u = max(0.0, (t - 0.35) / 0.65)
+        sc = max(0.10, math.sqrt(max(0.0, 1.0 - u * u)))
+        shift = -(1.0 - sc) * hw * 0.45
+        rings.append([bm.verts.new((cx + shift + x * sc, y, zc + z * sc)) for x, z in ring])
+    k = len(ring)
+    for a, b in zip(rings[:-1], rings[1:]):
+        for j in range(k):
+            bm.faces.new((a[j], a[(j + 1) % k], b[(j + 1) % k], b[j])).material_index = 0
+    nose = bm.verts.new((cx - hw * 0.45 * 0.9, y0 + depth / 2 + 0.004, zc))
+    last = rings[-1]
+    for j in range(k):
+        bm.faces.new((last[j], last[(j + 1) % k], nose)).material_index = 0
+    # 鏡: 後ろの輪の内側に、ふち（ボディの色）→ 黒い段 → 鏡の面
+    back = rings[0]
+    yb = y0 - depth / 2
+    rim = 0.008
+    inner = [bm.verts.new((cx + x * (hw - rim) / hw, yb, zc + z * (hh - rim) / hh)) for x, z in ring]
+    deep = [bm.verts.new((cx + x * (hw - rim) / hw, yb + 0.009, zc + z * (hh - rim) / hh)) for x, z in ring]
+    center = bm.verts.new((cx, yb + 0.009, zc))
+    for j in range(k):
+        n_ = (j + 1) % k
+        bm.faces.new((back[n_], back[j], inner[j], inner[n_])).material_index = 0
+        bm.faces.new((inner[n_], inner[j], deep[j], deep[n_])).material_index = 1
+        bm.faces.new((deep[n_], deep[j], center)).material_index = 2
+    # 腕: ボディ（少しめりこませる）から、ケースの内側の下へ。断面は前後に長い楕円（根元は太く）
+    def arm_ring(x, y, z, chord, thick, n=14):
+        return [bm.verts.new((x, y + chord / 2 * math.cos(2 * math.pi * i / n), z + thick / 2 * math.sin(2 * math.pi * i / n)))
+                for i in range(n)]
+    base = arm_ring(xb - 0.015, y0 + 0.012, z_arm, 0.085, 0.032)
+    mid = arm_ring(xb + 0.02, y0 + 0.006, z_arm + 0.012, 0.06, 0.022)
+    tip = arm_ring(x_in + 0.025, y0, zc - 0.022, 0.05, 0.018)
+    arm = [base, mid, tip]
+    na = len(base)
+    for a, b in zip(arm[:-1], arm[1:]):
+        for j in range(na):
+            bm.faces.new((a[j], a[(j + 1) % na], b[(j + 1) % na], b[j])).material_index = 0
+    for cap, flip in ((base, True), (tip, False)):
+        c = bm.verts.new(tuple(sum(v.co[i] for v in cap) / na for i in range(3)))
+        for j in range(na):
+            tri = (cap[j], cap[(j + 1) % na], c) if not flip else (cap[(j + 1) % na], cap[j], c)
+            bm.faces.new(tri).material_index = 0
+    right = finish("Mirror_R", bm, [paint, dark, mirror], smooth=True, sharp_deg=50)
+    # 左: 右の形を裏返す（面の表裏も直す）
+    bm = bmesh.new()
+    bm.from_mesh(right.data)
+    for v in bm.verts:
+        v.co.x = -v.co.x
+    bmesh.ops.reverse_faces(bm, faces=list(bm.faces))
+    left = finish("Mirror_L", bm, [paint, dark, mirror], smooth=True, sharp_deg=50)
+    print(f"[CAR] ミラー: 付け根 x={xb:.3f} m・外の端 x={cx + hw:.3f} m（全体の幅 {2 * (cx + hw):.3f} m）")
+    return right, left
 
 
 
@@ -1325,6 +1427,7 @@ def main():
     lens = material("Lens", (0.9, 0.92, 1.0), roughness=0.05, emission=(1, 1, 1), strength=1.5)
     metal = material("Aluminium", (0.55, 0.56, 0.58), metallic=1.0, roughness=0.35)
     tail_bar = material("TaillightBar", (0.9, 0.05, 0.03), roughness=0.1, emission=(1, 0.05, 0.02), strength=4.0)
+    mirror_glass = material("MirrorGlass", (0.85, 0.86, 0.88), metallic=1.0, roughness=0.03)
 
     body = build_body()
     for m in (paint, glass, head, dark, tail, gap, housing, plate, tail_bar):
@@ -1336,7 +1439,7 @@ def main():
         p.use_smooth = True
     body.data.set_sharp_from_angle(angle=math.radians(50))
     build_wheels(tire, rim, inner, nut, disc, caliper)
-    build_mirrors(paint, glass)
+    build_mirrors(paint, dark, mirror_glass)
     # ウイングの 3 段階（ゲームのエアロパーツ）: 0 = リップ・1 = ダックテール・2 = GT ウイング（図の羽）。
     # 0 と 1 はボディと同じ色（ゲームで塗装の色を替えると一緒に替わる）
     lip = build_trunk_spoiler("Wing_Lip", 0.018, 0.07, paint)

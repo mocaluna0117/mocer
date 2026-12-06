@@ -104,6 +104,18 @@ namespace Mocer.Vehicle
             return Resources.Load<GameObject>(ModelFolder + spec.body.visualModel);
         }
 
+        /// <summary>3D モデルのボディ（部品「Body」）の範囲（車の中の座標）。3D モデルが無ければ false。</summary>
+        public static bool ModelBodyBounds(CarSpec spec, out Bounds bounds)
+        {
+            bounds = default;
+            GameObject model = LoadModel(spec);
+            Transform body = model != null ? model.transform.Find("Body") : null;
+            if (body == null || !body.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null) return false;
+            bounds = filter.sharedMesh.bounds;
+            bounds.center += body.localPosition;
+            return true;
+        }
+
         /// <summary>この車に 3D モデルがあるか（GT ウイングの形を選べるのは、3D モデルのある車だけ）。</summary>
         public static bool HasModel(CarSpec spec) => LoadModel(spec) != null;
 
@@ -128,6 +140,15 @@ namespace Mocer.Vehicle
             float bodyHeight = b.size.y - b.groundClearance;
             box.size = new Vector3(b.size.x, bodyHeight, b.size.z);
             box.center = new Vector3(0f, b.groundClearance + bodyHeight * 0.5f, 0f);
+            // 3D モデルのある車は、箱をボディの大きさ（長さ・幅・屋根の高さ・前後の位置）に合わせる（ユーザーの決定、2026-12-06）。
+            // 箱の下の面は、これまでどおり地面とのすき間（groundClearance）の高さ（路面の段差でこすらないように）。
+            // 重さ・重心・回りにくさ（慣性モーメント）は性能データの数字で決めているので、箱を変えても変わらない。ミラーは含めない
+            if (ModelBodyBounds(spec, out Bounds body))
+            {
+                float height = Mathf.Max(0.3f, body.max.y - b.groundClearance);
+                box.size = new Vector3(body.size.x, height, body.size.z);
+                box.center = new Vector3(body.center.x, b.groundClearance + height * 0.5f, body.center.z);
+            }
             // 壁にこすったとき引っかからないよう、ボディの摩擦は小さくする
             if (box.sharedMaterial == null)
                 box.sharedMaterial = new PhysicsMaterial("CarBody")
@@ -409,6 +430,7 @@ namespace Mocer.Vehicle
                 case "Aluminium": return MakeMaterial(Grey(0.75f), 0.6f, 1f);               // インタークーラー
                 case "LightHousing": return MakeMaterial(Grey(0.2f), 0.65f, 0.8f);         // ライトの中の黒いケース
                 case "Plate": return MakeMaterial(Grey(0.88f), 0.5f);                      // ナンバープレート（文字は無し）
+                case "MirrorGlass": return MakeMaterial(Grey(0.8f), 0.97f, 1f);             // ドアミラーの鏡
                 case "Lens": return MakeMaterial(Grey(0.95f), 0.95f, 0f, new Color(0.9f, 0.92f, 1f) * 0.8f);              // ヘッドライトの丸いレンズ（いつも少し光る）
                 case "TaillightBar": return MakeMaterial(new Color(0.95f, 0.15f, 0.1f), 0.9f, 0f, new Color(1f, 0.08f, 0.04f) * 1.6f); // テールランプの中の光る帯
                 default:
