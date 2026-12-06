@@ -21,6 +21,8 @@ MonoBehaviour:
     inertia: {x: 1750, y: 1900, z: 480}
     size: {x: 1.7, y: 1.1, z: 4.45}
     groundClearance: 0.14
+    style: 0
+    visualModel: Kaze200T
   front:
     track: 1.47
     springRate: 38000
@@ -196,6 +198,7 @@ MonoBehaviour:
       m_RotationOrder: 4
     idleRpm: 900
     redlineRpm: 7200
+    launchControlRpm: 0
     inertia: 0.2
     frictionBase: 15
     frictionPerKrpm: 9
@@ -224,6 +227,18 @@ MonoBehaviour:
     preloadTorque: 80
     lockPower: 0.55
     lockCoast: 0.4
+  drivetrain:
+    layout: 0
+    engine: 0
+    frontTorqueShare: 0.4
+    centerLock: 0.3
+    centerPreload: 60
+    frontDifferential:
+      type: 0
+      preloadTorque: 0
+      lockPower: 0
+      lockCoast: 0
+    efficiency: 0
   brakes:
     maxTorque: 5500
     frontBias: 0.64
