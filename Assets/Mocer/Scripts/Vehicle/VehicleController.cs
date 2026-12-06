@@ -175,6 +175,7 @@ namespace Mocer.Vehicle
         AxleSpec[] axleOf;       // 各輪が属する車軸の設定
         float[] staticLoad;      // 止まっているときの各輪の荷重 [N]
         float[] springForce;     // 作業用
+        readonly float[] wheelSteerDeg = new float[4]; // 各輪の切れ角 [度]（右が+）。アッカーマンで内側と外側が違う
         float reverseHoldTimer;  // バックに入れるまでブレーキを踏み続けた時間
         readonly float[] absRelease = { 1f, 1f, 1f, 1f }; // ABSがブレーキを伝える割合（1=全部伝える）
         float tcsCut;            // TCSがアクセルを絞っている割合
@@ -319,7 +320,7 @@ namespace Mocer.Vehicle
             HandleAutoReverse(ref throttle, ref brake, dt);
 
             SteerAngleDeg = Mathf.Clamp(command.steer, -1f, 1f) * spec.steering.maxAngleDeg;
-            Quaternion steerRotation = Quaternion.AngleAxis(SteerAngleDeg, Vector3.up);
+            UpdateWheelSteerAngles();
 
             // ---------- 1. サスペンション ----------
             for (int i = 0; i < 4; i++)
@@ -386,7 +387,9 @@ namespace Mocer.Vehicle
                 w.conditions.wetness = trackWetness * Mathf.Clamp01(surfaceWater[i]);
 
                 // タイヤの向き（路面に沿うように、路面の法線成分を取り除く）
-                Vector3 wheelForward = w.steered ? t.rotation * (steerRotation * Vector3.forward) : t.forward;
+                Vector3 wheelForward = w.steered
+                    ? t.rotation * (Quaternion.AngleAxis(wheelSteerDeg[i], Vector3.up) * Vector3.forward)
+                    : t.forward;
                 Vector3 n = w.contactNormal;
                 Vector3 fwd = Vector3.ProjectOnPlane(wheelForward, n).normalized;
                 w.forwardDir = fwd;
@@ -542,6 +545,49 @@ namespace Mocer.Vehicle
         }
 
         /// <summary>
+        /// 左右の前輪の切れ角を決める（アッカーマン機構）。
+        ///
+        /// 曲がるとき、内側の前輪は外側より小さい円を回る。左右を同じ角度にすると、
+        /// 2 本の前輪が別々の点を中心に回ろうとして、横に引っぱり合う（低速で切りきると、ほとんど進まなくなる）。
+        /// 本物の車は、内側の前輪を多く切って、左右が同じ点を中心に回るようにしてある。
+        ///
+        /// ハンドルの角度 SteerAngleDeg は「多く切れる内側の前輪」の角度にする。
+        /// 外側の前輪は、左右がぴったり同じ点を中心に回る角度（cot 外 = cot 内 + トレッド / ホイールベース）へ、
+        /// アッカーマン率の分だけ近づける。ドリフトでカウンターを当てたとき、荷重がかかる側（曲がる向きの外側）は
+        /// カウンターの向きでは内側になるので、いちばん大きく切れる角度は前と変わらない。
+        /// </summary>
+        void UpdateWheelSteerAngles()
+        {
+            float inner = SteerAngleDeg;
+            float outer = OuterSteerAngleDeg(inner, spec.front.track, spec.body.wheelbase, spec.steering.ackermann);
+            for (int i = 0; i < 4; i++)
+            {
+                if (!Wheels[i].steered) { wheelSteerDeg[i] = 0f; continue; }
+                // 右に切る（+）ときは右の前輪（1 番）が内側、左に切るときは左の前輪（0 番）が内側
+                bool isRightSide = anchors[i].x > 0f;
+                bool isInner = inner >= 0f ? isRightSide : !isRightSide;
+                wheelSteerDeg[i] = isInner ? inner : outer;
+            }
+        }
+
+        /// <summary>
+        /// 内側の前輪の切れ角 innerDeg（右が+）のときの、外側の前輪の切れ角 [度]。
+        /// ackermann = 0 なら内側と同じ、1 なら左右がぴったり同じ点を中心に回る角度。
+        /// </summary>
+        public static float OuterSteerAngleDeg(float innerDeg, float track, float wheelbase, float ackermann)
+        {
+            float a = Mathf.Abs(innerDeg);
+            if (a < 1e-3f || ackermann <= 0f || wheelbase <= 0f) return innerDeg;
+            // cot 外 = cot 内 + T/L を、tan で書き直したもの（内側が 90° 近くでも割り算がこわれない）
+            float tanInner = Mathf.Tan(a * Mathf.Deg2Rad);
+            float ideal = Mathf.Atan(tanInner / (1f + tanInner * track / wheelbase)) * Mathf.Rad2Deg;
+            return Mathf.Sign(innerDeg) * Mathf.Lerp(a, ideal, Mathf.Clamp01(ackermann));
+        }
+
+        /// <summary>各輪の切れ角 [度]（右が+）。前輪の左右はアッカーマン率の分だけ違う。</summary>
+        public float WheelSteerAngleDeg(int index) => wheelSteerDeg[index];
+
+        /// <summary>
         /// ATモードのとき、止まってブレーキを踏み続けるとバックに入り、
         /// バック中はアクセルとブレーキの役割を入れ替える（多くのレースゲームと同じ操作）。
         /// </summary>
@@ -695,7 +741,7 @@ namespace Mocer.Vehicle
                 visual.localPosition = new Vector3(anchors[i].x, y, anchors[i].z);
 
                 // 向き = ハンドルの切れ角 → キャンバー（傾き）→ 回転 の順に重ねる
-                float steer = w.steered ? SteerAngleDeg : 0f;
+                float steer = w.steered ? wheelSteerDeg[i] : 0f; // 左右の前輪で角度が違う（アッカーマン）
                 Quaternion steerAndLean = Quaternion.Euler(0f, steer, 0f) * Quaternion.Euler(0f, 0f, -wheelLeanLocalDeg[i]);
                 visual.localRotation = steerAndLean * Quaternion.Euler(w.spinAngle * Mathf.Rad2Deg, 0f, 0f);
 

@@ -150,6 +150,85 @@ namespace Mocer.Tests
             Assert.Less(Mathf.Abs(car.transform.position.x), 1.0f, "まっすぐ進む");
         }
 
+        /// <summary>
+        /// 低速でハンドルを切りきり、アクセル半分で進むと、3 秒でどれだけ速くなるか（前輪の左右の角度の差 = アッカーマン機構）。
+        /// 前は左右の前輪が同じ角度に切れたので、2 本の前輪が横に引っぱり合って、ほとんど進まなかった
+        /// （切れ角 40° で 5.9km/h、58° で 1.3km/h。2026-12-07 に直した）。
+        /// 形が理想どおりでも、切りきると車体を回す分だけ加速は落ちる。アッカーマン率 1 なら、その目安（まっすぐの何倍か）に近いことを確かめる。
+        /// アッカーマン率 0・0.5・1 と初期値の数値も残す（くらべるため。率を上げるとドリフト中の速さが落ちるので、初期値はユーザーと決める）。
+        /// まっすぐ、アクセル半分で発進したときの速さも残す（アクセルの効き方の弱点。まだ直していない）。
+        /// </summary>
+        [Test]
+        public void アッカーマン率1なら_低速で切りきっても前輪が引っぱり合わずに進む_アクセル半分()
+        {
+            var sb = new StringBuilder();
+            float originalAckermann = spec.steering.ackermann;
+            var values = new System.Collections.Generic.List<float> { 0f, 0.5f, 1f };
+            if (!values.Contains(originalAckermann)) values.Add(originalAckermann);
+            // アッカーマン率 1 で測った速さ（切れ角 40°・58°）と、その目安
+            float full40 = -1f, full58 = -1f, ideal40 = 0f, ideal58 = 0f;
+            // 切れ角 40°（ノーマル）と 58°（切れ角キット）で、切りきってアクセル半分
+            foreach (float ackermann in values)
+            foreach (float lockDeg in new[] { 40f, 58f })
+            {
+                ResetCar();
+                spec.steering.maxAngleDeg = lockDeg;
+                spec.steering.ackermann = ackermann;
+                Settle(1f);
+                car.Powertrain.AutoShift = true;
+                float t0 = time;
+                while (time - t0 < 3f) Step(new DriverCommand { throttle = 0.5f, steer = 1f });
+                // 目安: 形が理想でも、切りきると車体を回す分だけ加速が落ちる（後輪駆動）。
+                // まっすぐのときの何倍の加速になるか = m / (m + (Iz + m b²) tan²δ / L²)、b = 後ろの車軸から重心まで
+                float m = spec.body.mass, L = spec.body.wheelbase, bRear = spec.body.frontWeightRatio * L;
+                float tan = Mathf.Tan(lockDeg * Mathf.Deg2Rad);
+                float ideal = m / (m + (spec.body.inertia.y + m * bRear * bRear) * tan * tan / (L * L));
+                if (Mathf.Approximately(ackermann, 1f))
+                {
+                    if (lockDeg < 50f) { full40 = car.SpeedKmh; ideal40 = ideal; }
+                    else { full58 = car.SpeedKmh; ideal58 = ideal; }
+                }
+                sb.Append($"\n  アッカーマン{ackermann:0.0}・切れ角{lockDeg:0}°(外側{car.WheelSteerAngleDeg(0):0.0}°)・切りきってアクセル半分: " +
+                          $"3秒で{car.SpeedKmh:0.0}km/h {car.Powertrain.EngineRpm:0}rpm クラッチ{car.Powertrain.ClutchEngagement:0.00} " +
+                          $"回る速さ{car.Body.angularVelocity.y * Mathf.Rad2Deg:0}°/s 滑り角 前左{car.Wheels[0].slipAngleRad * Mathf.Rad2Deg:0.0}° 前右{car.Wheels[1].slipAngleRad * Mathf.Rad2Deg:0.0}° " +
+                          $"後左{car.Wheels[2].slipAngleRad * Mathf.Rad2Deg:0.0}° 後右{car.Wheels[3].slipAngleRad * Mathf.Rad2Deg:0.0}° " +
+                          $"前後力 {car.Wheels[0].fx:0}/{car.Wheels[1].fx:0}/{car.Wheels[2].fx:0}/{car.Wheels[3].fx:0}N " +
+                          $"横力 {car.Wheels[0].fy:0}/{car.Wheels[1].fy:0}/{car.Wheels[2].fy:0}/{car.Wheels[3].fy:0}N 目安(まっすぐの{ideal:0.00}倍)");
+            }
+            spec.steering.ackermann = originalAckermann;
+            // まっすぐ、アクセル半分で発進
+            spec.steering.maxAngleDeg = 40f;
+            ResetCar();
+            Settle(1f);
+            car.Powertrain.AutoShift = true;
+            float s0 = time;
+            var trace = new StringBuilder();
+            while (time - s0 < 3f)
+            {
+                Step(new DriverCommand { throttle = 0.5f });
+                if (Mathf.RoundToInt((time - s0) * 100f) % 50 == 0)
+                    trace.Append($" {time - s0:0.0}s:{car.SpeedKmh:0.0}km/h/{car.Powertrain.EngineRpm:0}rpm/クラッチ{car.Powertrain.ClutchEngagement:0.00}");
+            }
+            float straight = car.SpeedKmh;
+            sb.Append($"\n  まっすぐアクセル半分: 3秒で{straight:0.0}km/h 経過:{trace}");
+            Report("低速で切りきったとき（初期値のアッカーマン率 " + originalAckermann.ToString("0.0") + "）:" + sb);
+
+            // アッカーマン率 1 では、目安の 85% 以上の速さで進む（率 0 では 40° で目安の 52%、58° で 20%。2026-12-07 に測った値は 98%・100%）
+            Assert.GreaterOrEqual(full40, straight * ideal40 * 0.85f, "アッカーマン率 1 なら、切れ角 40° で切りきっても前輪が引っぱり合わずに進む");
+            Assert.GreaterOrEqual(full58, straight * ideal58 * 0.85f, "アッカーマン率 1 なら、切れ角 58°（切れ角キット）で切りきっても前輪が引っぱり合わずに進む");
+        }
+
+        /// <summary>車を新しく置き直す（同じテストの中で何回か測るため）。</summary>
+        void ResetCar()
+        {
+            if (car != null) Object.DestroyImmediate(car.gameObject);
+            car = CarFactory.Create(spec, withVisuals: false);
+            car.externalStepping = true;
+            car.simulateTires = false;
+            car.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            Physics.SyncTransforms();
+        }
+
         [Test]
         public void ABS無しのフルブレーキは現実的な距離で止まる()
         {
@@ -858,8 +937,17 @@ namespace Mocer.Tests
             Vector3 brakeFrom = Vector3.zero;
             string tires = "";
             bool braking = false;
+            // ドリフトの終わりから加速の終わりまで、0.5 秒ごとの様子（スピンしたときに理由を見るため）
+            var trace = new StringBuilder();
+            float nextTrace = drift - 1f;
             DriftResult r = Drive(ControlProfile.Keyboard(), 80f, 2, accelEnd + 8f, (t, seen) =>
             {
+                if (t >= nextTrace && t < accelEnd)
+                {
+                    trace.Append($"\n    {t:0.0}s {car.SpeedKmh:0}km/h {car.Powertrain.Gear}速 ドリフト角{DriftAngle():0}° " +
+                                 $"回る速さ{car.Body.angularVelocity.y * Mathf.Rad2Deg:0}°/s 舵{car.SteerAngleDeg:0.0}° アクセル{car.command.throttle:0.00}");
+                    nextTrace += 0.5f;
+                }
                 if (t < drift) return HeldDriftRight(t);
                 if (t < straightEnd) return Cruise(50f);
                 if (t < accelEnd)
@@ -875,7 +963,7 @@ namespace Mocer.Tests
                 brakeDistance = Vector3.Distance(brakeFrom, car.transform.position);
                 return new RawInput { brake = 1f };
             });
-            Report($"消耗 90秒ドリフト後の直線: 全開加速中 最大ドリフト角{accelMax:0.0}° 向きの変化{headingTurnAccel:0.0}° / 急ブレーキ中 最大ドリフト角{brakeMax:0.0}° 向きの変化{headingTurnBrake:0.0}° 制動距離{brakeDistance:0.0}m  {tires}");
+            Report($"消耗 90秒ドリフト後の直線: 全開加速中 最大ドリフト角{accelMax:0.0}° 向きの変化{headingTurnAccel:0.0}° / 急ブレーキ中 最大ドリフト角{brakeMax:0.0}° 向きの変化{headingTurnBrake:0.0}° 制動距離{brakeDistance:0.0}m  {tires}" + trace);
 
             Assert.IsFalse(r.spun);
             Assert.Less(accelMax, 12f, "左右の後輪の減り方が違っても、まっすぐ加速できる");

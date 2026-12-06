@@ -48,6 +48,16 @@ namespace Mocer.Tests
             Assert.IsNotNull(hud.Canvas, "HUDの画面部品が作られている");
             car.command = new DriverCommand { throttle = 0.6f, steer = 0.3f };
             yield return new WaitForSeconds(0.3f);
+
+            // 左右の前輪の角度（アッカーマン）: 右に切ると、右前輪（内側）がハンドルの角度、
+            // 左前輪（外側）はアッカーマン率に合った角度になる（率 0 なら左右同じ）
+            Debug.Log($"[SCENARIO] シーンの車の前輪: アッカーマン率 {car.spec.steering.ackermann:0.00} " +
+                      $"左前 {car.WheelSteerAngleDeg(0):0.00}° 右前 {car.WheelSteerAngleDeg(1):0.00}°");
+            Assert.AreEqual(car.SteerAngleDeg, car.WheelSteerAngleDeg(1), 0.001f, "右に切ると、内側の右前輪がハンドルの角度");
+            float expectedOuter = VehicleController.OuterSteerAngleDeg(car.SteerAngleDeg, car.spec.front.track,
+                car.spec.body.wheelbase, car.spec.steering.ackermann);
+            Assert.AreEqual(expectedOuter, car.WheelSteerAngleDeg(0), 0.001f, "外側の左前輪は、アッカーマン率に合った角度");
+
             hud.Canvas.renderMode = RenderMode.ScreenSpaceCamera;
             hud.Canvas.worldCamera = Camera.main;
             hud.Canvas.planeDistance = 0.5f;
