@@ -41,6 +41,8 @@ namespace Mocer.Tests
                 "== 場面A\n" +
                 "@場所 工場\n" +
                 "@目標 止まる\n" +
+                "@説明 線は速さの目安。\n" +
+                "@説明 赤はブレーキ。\n" +
                 "鷲尾: 走れ。\n" +
                 "透：はい。\n" +
                 "霧が下りてくる。\n" +
@@ -51,6 +53,7 @@ namespace Mocer.Tests
             StorySection a = s.Get("場面A");
             Assert.AreEqual("工場", a.place);
             Assert.AreEqual("止まる", a.goal);
+            Assert.AreEqual("線は速さの目安。\n赤はブレーキ。", a.guide, "@説明 は台詞に入れず、ガイドの欄の文にする（2 つあれば改行でつなぐ）");
             Assert.AreEqual(4, a.lines.Count);
             Assert.AreEqual("鷲尾", a.lines[0].speaker);
             Assert.AreEqual("走れ。", a.lines[0].text);
@@ -80,6 +83,10 @@ namespace Mocer.Tests
                 Assert.IsNotNull(s.Get("車選び_" + m.id), $"車選びの鷲尾のひとこと「車選び_{m.id}」がある");
             Assert.IsNotEmpty(s.Get("3_駐車場_はじめ").goal, "走る場面には目標がある");
             Assert.IsNotEmpty(s.Get("4_霧坂_はじめ").goal);
+            // 走行ラインの色は、画面の説明（ガイド）で教える。鷲尾には言わせない（画面の話を人物が言うと不自然なため。2026-12-07）
+            StringAssert.Contains("緑", s.Get("4_霧坂_はじめ").guide);
+            foreach (StoryLine l in s.Get("4_霧坂_はじめ").lines)
+                StringAssert.DoesNotContain("緑", l.text, "走行ラインの色を、人物の台詞で言わない");
             foreach (StorySection sec in s.Sections.Values)
                 foreach (StoryLine l in sec.lines)
                     Assert.IsNotEmpty(l.text, $"場面「{sec.name}」に空の台詞が無い");

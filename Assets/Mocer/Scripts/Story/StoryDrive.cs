@@ -74,6 +74,14 @@ namespace Mocer.Story
         Text lineName, lineText, goalText, keyText, progressText;
         string goal = "";
 
+        // 画面の説明（@説明。チュートリアル）: 台詞の上の、色の違う欄に出す
+        RectTransform guideBox;
+        Text guideText;
+        float guideLeft;
+
+        /// <summary>いま画面に出している説明（@説明。出していなければ空）。テスト用。</summary>
+        public string GuideText => guideBox != null && guideBox.gameObject.activeSelf ? guideText.text : "";
+
         /// <summary>出来事の種類と台詞を渡す（StoryDirector が呼ぶ）。</summary>
         public void Setup(DriveKind kind, StoryScript script, StoryDirector director)
         {
@@ -291,11 +299,34 @@ namespace Mocer.Story
                 goal = s.goal;
                 RefreshGoal();
             }
+            if (!string.IsNullOrEmpty(s.guide)) ShowGuide(s.guide);
             foreach (StoryLine l in s.lines) lines.Enqueue(l);
+        }
+
+        /// <summary>
+        /// 画面の説明（@説明）を出す。台詞とは別に、台詞より長く出しておく（走りながら読むので）:
+        /// 1 文字 0.15 秒、短くても 8 秒。
+        /// </summary>
+        void ShowGuide(string text)
+        {
+            guideText.text = text;
+            guideLeft = Mathf.Max(8f, text.Length * 0.15f);
+            // 文の長さに合わせて、欄の高さを決める（見出しの行 + 文）
+            float height = 34f + Mathf.Ceil(guideText.preferredHeight);
+            guideBox.sizeDelta = new Vector2(guideBox.sizeDelta.x, height);
+            guideBox.gameObject.SetActive(true);
+        }
+
+        void UpdateGuide(float dt)
+        {
+            if (guideBox == null || !guideBox.gameObject.activeSelf) return;
+            guideLeft -= dt;
+            if (guideLeft <= 0f) guideBox.gameObject.SetActive(false);
         }
 
         void UpdateLines(float dt)
         {
+            UpdateGuide(dt);
             if (showing != null)
             {
                 lineLeft -= dt;
@@ -367,8 +398,30 @@ namespace Mocer.Story
             lineText.color = StoryStyle.TextColor;
             lineText.alignment = TextAnchor.UpperLeft;
             lineBox.gameObject.SetActive(false);
+
+            // 画面の説明（台詞の上）。人物の台詞と見分けやすいよう、見出し「ガイド」と青い縁にする
+            guideBox = Bottom(root, "Guide", 0f, 168f, 760f, 70f);
+            guideBox.gameObject.AddComponent<Image>().color = new Color(0.03f, 0.06f, 0.10f, 0.82f);
+            RectTransform guideEdge = MenuKit.Place(new GameObject("Edge", typeof(RectTransform)), guideBox, 0, 0, 4, 400);
+            guideEdge.anchorMin = new Vector2(0f, 0f); // 縁は欄の高さいっぱいに伸ばす
+            guideEdge.anchorMax = new Vector2(0f, 1f);
+            guideEdge.offsetMin = new Vector2(0f, 0f);
+            guideEdge.offsetMax = new Vector2(4f, 0f);
+            guideEdge.gameObject.AddComponent<Image>().color = GuideColor;
+            Text guideTitle = MenuKit.Label(guideBox, 20, 6, 300, 22, 14, FontStyle.Bold);
+            guideTitle.text = "ガイド";
+            guideTitle.color = GuideColor;
+            guideText = MenuKit.Label(guideBox, 20, 30, 724, 40, 16);
+            guideText.color = StoryStyle.TextColor;
+            guideText.alignment = TextAnchor.UpperLeft;
+            guideText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            guideText.verticalOverflow = VerticalWrapMode.Overflow;
+            guideBox.gameObject.SetActive(false);
             RefreshGoal();
         }
+
+        /// <summary>画面の説明（ガイド）の色（人物の台詞の色と見分けやすい青）。</summary>
+        static readonly Color GuideColor = new Color(0.45f, 0.75f, 1f);
 
         /// <summary>画面の下の真ん中を基準に置く（横長・縦長の画面でも真ん中にそろう）。y は下からの高さ。</summary>
         static RectTransform Bottom(RectTransform parent, string name, float x, float y, float width, float height)

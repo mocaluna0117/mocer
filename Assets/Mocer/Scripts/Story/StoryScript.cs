@@ -19,6 +19,12 @@ namespace Mocer.Story
         public string name;
         public string place = ""; // 「@場所」: 会話の画面の左上に出す場所の名前
         public string goal = "";  // 「@目標」: 走っている間に、画面の上に出す目標
+        /// <summary>
+        /// 「@説明」: 走っている間に、画面に出す操作や画面の説明（チュートリアル）。人物の台詞とは別の欄に出す。
+        /// 走行ラインの色のように、登場人物が言うと不自然な（ゲームの画面についての）説明に使う（2026-12-07、ユーザーの指示）。
+        /// 1 つの場面に複数あれば、改行でつなぐ。
+        /// </summary>
+        public string guide = "";
         public readonly List<StoryLine> lines = new List<StoryLine>();
     }
 
@@ -26,7 +32,7 @@ namespace Mocer.Story
     /// ストーリーの台詞のファイル（Resources/Story/*.txt）を読む。
     /// 台詞はコードに書かず、このテキストのファイルに書く（ユーザーが直しやすいように。2026-12-07）。
     /// 書き方はファイルの先頭のメモを見る:
-    ///   == 名前   場面のはじまり / @場所 ... / @目標 ... / 人: 台詞 / # メモ
+    ///   == 名前   場面のはじまり / @場所 ... / @目標 ... / @説明 ... / 人: 台詞 / # メモ
     /// </summary>
     public class StoryScript
     {
@@ -69,6 +75,12 @@ namespace Mocer.Story
 
                 if (line.StartsWith("@場所")) { section.place = line.Substring(3).Trim(); continue; }
                 if (line.StartsWith("@目標")) { section.goal = line.Substring(3).Trim(); continue; }
+                if (line.StartsWith("@説明"))
+                {
+                    string guideLine = line.Substring(3).Trim();
+                    section.guide = section.guide.Length == 0 ? guideLine : section.guide + "\n" + guideLine;
+                    continue;
+                }
 
                 // 「人: 台詞」。コロンは半角でも全角でもよい。コロンの無い行はナレーションにする
                 int colon = IndexOfColon(line);

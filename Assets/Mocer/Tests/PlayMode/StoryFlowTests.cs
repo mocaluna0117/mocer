@@ -208,6 +208,16 @@ namespace Mocer.Tests
             var session = Object.FindAnyObjectByType<CourseSession>();
             Assert.IsTrue(session.storyMode, "ストーリーの走りは賞金と記録を付けない");
 
+            // 走行ラインの色の説明は、鷲尾の台詞ではなく、画面の「ガイド」の欄に出す（2026-12-07、ユーザーの指示）
+            StringAssert.Contains("緑", drive.GuideText, "霧坂のはじめに、走行ラインの色の説明がガイドの欄に出る");
+            Capture(drive.GetComponentInChildren<Canvas>(), "Logs/story_guide.png");
+            RectTransform guide = null;
+            foreach (RectTransform rt in drive.GetComponentsInChildren<RectTransform>())
+                if (rt.name == "Guide") guide = rt;
+            Assert.IsNotNull(guide);
+            Debug.Log($"[SCENARIO] 霧坂のガイドの欄: 下端 {guide.anchoredPosition.y:0}・高さ {guide.sizeDelta.y:0}（画面の下から）「{drive.GuideText}」");
+            Assert.Less(guide.anchoredPosition.y + guide.sizeDelta.y, 360f, "ガイドの欄は画面の下半分に収まり、道の先を隠さない");
+
             // 終わり近く（ゴールまでの 72%）に車を置いて止めておく
             var input = Object.FindAnyObjectByType<PlayerDriverInput>();
             VehicleController car = input.GetComponent<VehicleController>();
