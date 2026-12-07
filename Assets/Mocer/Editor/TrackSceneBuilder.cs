@@ -652,7 +652,7 @@ namespace Mocer.EditorTools
             const string lit = "Universal Render Pipeline/Lit";
             return new CarVisualMaterials
             {
-                body = SkidPadBuilder.GetOrCreateMaterial(bodyName, bodyColor, 0.78f, lit),
+                body = SkidPadBuilder.CarPaintMaterial(bodyName, bodyColor),
                 glass = SkidPadBuilder.GetOrCreateMaterial("CarGlass", new Color(0.05f, 0.07f, 0.09f), 0.92f, lit),
                 tire = SkidPadBuilder.GetOrCreateMaterial("Tire", new Color(0.03f, 0.03f, 0.03f), 0.2f, lit),
                 rim = SkidPadBuilder.GetOrCreateMaterial("Rim", new Color(0.75f, 0.75f, 0.78f), 0.8f, lit),

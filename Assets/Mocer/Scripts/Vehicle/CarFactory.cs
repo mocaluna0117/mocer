@@ -49,6 +49,32 @@ namespace Mocer.Vehicle
         /// <summary>エアロの「フルエアロ」（ウイングの段階 2）のときだけ出す部品（前の下の板・前の角の小さな羽・横の下の板）。</summary>
         public static readonly string[] FullAeroParts = { "Splitter", "Canards", "SideSkirts" };
 
+        /// <summary>
+        /// 車の塗装のつや（0〜1）と金属感（0〜1）。2026-12-07 に 0.78・0 から変えた（ユーザーの「のっぺり感」から）。
+        /// 金属感があると、まわりの景色（Core/GameLook の映り込み）が正面から見た面にも映り、空を向いた面は明るく、
+        /// 道を向いた面は暗くなるので、面の向きの違い（形）がはっきりする。プレイヤーの車・ストーリーの相手の車はこの値で塗装を作り、
+        /// シーンを作るときの相手の車の材料も ApplyPaintFinish でそろえる。
+        /// </summary>
+        public const float PaintSmoothness = 0.9f;
+        public const float PaintMetallic = 0.6f;
+
+        /// <summary>
+        /// 色ごとの金属感。明るい色ほど下げる（白に 0.6 を付けると、銀色に見えたため）: 黒・濃い色 0.6 → 白 0.3 くらい。
+        /// </summary>
+        public static float PaintMetallicFor(Color color)
+        {
+            float luminance = 0.2126f * color.r + 0.7152f * color.g + 0.0722f * color.b;
+            return Mathf.Lerp(PaintMetallic, 0.25f, Mathf.Clamp01(luminance));
+        }
+
+        /// <summary>塗装の材料に、つやと金属感を付ける（シーンを作るときに、前に作った材料も直すため）。</summary>
+        public static void ApplyPaintFinish(Material material)
+        {
+            if (material == null) return;
+            if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", PaintSmoothness);
+            if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", PaintMetallicFor(material.color));
+        }
+
         static readonly string[] WheelNames = { "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR" };
         static readonly string[] BrakeNames = { "Brake_FL", "Brake_FR", "Brake_RL", "Brake_RR" };
 
@@ -184,10 +210,10 @@ namespace Mocer.Vehicle
             // 見た目の指定（色）があれば、その色で新しいマテリアルを作る。無ければ渡されたマテリアル（シーンを作るとき）
             if (look != null)
             {
-                if (m.body == null) m.body = MakeMaterial(look.paint, 0.78f);
+                if (m.body == null) m.body = MakeMaterial(look.paint, PaintSmoothness, PaintMetallicFor(look.paint)); // 塗装（つやと金属感は PaintSmoothness の説明）
                 if (m.rim == null) m.rim = MakeMaterial(look.rim, 0.8f);
             }
-            m.body = m.body != null ? m.body : MakeMaterial(new Color(0.80f, 0.08f, 0.10f), 0.75f);
+            m.body = m.body != null ? m.body : MakeMaterial(new Color(0.80f, 0.08f, 0.10f), PaintSmoothness, PaintMetallicFor(new Color(0.80f, 0.08f, 0.10f)));
             m.glass = m.glass != null ? m.glass : MakeMaterial(new Color(0.05f, 0.07f, 0.09f), 0.9f);
             m.tire = m.tire != null ? m.tire : MakeMaterial(new Color(0.03f, 0.03f, 0.03f), 0.2f);
             m.rim = m.rim != null ? m.rim : MakeMaterial(new Color(0.75f, 0.75f, 0.78f), 0.8f);

@@ -47,7 +47,7 @@ namespace Mocer.EditorTools
             CarSpec spec = SkidPadBuilder.LoadOrCreateSpec();
             VehicleController car = CarFactory.Create(spec, true, new CarVisualMaterials
             {
-                body = SkidPadBuilder.GetOrCreateMaterial("CarBody", new Color(0.80f, 0.08f, 0.10f), 0.78f, lit),
+                body = SkidPadBuilder.CarPaintMaterial("CarBody", new Color(0.80f, 0.08f, 0.10f)),
                 glass = SkidPadBuilder.GetOrCreateMaterial("CarGlass", new Color(0.05f, 0.07f, 0.09f), 0.92f, lit),
                 tire = SkidPadBuilder.GetOrCreateMaterial("Tire", new Color(0.03f, 0.03f, 0.03f), 0.2f, lit),
                 rim = SkidPadBuilder.GetOrCreateMaterial("Rim", new Color(0.75f, 0.75f, 0.78f), 0.8f, lit),

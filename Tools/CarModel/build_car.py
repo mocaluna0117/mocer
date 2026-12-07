@@ -45,6 +45,8 @@ HEIGHT = P["height"]
 # 1 台目（Kaze 200T）は、設定に書いていない部品の位置を、この中の値（1 台目の図の画素）で決めている。
 # 2 台目からは、その値を使うと別の車の図の場所を指してしまうので、書き忘れたら止める（2026-12-06）
 FIRST_CAR = P.get("car") == "Kaze 200T"
+# ボディの断面の角（横の面と上の面の境目＝肩、窓の下の線など）を、細い丸みのまま残すか（2026-12-07 の試し）
+CRISP = os.environ.get("CAR_CRISP") == "1"
 
 
 def part_config(key, first_car_value):
@@ -255,7 +257,7 @@ def section(y):
     for k in range(1, TOP_POINTS + 1):
         x = w_top * (1 - k / TOP_POINTS)
         pts.append(np.array([x, zt - crown * (x / max(w_top, 1e-4)) ** 2]))
-    pts = chaikin(pts, 2)
+    pts = chaikin(pts, 1 if CRISP else 2)
     return resample(pts, RING)
 
 
@@ -282,10 +284,25 @@ def build_body():
             tri = (ring[i], ring[i + 1], center) if not flip else (ring[i + 1], ring[i], center)
             bm.faces.new(tri)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    # 面を少しならす（断面ごとの細かい差で、映りこみに縦のすじが出ないように）。真ん中の線（x = 0）の点は、x を動かさない
-    for _ in range(6):
-        bmesh.ops.smooth_vert(bm, verts=bm.verts, factor=0.5, mirror_clip_x=True, clip_dist=0.0005,
-                              use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    if CRISP:
+        # 前後の向き（断面と断面の間）だけをならす。断面ごとの細かい差で、映りこみに縦のすじが出ないように。
+        # 断面の中の向きはほとんどならさないので、肩や窓の下の線の角は、細い丸みのまま残る
+        co = np.array([[tuple(v.co) for v in ring] for ring in rings])  # (断面の数, RING, 3)
+        for _ in range(8):
+            co[1:-1] = co[1:-1] * 0.5 + (co[:-2] + co[2:]) * 0.25
+        # 断面の中は 1 回だけ軽く（図の画素のがたつきを消す）。下と上の真ん中の点（x = 0）は動かさない
+        co[:, 1:-1] = co[:, 1:-1] * 0.5 + (co[:, :-2] + co[:, 2:]) * 0.25
+        for ring, c in zip(rings, co):
+            for v, p in zip(ring, c):
+                v.co = Vector((float(p[0]), float(p[1]), float(p[2])))
+        for ring in rings:
+            ring[0].co.x = 0.0
+            ring[-1].co.x = 0.0
+    else:
+        # 面を少しならす（断面ごとの細かい差で、映りこみに縦のすじが出ないように）。真ん中の線（x = 0）の点は、x を動かさない
+        for _ in range(6):
+            bmesh.ops.smooth_vert(bm, verts=bm.verts, factor=0.5, mirror_clip_x=True, clip_dist=0.0005,
+                                  use_axis_x=True, use_axis_y=True, use_axis_z=True)
     bm.to_mesh(mesh)
     bm.free()
     obj = bpy.data.objects.new("Body", mesh)

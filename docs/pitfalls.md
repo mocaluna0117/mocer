@@ -168,3 +168,11 @@
 **まだ直していないこと**
 
 - 31km/h・40° の遅いドリフトで ↓ を 0.5 秒だけ踏んでから → と ↑ に戻すと、どの設定でもスピンする。ブレーキでドリフトが一度終わり、→ が目いっぱい切れたところで ↑ を全開にするため。ユーザーの「難しい」の一因かもしれない
+
+## 画面の仕上げ（後処理・映り込み。2026-12-07）
+
+- URP の後処理（トーンマッピング・ブルームなど）は、カメラの「Post Processing」が入のときだけ効く。スクリプトで作ったカメラは切のまま。`Camera.CopyFrom` も URP のカメラの設定（`UniversalAdditionalCameraData`）は写さない。→ `GameLook` が、どのゲームのカメラも描く前に入にする
+- アプリにするとき、URP は「使っていない後処理」のシェーダーの形を取り除く（URP の設定 `Strip Unused Post Processing Variants`）。使っているかは、`Assets` の中の VolumeProfile のファイルを見て決める。スクリプトで作る VolumeProfile は見られないので、`Assets/Settings/DefaultVolumeProfile` にある形（ブルームは高品質でない形）だけを使う
+- 車についていく反射プローブは、車（`Vehicle` のレイヤー）を撮らない。撮ると、車の中から見たボディの裏が映る
+- その場で撮る反射プローブは、品質の設定（Project Settings > Quality の Realtime Reflection Probes）が切だと、何も撮らない（このプロジェクトは PC・Mobile とも切だった）。`GameLook` がゲームを始めたときに入にする
+- 画面を出さない起動（テスト）では、ゲームのカメラは画面に描かれないので、「描く前」のしくみ（`RenderPipelineManager.beginContextRendering`）は動かない。`GameLook` はシーンを読み込んだときにもカメラの後処理を入にする

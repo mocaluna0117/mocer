@@ -2,11 +2,14 @@ using System.Collections;
 using System.Text;
 using NUnit.Framework;
 using Mocer.Controls;
+using Mocer.Core;
 using Mocer.Environment;
 using Mocer.Garage;
 using Mocer.Save;
 using Mocer.Vehicle;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
@@ -19,8 +22,68 @@ namespace Mocer.Tests
     /// </summary>
     public class CarModelVisualTests
     {
+        [SetUp]
+        public void SetUp()
+        {
+            // 見た目を撮るテストは、車にまわりの景色を映す（画面を出さない起動では、ふだんは軽くするために切っている）
+            GameLook.Reflections = true;
+        }
+
         [TearDown]
-        public void TearDown() { TestProfileIsolation.ClearSave(); }
+        public void TearDown()
+        {
+            TestProfileIsolation.ClearSave();
+            GameLook.Reflections = !Application.isBatchMode;
+        }
+
+        /// <summary>反射プローブが車のまわりを撮り終えるまで待つ（1 フレームに 1 方向ずつ撮るので、6 方向と仕上げで十数フレーム）。</summary>
+        static IEnumerator WaitForReflection()
+        {
+            for (int i = 0; i < 30; i++) yield return null;
+        }
+
+        [UnityTest]
+        [Timeout(120000)]
+        public IEnumerator 画面の仕上げ_どのカメラにも後処理が入り_プレイヤーの車にまわりの景色を映す()
+        {
+            // ユーザー: 「全体的に車ののっぺり感がある」「もっとくっきりとスタイリッシュな感じに」（2026-12-07）→ GameLook
+            TestProfileIsolation.ClearSave();
+            yield return SceneManager.LoadSceneAsync("Touge", LoadSceneMode.Single);
+            yield return WaitForReflection();
+            Scene touge = SceneManager.GetActiveScene();
+            try
+            {
+                VehicleController car = Object.FindAnyObjectByType<PlayerDriverInput>().GetComponent<VehicleController>();
+                Assert.IsTrue(Camera.main.GetUniversalAdditionalCameraData().renderPostProcessing, "ゲームのカメラに後処理が入る");
+                var rp = (UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline;
+                Assert.AreEqual(4, rp.msaaSampleCount, "ふちのギザギザ取り（MSAA 4x）");
+
+                ReflectionProbe probe = GameLook.Probe;
+                Assert.IsNotNull(probe);
+                Assert.IsTrue(probe.enabled);
+                Assert.AreEqual(car.transform, GameLook.ReflectionTarget, "映すのはプレイヤーの車のまわり");
+                Assert.Less(Vector3.Distance(probe.transform.position, car.transform.position), 2f, "車についていく");
+                int vehicleLayer = LayerMask.NameToLayer(CarFactory.VehicleLayerName);
+                Assert.AreEqual(0, probe.cullingMask & (1 << vehicleLayer), "車そのものは映さない");
+                Assert.IsNotNull(probe.texture, "まわりを撮った画像がある");
+
+                // 切ると、後処理も映り込みも止まる（前の見た目と比べるため）
+                GameLook.PostProcessing = false;
+                GameLook.Reflections = false;
+                GameLook.Refresh();
+                Assert.IsFalse(Camera.main.GetUniversalAdditionalCameraData().renderPostProcessing, "切ると後処理も切れる");
+            }
+            finally
+            {
+                // 途中で落ちても、峠のシーンを残さない（残ると、次のテストの車に、天気のしくみが水しぶきを付ける）
+                foreach (GameObject root in touge.GetRootGameObjects()) Object.Destroy(root);
+            }
+            yield return null;
+            yield return null;
+            Assert.IsFalse(GameLook.Probe.enabled, "切ると映り込みも止まる");
+            GameLook.PostProcessing = true;
+            GameLook.Refresh();
+        }
 
         static Transform Model(VehicleController car) => car.transform.Find("Visual/Model");
 
@@ -138,8 +201,7 @@ namespace Mocer.Tests
             GameProfile.Save();
 
             yield return SceneManager.LoadSceneAsync("Touge", LoadSceneMode.Single);
-            yield return null;
-            yield return null;
+            yield return WaitForReflection();
             VehicleController car = Object.FindAnyObjectByType<PlayerDriverInput>().GetComponent<VehicleController>();
             var build = car.GetComponent<PlayerCarBuild>();
             var hud = Object.FindAnyObjectByType<Mocer.Hud.TelemetryHUD>();
@@ -195,7 +257,7 @@ namespace Mocer.Tests
             if (weather != null)
             {
                 weather.SetWeather(WeatherPresets.Night, true);
-                for (int i = 0; i < 10; i++) yield return null;
+                yield return WaitForReflection();
                 Shoot("night_chase", new Vector3(0f, 2.1f, -6.2f), new Vector3(0f, 1.0f, 0f), 60f);
                 Shoot("night_front34", new Vector3(3.6f, 1.3f, 4.6f), new Vector3(0f, 0.55f, 0.1f), 40f);
                 Assert.IsTrue(car.headlights[0].enabled, "夜はヘッドライトが点く");
@@ -236,8 +298,7 @@ namespace Mocer.Tests
                 GameProfile.Save();
 
                 yield return SceneManager.LoadSceneAsync("Touge", LoadSceneMode.Single);
-                yield return null;
-                yield return null;
+                yield return WaitForReflection();
                 VehicleController car = Object.FindAnyObjectByType<PlayerDriverInput>().GetComponent<VehicleController>();
                 Assert.AreEqual(displayName, car.spec.displayName, "ガレージで乗り換えた車がコースに出る");
                 Assert.IsNotNull(Model(car), displayName + " は 3D モデルで作る");

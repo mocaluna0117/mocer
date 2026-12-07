@@ -155,7 +155,7 @@ namespace Mocer.EditorTools
             // ---- 車 ----
             var materials = new CarVisualMaterials
             {
-                body = GetOrCreateMaterial("CarBody", new Color(0.80f, 0.08f, 0.10f), 0.78f, "Universal Render Pipeline/Lit"),
+                body = CarPaintMaterial("CarBody", new Color(0.80f, 0.08f, 0.10f)),
                 glass = GetOrCreateMaterial("CarGlass", new Color(0.05f, 0.07f, 0.09f), 0.92f, "Universal Render Pipeline/Lit"),
                 tire = GetOrCreateMaterial("Tire", new Color(0.03f, 0.03f, 0.03f), 0.2f, "Universal Render Pipeline/Lit"),
                 rim = GetOrCreateMaterial("Rim", new Color(0.75f, 0.75f, 0.78f), 0.8f, "Universal Render Pipeline/Lit"),
@@ -385,6 +385,18 @@ namespace Mocer.EditorTools
             importer.anisoLevel = 8;
             importer.SaveAndReimport();
             return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        /// <summary>
+        /// 車の塗装の材料（無ければ作る）。つやと金属感は CarFactory.ApplyPaintFinish にそろえる
+        /// （前に作った材料も、シーンを作り直すと直る。2026-12-07）。
+        /// </summary>
+        internal static Material CarPaintMaterial(string name, Color color)
+        {
+            Material material = GetOrCreateMaterial(name, color, CarFactory.PaintSmoothness, "Universal Render Pipeline/Lit");
+            CarFactory.ApplyPaintFinish(material);
+            EditorUtility.SetDirty(material);
+            return material;
         }
 
         internal static Material GetOrCreateMaterial(string name, Color color, float smoothness, string shaderName)
