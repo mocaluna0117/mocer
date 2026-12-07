@@ -743,6 +743,69 @@ namespace Mocer.Tests
         }
 
         /// <summary>
+        /// AT で回りすぎるシフトダウンを受け付けなくしたあとも（ユーザーの決定、2026-12-07）、ユーザーの Oboro GT の入り方でドリフトに入れるか。
+        /// ユーザーの記録の入り方: 4 速・約 140km/h から ↓（ブレーキ）→ ↓ を離して ↑ と Q を続けて 2 回（4→3→2）→ 曲がる向きのキー。
+        /// サイドブレーキは使わない。いまは 2 回目（3→2）が 125km/h では回りすぎる（2 速の上限 約 111km/h）ので、受け付けず 3 速のまま入る。
+        /// 比べる: Q を 2 回（2 回目は受け付けない）・Q を 1 回・110km/h まで落としてから Q を 2 回。
+        /// 車はユーザーのセーブと同じ（フルエアロ・ブレーキ・2way LSD・フル軽量化・車高調（サーキット）・ドリフト用タイヤ）。
+        /// </summary>
+        [Test]
+        public void AT_回りすぎるQを受け付けなくても_OboroGTのブレーキングドリフトに入れる()
+        {
+            var sb = new StringBuilder();
+            var results = new System.Collections.Generic.Dictionary<string, (DriftResult r, float maxAngle, float over15, string q, string gears)>();
+            foreach ((string name, float qAt, int presses) in new[] { ("Q を 2 回（125km/h）", 125f, 2), ("Q を 1 回（125km/h）", 125f, 1), ("Q を 2 回（110km/h まで落としてから）", 108f, 2) })
+            {
+                TearDown(); SetUp();
+                Object.DestroyImmediate(car.gameObject);
+                Object.DestroyImmediate(spec);
+                spec = CarSpecFactory.CreateFRGT();
+                car = CarFactory.Create(spec, withVisuals: false);
+                RebuildCar("drift", "aero2", "brake2", "lsd2", "weight3", "susp2");
+                ControlProfile profile = ControlProfile.Keyboard();
+                profile.driftStart = false; // ユーザーはドリフト補助 切
+                int phase = 0, pressed = 0;
+                float qTime = 0f, turnAt = 0f, maxAngle = 0f, over15 = 0f;
+                string qs = "", gears = "";
+                DriftResult r = Drive(profile, 140f, 4, 7f, (t, seen) =>
+                {
+                    float kmh = car.Body.linearVelocity.magnitude * 3.6f;
+                    string g = car.Powertrain.IsShifting ? "-" : car.Powertrain.Gear.ToString();
+                    if (g != "-" && !gears.EndsWith(g)) gears += (gears.Length > 0 ? "→" : "") + g;
+                    if (phase == 0 && kmh <= qAt) { phase = 1; qTime = t; }
+                    if (phase == 1 && pressed < presses && t - qTime >= 0.12f * pressed)
+                    {
+                        int from = car.Powertrain.TargetGear;
+                        float rpm = car.Powertrain.RoadRpm(from - 1);
+                        qs += (qs.Length > 0 ? "・" : "") + car.ShiftDown() + $"({from}→{from - 1} {kmh:0}km/h {rpm:0}rpm)";
+                        pressed++;
+                        if (pressed == presses) { phase = 2; turnAt = t; }
+                    }
+                    if (phase == 0) return new RawInput { brake = 1f };
+                    if (phase == 1) return new RawInput { throttle = 1f };
+                    float angle = Mathf.Abs(DriftAngle());
+                    if (t - turnAt < 5f)
+                    {
+                        maxAngle = Mathf.Max(maxAngle, angle);
+                        if (angle >= 15f) over15 += Dt;
+                    }
+                    if (phase == 2 && seen >= 20f) phase = 3;
+                    if (phase == 2) return new RawInput { steer = 1f, throttle = 1f };
+                    float steer = seen > 38f ? -1f : (seen < 25f ? 1f : 0f);
+                    return new RawInput { steer = steer, throttle = 1f };
+                });
+                results[name] = (r, maxAngle, over15, qs, gears);
+                sb.Append($"\n  {name}: Q の結果 {qs}  ギア {gears}  最大角 {maxAngle:0}°  15°以上 {over15:0.0}秒  最低 {r.minSpeed:0}km/h{(r.spun ? " スピン" : "")}");
+            }
+            Report("AT で回りすぎる Q を受け付けないときの、Oboro GT のブレーキングドリフト（ユーザーの入り方）:" + sb);
+            var two = results["Q を 2 回（125km/h）"];
+            StringAssert.Contains("・" + DownshiftResult.OverRev, two.q, "125km/h では 3→2 は回りすぎるので受け付けない");
+            Assert.IsFalse(two.r.spun, "スピンしない");
+            Assert.Greater(two.maxAngle, 20f, "2 回目を受け付けなくても、ドリフトに入れる");
+            Assert.Greater(two.over15, 1.5f, "ドリフトが続く");
+        }
+
+        /// <summary>
         /// ユーザーの試走（2026-12-07）を、上達と切り分けて確かめる（数値を残すだけ。合否は付けない）。
         /// 試走はアッカーマン率 0 → 0.25 → 0.5 → 0.75 → 1 の順に走ったので、上達の分と区別できない。
         /// さらに 0 の走りだけ、後輪が 65〜75% 減っていた。そこで、同じ押し方にそろえて比べる。
@@ -1465,7 +1528,9 @@ namespace Mocer.Tests
         {
             var parts = new System.Collections.Generic.List<Mocer.Garage.PartDefinition>();
             foreach (string id in partIds) parts.Add(Mocer.Garage.PartCatalog.Find(id));
-            CarSpec built = Mocer.Garage.CarBuild.Build(spec, parts, Mocer.Garage.PartCatalog.FindTire(tireId), new Mocer.Garage.TuningSetup());
+            // 最終減速比は、その車のもとの値のまま（TuningSetup の初期値は Kaze 200T の 4.083 なので、ほかの車では変わってしまう）
+            var tuning = new Mocer.Garage.TuningSetup { finalDrive = spec.gearbox.finalDrive };
+            CarSpec built = Mocer.Garage.CarBuild.Build(spec, parts, Mocer.Garage.PartCatalog.FindTire(tireId), tuning);
             Object.DestroyImmediate(car.gameObject);
             Object.DestroyImmediate(spec);
             spec = built;

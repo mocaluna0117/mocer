@@ -228,12 +228,34 @@ namespace Mocer.Controls
             if (toggleDrift) ToggleDriftAssist();
             if (newTires) TireShop.BuyFromPlayer(vehicle);
             if (toGarage) GoToGarage();
-            if (shiftUp) vehicle.ShiftUp();
-            if (shiftDown) vehicle.ShiftDown();
+            if (shiftUp)
+            {
+                vehicle.ShiftUp();
+                if (recorder != null) recorder.AddEvent("shift_up");
+            }
+            if (shiftDown) ShiftDownByHand();
             if (mark && recorder != null) recorder.AddMark();
 
             latestInput = UsingKeyboard ? keyInput : padInput;
             UpdateRumble(pad);
+        }
+
+        float overRevNoticeAt = -999f;
+
+        /// <summary>
+        /// 手でシフトダウンする（Q）。AT で回りすぎる速さのときは受け付けず、何 km/h まで落とせば下げられるかを短く知らせる
+        /// （続けて押しても、知らせは 1.5 秒に 1 回）。走りの記録にも、押したことと、受け付けなかったことを書く。
+        /// </summary>
+        void ShiftDownByHand()
+        {
+            Powertrain pt = vehicle.Powertrain;
+            int target = (pt != null ? pt.TargetGear : 1) - 1;
+            DownshiftResult result = vehicle.ShiftDown();
+            if (recorder != null) recorder.AddEvent(result == DownshiftResult.OverRev ? "shift_down_refused" : "shift_down");
+            if (result != DownshiftResult.OverRev || pt == null) return;
+            if (Time.unscaledTime - overRevNoticeAt < 1.5f) return;
+            overRevNoticeAt = Time.unscaledTime;
+            GameMessages.Post($"回りすぎるので {target} 速には落とせません（{pt.RedlineSpeedKmh(target):0}km/h 以下で落とせます）", 1.5f);
         }
 
         // 補正は物理と同じ一定間隔（1/100秒）で計算する。

@@ -22,6 +22,11 @@ namespace Mocer.Tests
         {
             spec = CarSpecFactory.CreateFRTurboCoupe();
             powertrain = new Powertrain(spec) { AutoShift = false };
+            SetUpWheels();
+        }
+
+        void SetUpWheels()
+        {
             wheels = new WheelState[4];
             for (int i = 0; i < 4; i++)
             {
@@ -455,6 +460,65 @@ namespace Mocer.Tests
             // 踏むほど、回転が低いほど大きい
             Assert.Less(powertrain.EffectiveThrottle(0.25f, 2000f), powertrain.EffectiveThrottle(0.5f, 2000f));
             Assert.Greater(powertrain.EffectiveThrottle(0.5f, 2000f), powertrain.EffectiveThrottle(0.5f, 5000f));
+        }
+
+        /// <summary>後輪を、滑らずに路面の速さ kmh で転がっている状態にして、1 ステップ進める（アクセルは離している）。</summary>
+        void RollAt(float kmh, int gear)
+        {
+            powertrain.SetGearImmediate(gear);
+            float v = kmh / 3.6f;
+            for (int i = 2; i < 4; i++)
+            {
+                wheels[i].vLong = v;
+                wheels[i].omega = v / wheels[i].radius;
+            }
+            powertrain.Simulate(wheels, 0f, 0f, 0f, Dt, Substeps);
+        }
+
+        /// <summary>
+        /// AT で Q を押したとき、下げると回転の上限を超える速さなら受け付けない（本物の AT の手動モードと同じ。ユーザーの決定、2026-12-07）。
+        /// MT はこれまでどおり受け付ける。境目は「そのギアで上限まで回したときの速さ」。
+        /// </summary>
+        [Test]
+        public void ATでは回りすぎるシフトダウンを受け付けず_MTでは受け付ける()
+        {
+            powertrain = new Powertrain(spec) { AutoShift = true };
+            RollAt(100f, 3);
+            float limit2 = powertrain.RedlineSpeedKmh(2);
+            Assert.That(limit2, Is.InRange(60f, 160f), "2 速の上限の速さ");
+
+            RollAt(limit2 + 3f, 3);
+            Assert.Greater(powertrain.RoadRpm(2), spec.engine.redlineRpm, "上限の速さより速いと、2 速では回りすぎる");
+            Assert.AreEqual(DownshiftResult.OverRev, powertrain.ShiftDown(), "AT: 回りすぎるので受け付けない");
+            Assert.AreEqual(3, powertrain.TargetGear, "3 速のまま");
+
+            RollAt(limit2 - 3f, 3);
+            Assert.AreEqual(DownshiftResult.Shifted, powertrain.ShiftDown(), "AT: 上限の速さより遅ければ下げる");
+            Assert.AreEqual(2, powertrain.TargetGear);
+            // 続けて押したとき（変速中）は、入れようとしているギアから数える: 2 速 → 1 速は、この速さでは回りすぎる
+            Assert.AreEqual(DownshiftResult.OverRev, powertrain.ShiftDown(), "続けて押しても、1 速は回りすぎるので受け付けない");
+            Assert.AreEqual(2, powertrain.TargetGear);
+
+            powertrain = new Powertrain(spec) { AutoShift = false };
+            RollAt(limit2 + 3f, 3);
+            Assert.AreEqual(DownshiftResult.Shifted, powertrain.ShiftDown(), "MT: 回りすぎる速さでも、これまでどおり下げられる");
+            Assert.AreEqual(2, powertrain.TargetGear);
+        }
+
+        /// <summary>
+        /// ユーザーに伝えた目安（Oboro GT: 3 速 約 150km/h・2 速 約 110km/h・1 速 約 70km/h）と、上限の速さが合っている。
+        /// </summary>
+        [Test]
+        public void OboroGTの_ATでQを受け付ける速さの上限は_伝えた目安どおり()
+        {
+            Object.DestroyImmediate(spec);
+            spec = CarSpecFactory.CreateFRGT();
+            SetUpWheels();
+            powertrain = new Powertrain(spec) { AutoShift = true };
+            RollAt(100f, 4);
+            Assert.AreEqual(152f, powertrain.RedlineSpeedKmh(3), 3f);
+            Assert.AreEqual(111f, powertrain.RedlineSpeedKmh(2), 3f);
+            Assert.AreEqual(71f, powertrain.RedlineSpeedKmh(1), 3f);
         }
     }
 }

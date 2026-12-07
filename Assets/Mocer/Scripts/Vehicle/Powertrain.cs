@@ -10,6 +10,17 @@ namespace Mocer.Vehicle
     ///
     /// 車輪の並びは [0]=左前, [1]=右前, [2]=左後, [3]=右後。M1では後輪駆動(FR)のみ。
     /// </summary>
+    /// <summary>手でシフトダウンしたときの結果。</summary>
+    public enum DownshiftResult
+    {
+        /// <summary>1 段下げ始めた。</summary>
+        Shifted,
+        /// <summary>AT で、下げると回転の上限を超えるので受け付けなかった。</summary>
+        OverRev,
+        /// <summary>これより下がない（バック）・車が動かせないなど。</summary>
+        NotPossible,
+    }
+
     public class Powertrain
     {
         const int FrontLeft = 0;
@@ -99,6 +110,11 @@ namespace Mocer.Vehicle
         float shiftCooldown;    // 連続変速を防ぐ待ち時間
         bool revMatchShift;     // いまの変速が「ブレーキ中のシフトダウン」で、回転合わせの空ぶかしをするか
 
+        // 駆動輪の「路面の速さ」から求めた、ギア比 1 あたりのエンジン回転 [rpm] と、駆動輪の半径 [m]。
+        // 毎ステップ（変速中・滑っている最中も）更新する。AT で Q を押したとき、回りすぎないかを調べるのに使う
+        float roadRpmPerRatioNow;
+        float drivenRadius = 0.3f;
+
         public Powertrain(CarSpec spec)
         {
             this.spec = spec;
@@ -124,10 +140,45 @@ namespace Mocer.Vehicle
             if (from < GearCount) BeginShift(from + 1);
         }
 
-        public void ShiftDown()
+        /// <summary>
+        /// 1 段下げる（キーボードの Q・ゲームパッドの X/□）。
+        /// AT のときは、本物の AT の手動モードと同じく、下げると回転の上限を超える速さなら受け付けない
+        /// （ユーザーの決定、2026-12-07。それまでは、152km/h で 3 速 → 2 速のような、回りすぎるシフトダウンもできた）。
+        /// MT は自分で操作する前提なので、これまでどおり受け付ける（本物の MT も、回りすぎる所へ入れられてしまう）。
+        /// </summary>
+        public DownshiftResult ShiftDown()
         {
-            int from = IsShifting ? pendingGear : Gear;
-            if (from > -1) BeginShift(from - 1);
+            int from = TargetGear;
+            if (from <= -1) return DownshiftResult.NotPossible;
+            int target = from - 1;
+            if (AutoShift && target >= 1 && RoadRpm(target) > spec.engine.redlineRpm) return DownshiftResult.OverRev;
+            BeginShift(target);
+            return DownshiftResult.Shifted;
+        }
+
+        /// <summary>変速が終わったときに入っているギア（変速中なら、入れようとしているギア）。</summary>
+        public int TargetGear => IsShifting ? pendingGear : Gear;
+
+        /// <summary>いまの車の速さのまま、そのギアに入れたときのエンジン回転 [rpm]（車輪が滑っていないとしたとき）。</summary>
+        public float RoadRpm(int gear) => roadRpmPerRatioNow * Mathf.Abs(TotalRatio(gear));
+
+        /// <summary>そのギアで回転の上限まで回したときの車の速さ [km/h]（AT で Q を受け付ける速さの上限）。</summary>
+        public float RedlineSpeedKmh(int gear)
+        {
+            float ratio = Mathf.Abs(TotalRatio(gear));
+            if (ratio <= 0f) return 0f;
+            return spec.engine.redlineRpm / ratio / RadToRpm * drivenRadius * 3.6f;
+        }
+
+        /// <summary>駆動輪の路面の速さを覚える（毎ステップ。変速中・滑っている最中も）。</summary>
+        void UpdateRoadSpeed(WheelState[] wheels)
+        {
+            if (wheels == null || wheels.Length < 4) return;
+            int a = RearLeft, b = RearRight;
+            if (wheels[RearLeft].driveShare <= 0f && wheels[FrontLeft].driveShare > 0f) { a = FrontLeft; b = FrontRight; }
+            drivenRadius = Mathf.Max(wheels[a].radius, 0.05f);
+            float roadSpeed = 0.5f * (Mathf.Abs(wheels[a].vLong) + Mathf.Abs(wheels[b].vLong));
+            roadRpmPerRatioNow = roadSpeed / drivenRadius * RadToRpm;
         }
 
         /// <summary>指定のギアへ変速を始める。変速中は一時的に駆動が切れる。</summary>
@@ -277,6 +328,7 @@ namespace Mocer.Vehicle
             substeps = Mathf.Max(1, substeps);
             float h = dt / substeps;
 
+            UpdateRoadSpeed(wheels);
             UpdateShifting(wheels, throttle, dt);
 
             // 変速中はアクセルを一瞬戻す（実車のシフト操作と同じ）

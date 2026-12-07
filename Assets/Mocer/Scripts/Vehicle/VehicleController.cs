@@ -676,7 +676,8 @@ namespace Mocer.Vehicle
 
         // ---- 外から呼ぶ操作 -------------------------------------------------
         public void ShiftUp() { if (IsReady) Powertrain.ShiftUp(); }
-        public void ShiftDown() { if (IsReady) Powertrain.ShiftDown(); }
+        /// <summary>1 段下げる。AT で回りすぎる速さなら受け付けない（<see cref="Powertrain.ShiftDown"/>）。</summary>
+        public DownshiftResult ShiftDown() => IsReady ? Powertrain.ShiftDown() : DownshiftResult.NotPossible;
         public void ToggleAutoShift() { if (IsReady) Powertrain.AutoShift = !Powertrain.AutoShift; }
         /// <summary>4輪とも新品タイヤに交換する。</summary>
         public void FitNewTires()
