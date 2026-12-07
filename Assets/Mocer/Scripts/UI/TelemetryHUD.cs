@@ -106,8 +106,9 @@ namespace Mocer.Hud
             if (canvas == null) return;
 
             canvas.enabled = visible && vehicle != null && vehicle.IsReady;
-            // 結果（と振り返り）を出している間は、右上の操作説明を隠す（結果の欄を広く使うため）
-            helpPanel.SetActive(showHelp && !resultPanel.activeSelf);
+            // 結果（と振り返り）を出している間は、右上の操作説明を隠す（結果の欄を広く使うため）。
+            // やり直す前の走りの振り返りだけを出しているときも同じ
+            helpPanel.SetActive(showHelp && !resultPanel.activeSelf && !reviewPanel.activeSelf);
             if (!canvas.enabled) return;
 
             timer -= Time.unscaledDeltaTime;
@@ -342,11 +343,17 @@ namespace Mocer.Hud
         void RefreshResult()
         {
             RunResult r = session.storyMode ? null : session.Result; // ストーリーの走りは結果の枠を出さない（台詞で終わる）
+            // タイムアタックを途中でやり直したときは、結果の代わりに、やり直す前の走りの振り返りだけを出す
+            // （スタートラインを越えるまで。CourseSession.RestartReview）
+            CornerReview before = r == null && !session.storyMode ? session.RestartReview : null;
+            bool reviewOnly = before != null && before.HasContent;
             resultPanel.SetActive(r != null);
-            tirePanel.SetActive(r == null && !hideTirePanel); // 横幅の狭い画面で結果と重ならないよう、結果の間はタイヤ欄を隠す
+            // 横幅の狭い画面で結果・振り返りと重ならないよう、出している間は左下のタイヤ欄を隠す
+            tirePanel.SetActive(r == null && !reviewOnly && !hideTirePanel);
             if (r == null)
             {
-                reviewPanel.SetActive(false);
+                if (reviewOnly) RefreshReview(before, true);
+                else reviewPanel.SetActive(false);
                 return;
             }
             CourseEvent ev = r.courseEvent;
@@ -368,19 +375,24 @@ namespace Mocer.Hud
                 : $"次のランクまで: {LapTimer.Format(next.Value)} 以内";
             string laps = r.laps.Count > 1 ? $"各周 {string.Join(" / ", r.laps)}\n" : "";
             resultInfo.text = $"{(r.newBest ? "自己ベスト更新！\n" : "")}{laps}{nextText}   所持金 ¥{r.moneyAfter:N0}";
-            RefreshReview(session.Review);
+            RefreshReview(session.Review, false);
         }
 
         /// <summary>シフトダウンのキーの名前（振り返りの文に使う）。</summary>
         string ShiftDownKey => playerInput == null || playerInput.UsingKeyboard ? "Q" : "X(□)";
 
-        /// <summary>結果の欄の下に、タイムアタックのコーナーごとの振り返り（CornerReview）を出す。</summary>
-        void RefreshReview(CornerReview review)
+        /// <summary>
+        /// タイムアタックのコーナーごとの振り返り（CornerReview）を出す。ふだんは結果の欄の下に出す。
+        /// beforeRestart のときは、途中でやり直す前の走りの振り返りで、結果の欄なしで出す。
+        /// </summary>
+        void RefreshReview(CornerReview review, bool beforeRestart)
         {
             bool show = review != null && review.HasContent;
             reviewPanel.SetActive(show);
             if (!show) return;
-            reviewTitle.text = "―― コーナーごとの振り返り ――";
+            reviewTitle.text = beforeRestart
+                ? "―― やり直す前の走りの、コーナーごとの振り返り（スタートラインを越えると消えます） ――"
+                : "―― コーナーごとの振り返り ――";
             reviewFacts.text = string.Join("\n", review.FactLines());
             List<string> advice = review.Advice();
             adviceTitle.text = advice.Count > 0 ? "直すと速くなるところ" : "直すところは見つかりませんでした";
@@ -398,7 +410,8 @@ namespace Mocer.Hud
         /// <summary>
         /// 結果の欄と振り返りの欄の中身を、上から順に詰めて並べ、欄の高さを中身に合わせる
         /// （振り返りの文の長さは毎回ちがうので、決まった位置に置くと、はみ出したり空いたりする）。
-        /// 振り返りの欄は、結果の欄のすぐ下に置く。
+        /// 振り返りの欄は、結果の欄のすぐ下に置く。結果の欄が無いとき（やり直す前の走りの振り返り）は、
+        /// 左上の速度の欄の下から置く。
         /// </summary>
         void LayoutResult()
         {
@@ -412,21 +425,30 @@ namespace Mocer.Hud
                 rt.sizeDelta = new Vector2(rt.sizeDelta.x, height);
                 y += height + gapAfter;
             }
-            Place(resultTitle, 4f);
-            // タイムとランクは横に並べる（縦に並べると、振り返りの欄が画面の下まで届くため）
-            const float rowHeight = 52f;
-            foreach (Text t in new[] { resultValue, resultRankCaption, resultRank })
-                t.rectTransform.anchoredPosition = new Vector2(t.rectTransform.anchoredPosition.x, -y);
-            y += rowHeight + 6f;
-            Place(resultPrize, 6f);
-            Place(resultInfo, 8f);
-            resultToast.gameObject.SetActive(resultToast.text.Length > 0);
-            Place(resultToast, 6f);
-            resultRect.sizeDelta = new Vector2(resultRect.sizeDelta.x, y);
+            float reviewTop;
+            if (resultPanel.activeSelf)
+            {
+                Place(resultTitle, 4f);
+                // タイムとランクは横に並べる（縦に並べると、振り返りの欄が画面の下まで届くため）
+                const float rowHeight = 52f;
+                foreach (Text t in new[] { resultValue, resultRankCaption, resultRank })
+                    t.rectTransform.anchoredPosition = new Vector2(t.rectTransform.anchoredPosition.x, -y);
+                y += rowHeight + 6f;
+                Place(resultPrize, 6f);
+                Place(resultInfo, 8f);
+                resultToast.gameObject.SetActive(resultToast.text.Length > 0);
+                Place(resultToast, 6f);
+                resultRect.sizeDelta = new Vector2(resultRect.sizeDelta.x, y);
+                reviewTop = resultRect.anchoredPosition.y - y - 8f; // 結果の欄の 8 下から
+            }
+            else
+            {
+                // 振り返りの欄は横に広いので、左上の速度の欄（下端 324）に重ならないよう、その下から置く
+                reviewTop = -ReviewOnlyTop;
+            }
 
             if (!reviewPanel.activeSelf) return;
-            // 振り返りの欄: 結果の欄の 8 下から
-            reviewRect.anchoredPosition = new Vector2(0f, resultRect.anchoredPosition.y - y - 8f);
+            reviewRect.anchoredPosition = new Vector2(0f, reviewTop);
             y = 8f;
             Place(reviewTitle, 6f);
             Place(reviewFacts, 8f);
@@ -483,7 +505,7 @@ namespace Mocer.Hud
             toastPanel.SetActive(GameMessages.Visible && !showingResult);
             resultToast.text = GameMessages.Visible && showingResult ? GameMessages.Text : "";
             resultToast.color = GameMessages.Color;
-            if (showingResult) LayoutResult();
+            if (showingResult || reviewPanel.activeSelf) LayoutResult();
             // 振り返りを出している間は、右下のお金と天気の欄を隠す（振り返りの欄を画面の下まで使うため）
             bool reviewShown = reviewPanel.activeSelf;
             moneyPanel.SetActive(!reviewShown);
@@ -705,6 +727,9 @@ namespace Mocer.Hud
 
         /// <summary>振り返りの欄の幅（左上の速度の欄より下に置くので、広くしてよい。横幅の狭い画面（4:3）でも収まる大きさ）。</summary>
         const float ReviewWidth = 1000f;
+
+        /// <summary>結果の欄なしで振り返りの欄だけを出すときの上端（左上の速度の欄の下端 324 の、少し下）。</summary>
+        const float ReviewOnlyTop = 332f;
 
         /// <summary>折り返す文の欄（高さは LayoutResult で中身に合わせる）。</summary>
         Text WrappedLabel(RectTransform parent, float x, float width, int size, TextAnchor anchor)

@@ -92,6 +92,14 @@ namespace Mocer.Race
         /// </summary>
         public CornerReview Review { get; private set; }
 
+        /// <summary>
+        /// やり直す前の走りの振り返り。タイムアタックを途中で Enter（一時停止メニューの「やり直す」も）でやり直したとき、
+        /// それまでに走りきった周があれば、その周を振り返って、スタート前の画面に出す。
+        /// スタートラインを越えて次の走りが始まると消える。
+        /// （2026-12-07: ユーザーは 1 周ごとにやり直すことが多く、3 周走りきったときだけ出る振り返りを一度も見られなかったため）
+        /// </summary>
+        public CornerReview RestartReview { get; private set; }
+
         // コースのコーナーの区切り（コースごとに 1 回だけ求めて、覚えておく。走行ラインの計算に少し時間がかかるため）
         static readonly Dictionary<string, List<CornerInfo>> cornerCache = new Dictionary<string, List<CornerInfo>>();
         List<CornerInfo> corners; // このコースのコーナーの区切り
@@ -162,7 +170,7 @@ namespace Mocer.Race
         {
             int i = Events.IndexOf(CurrentEvent);
             CurrentEvent = Events[(i + 1) % Events.Count];
-            Restart();
+            Restart(false); // 別のモードのスタートに、前のモードの振り返りは出さない
             GameMessages.Post($"モード: {CurrentEvent.displayName}", 3f);
         }
 
@@ -192,6 +200,7 @@ namespace Mocer.Race
             if (offTrackTimer > offTrackSeconds) Timer.Invalidate("コースアウト");
 
             TimingEvent e = Timer.Update(previous, Progress.Progress, dt);
+            if (e == TimingEvent.Started) RestartReview = null; // 次の走りが始まったら、やり直す前の走りの振り返りは消す
             if (e != TimingEvent.None)
             {
                 LastEvent = e;
@@ -378,9 +387,24 @@ namespace Mocer.Race
             return corners;
         }
 
-        /// <summary>スタート位置に戻して、最初からやり直す。</summary>
-        public void Restart()
+        /// <summary>
+        /// スタート位置に戻して、最初からやり直す（Enter・一時停止メニューの「やり直す」）。
+        /// タイムアタックの途中なら、それまでに走りきった周の振り返りを、スタート前に出す（RestartReview）。
+        /// </summary>
+        public void Restart() => Restart(true);
+
+        /// <param name="showReviewOfRun">途中でやり直すとき、それまでに走りきった周を振り返って出すか</param>
+        void Restart(bool showReviewOfRun)
         {
+            // 走りきった周が 1 つ以上あるのに、結果（3 周走りきったとき）がまだ出ていない走りだけ。
+            // Finish で振り返る周（いちばん速い有効な周。無ければ最後の周）を決め、次の走りと比べられるように覚える
+            CornerReview before = null;
+            if (showReviewOfRun && Result == null && Review != null && !Review.Finished && Review.Laps.Count > 0)
+            {
+                Review.Finish();
+                if (Review.HasContent) before = Review;
+            }
+            RestartReview = before;
             Timer.Reset();
             Drift.Reset();
             Result = null;

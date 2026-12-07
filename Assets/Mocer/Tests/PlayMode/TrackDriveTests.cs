@@ -397,6 +397,81 @@ namespace Mocer.Tests
             Assert.Less(r.maxVertical, 1.5f, "路面を突き抜けたり飛んだりしていない");
         }
 
+        [UnityTest]
+        public IEnumerator サーキットを1周してEnterでやり直すと_スタート前にその周の振り返りが出て_走り出すと消える()
+        {
+            // ユーザーは 1 周ごとにやり直すことが多い（2026-12-07）。3 周走りきらなくても、
+            // やり直したときに、それまでに走りきった周の振り返りがスタート前に出ることを確かめる
+            yield return Load("Circuit");
+            CornerReview.ForgetAll();
+            DriveResult r = DriveRun(200f, 0.8f, laps: 1);
+            ReportRun("サーキット（1 周でやり直す）", r);
+            CourseSession session = Object.FindAnyObjectByType<CourseSession>();
+            VehicleController car = Object.FindAnyObjectByType<VehicleController>();
+            Assert.IsTrue(r.finished, "1 周走りきった");
+            Assert.IsTrue(r.lapValid, "コースアウトしていない");
+            Assert.IsNull(session.Result, "3 周のタイムアタックなので、1 周では結果は出ない");
+            Assert.IsNull(session.RestartReview, "やり直す前は出さない");
+
+            session.Restart(); // Enter（一時停止メニューの「やり直す」）と同じ
+            CornerReview before = session.RestartReview;
+            Assert.IsNotNull(before, "1 周走りきってからやり直すと、その周の振り返りが出る");
+            Assert.IsTrue(before.HasContent);
+            Assert.AreEqual(1, before.Laps.Count, "走りきった周だけ（やり直した途中の 2 周目は入れない）");
+            Assert.AreEqual(1, before.Chosen.lapNumber);
+            Assert.AreEqual(r.time, before.Chosen.lapTime, 0.001f, "振り返るのは走りきった周");
+            Assert.IsNull(session.Review, "次の走りの振り返りは、スタートラインを越えてから作る");
+            Assert.AreSame(before.Chosen, CornerReview.PreviousFor(before.carId, before.eventId), "次の走りと比べられるように覚えている");
+            Debug.Log("[SCENARIO] やり直す前の走りの振り返り\n" + string.Join("\n", before.FactLines()) + "\n" + string.Join("\n", before.Advice()));
+
+            RectTransform PanelNamed(Canvas c, string name)
+            {
+                foreach (RectTransform rt in c.GetComponentsInChildren<RectTransform>()) // 隠れている欄は含まない
+                    if (rt.name == name) return rt;
+                return null;
+            }
+            var hud = Object.FindAnyObjectByType<TelemetryHUD>();
+            if (hud != null && hud.Canvas != null)
+            {
+                hud.Refresh();
+                Canvas canvas = hud.Canvas;
+                canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                canvas.worldCamera = Camera.main;
+                canvas.planeDistance = 0.5f;
+                Canvas.ForceUpdateCanvases();
+                SkidPadSceneTestsCapture.Save(Camera.main, "Logs/review_after_restart.png", 1280, 720);
+                RectTransform panel = PanelNamed(canvas, "Review");
+                Assert.IsNotNull(panel, "スタート前に、振り返りの欄が出ている");
+                Assert.IsNull(PanelNamed(canvas, "Result"), "結果の欄は出さない（走りきっていないので、記録と賞金は無い）");
+                float top = -panel.anchoredPosition.y, bottom = top + panel.sizeDelta.y;
+                Debug.Log($"[SCENARIO] やり直す前の走りの振り返りの欄: 上端 {top:0}・下端 {bottom:0}（画面の下端 720）");
+                Assert.Greater(top, 324f, "振り返りの欄は、左上の速度の欄（下端 324）より下");
+                Assert.Less(bottom, 712f, "振り返りの欄が、画面の下からはみ出さない");
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            }
+
+            // 走り出してスタートラインを越えると消える
+            for (float t = 0f; t < 10f && session.Timer.Phase == TimingPhase.WaitingForStart; t += Dt)
+            {
+                car.command = new DriverCommand { throttle = 1f };
+                car.Step(Dt);
+                Physics.Simulate(Dt);
+                session.Tick(Dt);
+            }
+            Assert.AreEqual(TimingPhase.Running, session.Timer.Phase, "スタートラインを越えた");
+            Assert.IsNull(session.RestartReview, "次の走りが始まると、やり直す前の走りの振り返りは消える");
+            if (hud != null && hud.Canvas != null)
+            {
+                hud.Refresh();
+                Assert.IsNull(PanelNamed(hud.Canvas, "Review"), "走っている間は、振り返りの欄を出さない");
+            }
+
+            // 1 周も走りきらずにやり直したときは、何も出さない
+            session.Restart();
+            Assert.IsNull(session.RestartReview, "走りきった周が無ければ、振り返りは出さない");
+            yield return Unload();
+        }
+
         /// <summary>
         /// 直すところが 3 つ出る振り返り（画面の大きさを確かめる用）。本当のコーナーの区切りを使い、
         /// 前の走り（問題なし）と比べて、3 つのコーナーで「ギアが高い・深い角度・はみ出し」をすべて出す。
