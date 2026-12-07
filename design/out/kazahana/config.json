@@ -1,7 +1,7 @@
 {
   "_comment": "H1（80 年代の軽い FR。名前はまだ無い）の四面図 design/H1.jpeg の、どこに何が描いてあるか（画像の画素）。Claude が grid.py で拡大した画像と、画素を数えるスクリプトで決めた値（2026-12-07）",
   "image": "../../H1.jpeg",
-  "car": "H1",
+  "car": "Kazahana 160",
   "physics": {
     "wheelbase": 2.4,
     "trackFront": 1.49,

@@ -1,7 +1,7 @@
 {
   "_comment": "H2（90 年代の重めの FR。名前はまだ無い）の四面図 design/H2.jpeg の、どこに何が描いてあるか（画像の画素）。Claude が grid.py で拡大した画像と、画素を数えるスクリプトで決めた値（2026-12-07）",
   "image": "../../H2.jpeg",
-  "car": "H2",
+  "car": "Murakumo 250",
   "physics": {
     "wheelbase": 2.5,
     "trackFront": 1.5,

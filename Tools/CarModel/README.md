@@ -1,7 +1,7 @@
 # 三面図から車の 3D モデルを作る道具（2026-12-06〜）
 
 ユーザーが描いた車の三面図（横・前・後ろ・上から見た図）から、Claude が Blender で 3D モデルを作るためのスクリプトです。
-図と、図から作ったもの（数字・画像・`.blend`）は `design/` に置きます。1 台目（Kaze 200T）は `design/out/` の直下、2 台目からは `design/out/<車>/`（`oboro`・`ikazuchi`・`tsumuji`・`hibari`・`kogarashi`。ユーザーの四面図 `design/H1〜H4.jpeg`（2026-12-07）は `h1`〜`h4`。名前が決まるまでの仮の名前）。図・設定（`config.json`。1 台目は `car1_config.json`）・形の数字（`profiles.json`）は git に入れ（ユーザー: 「入れた方がいいなら入れてください」、2026-12-06）、確かめる画像・`.blend` は入れません（`design/.gitignore`）。`profiles.json` が入っているので、OpenCV が無くても Blender だけで車を作り直せます。
+図と、図から作ったもの（数字・画像・`.blend`）は `design/` に置きます。1 台目（Kaze 200T）は `design/out/` の直下、2 台目からは `design/out/<車>/`（`oboro`・`ikazuchi`・`tsumuji`・`hibari`・`kogarashi`。ユーザーの四面図 `design/H1〜H4.jpeg`（2026-12-07）は `kazahana`（H1）・`murakumo`（H2）・`nowaki`（H3）・`kazakiri`（H4））。図・設定（`config.json`。1 台目は `car1_config.json`）・形の数字（`profiles.json`）は git に入れ（ユーザー: 「入れた方がいいなら入れてください」、2026-12-06）、確かめる画像・`.blend` は入れません（`design/.gitignore`）。`profiles.json` が入っているので、OpenCV が無くても Blender だけで車を作り直せます。
 ゲームに入れる FBX（`Assets/Mocer/Resources/Cars/<車>.fbx`）だけは、公開のリポジトリに入れます（ユーザー: 「公開していいです」、2026-12-06）。
 
 ## 使うもの
