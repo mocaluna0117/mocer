@@ -677,6 +677,72 @@ namespace Mocer.Tests
         }
 
         /// <summary>
+        /// コーナーごとの振り返りの「こつ」（入口で Q を押して 1 段落としておく）が、AT で本当に働くかを確かめる（2026-12-07）。
+        /// ユーザーの Kazakiri 16M のドリフトの周（第 2・3 コーナー）と同じ入り方: 4 速・137km/h から ↓（ブレーキ）、
+        /// 126km/h で ↑ も押す（両押し）、120km/h でサイドブレーキを 0.15 秒、そのあと ↑ 押しっぱなしで角度を見て ←→ を押し分ける（25〜38°）。
+        /// Q を押さない（いまの周）・ブレーキ中 125km/h で押す・早すぎる 135km/h で押す、を比べる。
+        /// </summary>
+        [Test]
+        public void AT_入口でQを押して1段落とすと_ドリフト中もそのギアのまま走れる()
+        {
+            var sb = new StringBuilder();
+            var results = new System.Collections.Generic.Dictionary<string, (float meters, float time3rd, bool spun, string gears)>();
+            foreach ((string name, float qAt) in new[] { ("Q を押さない", -1f), ("ブレーキ中 125km/h で Q", 125f), ("早すぎる 135km/h で Q", 135f) })
+            {
+                TearDown(); SetUp();
+                Object.DestroyImmediate(car.gameObject);
+                Object.DestroyImmediate(spec);
+                spec = CarSpecFactory.CreateMRLightCoupe();
+                car = CarFactory.Create(spec, withVisuals: false);
+                car.externalStepping = true;
+                car.simulateTires = false;
+                car.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                Physics.SyncTransforms();
+
+                ControlProfile profile = ControlProfile.Keyboard();
+                profile.driftStart = false; // ユーザーの記録はドリフト補助 切
+                int phase = 0;
+                float hbAt = 0f, time3rd = 0f, minRpm = 99999f, maxRpm = 0f;
+                bool pressed = false;
+                string gears = "";
+                Vector3 start = Vector3.zero;
+                float meters = 0f;
+                DriftResult r = Drive(profile, 137f, 4, 6.5f, (t, seen) =>
+                {
+                    float kmh = car.Body.linearVelocity.magnitude * 3.6f;
+                    string g = car.Powertrain.IsShifting ? "-" : car.Powertrain.Gear.ToString();
+                    if (g != "-" && !gears.EndsWith(g)) gears += (gears.Length > 0 ? "→" : "") + g;
+                    if (qAt > 0f && !pressed && kmh <= qAt && phase <= 1) { car.ShiftDown(); pressed = true; }
+                    if (phase == 0 && kmh <= 126f) phase = 1;                 // ↑ も押す（両押し）
+                    if (phase == 1 && kmh <= 120f) { phase = 2; hbAt = t; }   // サイドブレーキ
+                    if (phase == 2 && t - hbAt >= 0.15f) { phase = 3; start = car.Body.position; hbAt = t; }
+                    if (phase == 0) return new RawInput { brake = 1f };
+                    if (phase == 1) return new RawInput { brake = 1f, throttle = 1f };
+                    if (phase == 2) return new RawInput { steer = 1f, throttle = 1f, handbrake = 1f };
+                    // ドリフト中: 角度を見て ←→ を押し分ける（↑ は押しっぱなし）
+                    float since = t - hbAt;
+                    if (since < 5f)
+                    {
+                        if (car.Powertrain.Gear == 3 && !car.Powertrain.IsShifting) time3rd += Dt;
+                        if (since > 0.5f) { minRpm = Mathf.Min(minRpm, car.Powertrain.EngineRpm); maxRpm = Mathf.Max(maxRpm, car.Powertrain.EngineRpm); }
+                        meters = Vector3.Distance(start, car.Body.position);
+                    }
+                    float steer = seen > 38f ? -1f : (seen < 25f ? 1f : 0f);
+                    return new RawInput { steer = steer, throttle = 1f };
+                });
+                results[name] = (meters, time3rd, r.spun, gears);
+                sb.Append($"\n  {name}: ギア {gears}  ドリフトの 5 秒で 3 速だった時間 {time3rd:0.0}秒  回転 {minRpm:0}〜{maxRpm:0}rpm  " +
+                          $"5 秒で進んだ直線距離 {meters:0}m  最大角 {r.maxAngle:0}° 最低 {r.minSpeed:0}km/h{(r.spun ? " スピン" : "")}");
+            }
+            Report("AT で入口の Q（Kazakiri 16M・ユーザーの入り方）:" + sb);
+            var noQ = results["Q を押さない"];
+            var q = results["ブレーキ中 125km/h で Q"];
+            Assert.Less(noQ.time3rd, 0.5f, "Q を押さないと、ドリフト中は 4 速のまま（いまの周と同じ）");
+            Assert.Greater(q.time3rd, 4f, "ブレーキ中に Q で落とすと、ドリフトの間ずっと 3 速のまま（AT が上げ直さない）");
+            Assert.IsFalse(q.spun, "落としてもスピンしない");
+        }
+
+        /// <summary>
         /// ユーザーの試走（2026-12-07）を、上達と切り分けて確かめる（数値を残すだけ。合否は付けない）。
         /// 試走はアッカーマン率 0 → 0.25 → 0.5 → 0.75 → 1 の順に走ったので、上達の分と区別できない。
         /// さらに 0 の走りだけ、後輪が 65〜75% 減っていた。そこで、同じ押し方にそろえて比べる。

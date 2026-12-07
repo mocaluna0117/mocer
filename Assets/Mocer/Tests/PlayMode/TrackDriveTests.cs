@@ -346,7 +346,7 @@ namespace Mocer.Tests
                 SkidPadSceneTestsCapture.Save(Camera.main, "Logs/corner_review.png", 1280, 720);
 
                 // 直すところが 3 つ（いちばん長い文）のとき: 欄が右下のお金の欄（上端 600）に届かない
-                session.SetReviewForTest(WorstCaseReview(review));
+                session.ShowResultForTest(result, WorstCaseReview(review));
                 GameMessages.Post("タイヤが残り 18%（グリップ -20%）。とても滑りやすいので、N で新品に交換しよう（¥15,000）", Color.white, 8f);
                 hud.Refresh();
                 Canvas.ForceUpdateCanvases();
@@ -359,6 +359,28 @@ namespace Mocer.Tests
                 Debug.Log($"[SCENARIO] 振り返りの欄（直すところ 3 つ・お知らせあり）: 上端 {top:0}・下端 {bottom:0}（画面の下端 720）");
                 Assert.Greater(top, 324f, "振り返りの欄は、左上の速度の欄（下端 324）より下");
                 Assert.Less(bottom, 712f, "振り返りの欄が、画面の下からはみ出さない");
+
+                // 記録なし（コースアウトだけ）とドリフトの結果: タイム・得点の字が、横に並べたランクの字に重ならない
+                var invalid = new RunResult { courseEvent = session.CurrentEvent, valid = false, time = 95f, rank = Rank.None, moneyAfter = result.moneyAfter };
+                invalid.laps.Add("1:35.000（無効）");
+                CourseEvent driftEvent = session.Events.Find(e => e.mode == EventMode.Drift);
+                var drift = new RunResult { courseEvent = driftEvent, valid = true, score = 123456, time = 160f, rank = Rank.A, prize = 30000, moneyAfter = result.moneyAfter };
+                foreach ((RunResult shown, string file, string expected) in new[]
+                         { (invalid, "Logs/result_invalid.png", "記録なし（コースアウト）"), (drift, "Logs/result_drift.png", "得点 123,456") })
+                {
+                    session.ShowResultForTest(shown, null);
+                    hud.Refresh();
+                    Canvas.ForceUpdateCanvases();
+                    SkidPadSceneTestsCapture.Save(Camera.main, file, 1280, 720);
+                    UnityEngine.UI.Text value = null;
+                    foreach (UnityEngine.UI.Text t in canvas.GetComponentsInChildren<UnityEngine.UI.Text>())
+                        if (t.text == expected) value = t;
+                    Assert.IsNotNull(value, $"結果に「{expected}」が出ている");
+                    Debug.Log($"[SCENARIO] 結果の字「{expected}」の幅 {value.preferredWidth:0}（欄 {value.rectTransform.sizeDelta.x:0}）");
+                    Assert.LessOrEqual(value.preferredWidth, value.rectTransform.sizeDelta.x, $"「{expected}」がランクの字に重ならない");
+                    foreach (RectTransform rt in canvas.GetComponentsInChildren<RectTransform>())
+                        Assert.AreNotEqual("Review", rt.name, "振り返りが無いときは、振り返りの欄を出さない");
+                }
                 canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             }
             yield return Unload();

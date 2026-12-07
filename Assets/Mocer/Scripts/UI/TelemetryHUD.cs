@@ -355,6 +355,8 @@ namespace Mocer.Hud
                 resultValue.text = $"得点 {r.score:N0}";
             else
                 resultValue.text = r.valid ? $"タイム {LapTimer.Format(r.time)}" : "記録なし（コースアウト）";
+            // ランクと横に並べているので、長い文（記録なし）は字を小さくして、ランクの字に重ならないようにする
+            resultValue.fontSize = r.valid || ev.mode == EventMode.Drift ? 26 : 20;
             resultRank.text = EventCatalog.RankName(r.rank);
             resultRank.color = r.rank == Rank.S ? new Color(1f, 0.85f, 0.2f) : r.rank == Rank.A ? Green : r.rank == Rank.None ? Red : Color.white;
             resultPrize.text = r.bonus > 0

@@ -328,8 +328,12 @@ namespace Mocer.Race
             }
         }
 
-        /// <summary>振り返りを差し替える（テスト用: 直すところが多いときの画面を確かめる）。</summary>
-        public void SetReviewForTest(CornerReview review) => Review = review;
+        /// <summary>結果と振り返りを差し替える（テスト用: 記録なし・ドリフト・直すところが多いときの画面を確かめる）。</summary>
+        public void ShowResultForTest(RunResult result, CornerReview review)
+        {
+            Result = result;
+            Review = review;
+        }
 
         /// <summary>振り返りに渡す、いまの車の状態。</summary>
         CornerSample BuildReviewSample()
