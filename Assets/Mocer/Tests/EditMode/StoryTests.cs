@@ -229,13 +229,44 @@ namespace Mocer.Tests
         }
 
         [Test]
+        public void 鷲尾の工場の中古部品は半値で買えて_付く_お金が足りなければ買えない()
+        {
+            PlayerProfile p = StoryLogic.NewStoryProfile(null);
+            StoryLogic.ChooseCar(p, "kazahana");
+            PartDefinition engine = PartCatalog.Find("engine1");
+            long used = StoryTuneView.UsedPrice(engine);
+            Assert.AreEqual(engine.price / 2, used, 100, "半値");
+            p.money = used - 1;
+            Assert.IsFalse(StoryTuneView.BuyUsed(p, "engine1"), "お金が足りなければ買えない");
+            Assert.AreEqual(used - 1, p.money);
+            p.money = used + 1000;
+            Assert.IsTrue(StoryTuneView.BuyUsed(p, "engine1"));
+            Assert.AreEqual(1000, p.money, "半値を払った");
+            Assert.IsTrue(GarageLogic.IsInstalled(p, "engine1"), "買ったら付く");
+            Assert.IsFalse(StoryTuneView.BuyUsed(p, "engine1"), "同じ部品は 2 回買えない");
+        }
+
+        [Test]
+        public void 話の上で負ける勝負に勝ったら_次の会話は勝ったときの場面()
+        {
+            StoryStep talk = StoryStep.Talk("負けた", "勝った");
+            Assert.AreEqual("負けた", talk.SectionFor(false));
+            Assert.AreEqual("勝った", talk.SectionFor(true));
+            Assert.AreEqual("ふつう", StoryStep.Talk("ふつう").SectionFor(true), "勝ったときの場面が無ければ、いつもの場面");
+        }
+
+        [Test]
         public void 一章で使う場面が台詞のファイルにすべてある()
         {
             StoryScript s = StoryScript.Load(StoryChapters.Chapter1Script);
             int battles = 0;
             foreach (StoryStep step in StoryChapters.Chapter1)
             {
-                if (step.kind == StepKind.Talk) Assert.IsNotNull(s.Get(step.section), $"会話の場面「{step.section}」がある");
+                if (step.kind == StepKind.Talk)
+                {
+                    Assert.IsNotNull(s.Get(step.section), $"会話の場面「{step.section}」がある");
+                    if (step.sectionIfWon != null) Assert.IsNotNull(s.Get(step.sectionIfWon), $"勝ったときの会話の場面「{step.sectionIfWon}」がある");
+                }
                 if (step.kind != StepKind.Battle) continue;
                 battles++;
                 foreach (string end in new[] { "_はじめ", "_勝ち", "_負け" })
@@ -243,10 +274,28 @@ namespace Mocer.Tests
                 Assert.IsNotNull(CarCatalog.Find(step.battle.carId), $"{step.battle.opponent} の車がある");
                 Assert.AreEqual("TougeBattle", step.Scene);
             }
-            Assert.AreEqual(5, battles, "御堂 2 回・戸川・大門・仁科");
+            Assert.AreEqual(6, battles, "御堂 2 回・戸川・大門 2 回・仁科");
             Assert.IsFalse(StoryChapters.Mido1.mustWin, "御堂は話の上で負ける勝負（勝っても負けても進む）");
             Assert.IsFalse(StoryChapters.Mido2.mustWin);
-            Assert.IsTrue(StoryChapters.Togawa.mustWin && StoryChapters.Daimon.mustWin && StoryChapters.Nishina.mustWin);
+            Assert.IsFalse(StoryChapters.Daimon1.mustWin, "大門の 1 回目は、力の差で負ける勝負");
+            Assert.IsTrue(StoryChapters.Togawa.mustWin && StoryChapters.Daimon2.mustWin && StoryChapters.Nishina.mustWin);
+            Assert.AreEqual(StoryChapters.Daimon1.grip, StoryChapters.Daimon2.grip, "大門の 2 回目は 1 回目と同じ速さ（相手を遅くして勝たせない）");
+            Assert.AreEqual(StoryChapters.Daimon1.brakeG, StoryChapters.Daimon2.brakeG);
+            Assert.AreEqual(StoryChapters.Daimon1.carId, StoryChapters.Daimon2.carId);
+            // 話の上で負ける勝負のあとの会話は、勝ったときの場面に分かれる
+            int daimon1 = System.Array.FindIndex(StoryChapters.Chapter1, x => x.battle == StoryChapters.Daimon1);
+            Assert.IsNotNull(StoryChapters.Chapter1[daimon1 + 1].sectionIfWon, "大門 1 回目のあとは、勝ったときの会話がある");
+            Assert.AreEqual(StepKind.Tune, StoryChapters.Chapter1[daimon1 + 2].kind, "大門 1 回目のあとに、車を仕上げる");
+            foreach (string id in StoryChapters.TuneParts)
+            {
+                Assert.IsNotNull(PartCatalog.Find(id), $"部品 {id} がある");
+                Assert.IsNotNull(s.Get("部品_" + id), $"部品の鷲尾のひとこと「部品_{id}」がある");
+            }
+            // 線（走行ライン）の話は人物に言わせず、ガイドで出す（2026-12-08、ユーザーの指示）
+            foreach (StorySection sec in s.Sections.Values)
+                foreach (StoryLine l in sec.lines)
+                    StringAssert.DoesNotMatch("(?<!直)線", l.text, $"「{sec.name}」: 走行ラインの話を人物の台詞で言わない（「直線」はよい）");
+            StringAssert.Contains("走行ライン", s.Get("7_工場_タイヤ").guide, "線の話はガイドで出す");
             Assert.Greater(StoryChapters.Mido2.playerWear, 0.5f, "2 回目の御堂は、減ったタイヤで走る");
             Assert.IsTrue(StoryChapters.Nishina.rain, "仁科は雨の峠");
             Assert.AreEqual("1 章「走り屋」", StoryChapters.ChapterTitle(1));

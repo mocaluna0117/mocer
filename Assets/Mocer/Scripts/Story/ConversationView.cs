@@ -21,7 +21,13 @@ namespace Mocer.Story
         float sinceStart;
         float fastTimer;
 
-        Text nameText, bodyText, placeText, nextMark, titleText;
+        Text nameText, bodyText, placeText, nextMark, titleText, guideText;
+
+        /// <summary>画面の説明（ガイド）の色（人物の台詞の色と見分けやすい青。StoryDrive と同じ）。</summary>
+        static readonly Color GuideColor = new Color(0.45f, 0.75f, 1f);
+
+        /// <summary>いま出している画面の説明（@説明。無ければ空）。テスト用。</summary>
+        public string GuideText => guideText != null ? guideText.text : "";
         Image left, right;    // 人物の絵（左 = 透、右 = ほかの人）
         RectTransform titleCard;
         float titleLeft;      // 章の名前を出しておく残りの秒数
@@ -68,6 +74,23 @@ namespace Mocer.Story
             placeText.color = StoryStyle.TextColor;
             placeText.text = section.place;
             bar.gameObject.SetActive(!string.IsNullOrEmpty(section.place));
+
+            // 画面の説明（@説明。ガイド）: 走行ラインの色など、人物が言うと不自然なことを、上に青い縁の欄で出す（2026-12-08）
+            if (!string.IsNullOrEmpty(section.guide))
+            {
+                RectTransform guide = MenuKit.Place(new GameObject("Guide", typeof(RectTransform)), root, 240, 84, 800, 96);
+                guide.gameObject.AddComponent<Image>().color = new Color(0.03f, 0.06f, 0.10f, 0.9f);
+                RectTransform edge = MenuKit.Place(new GameObject("Edge", typeof(RectTransform)), guide, 0, 0, 4, 96);
+                edge.gameObject.AddComponent<Image>().color = GuideColor;
+                Text title = MenuKit.Label(guide, 20, 8, 300, 22, 14, FontStyle.Bold);
+                title.text = "ガイド";
+                title.color = GuideColor;
+                guideText = MenuKit.Label(guide, 20, 32, 764, 60, 16);
+                guideText.color = StoryStyle.TextColor;
+                guideText.alignment = TextAnchor.UpperLeft;
+                guideText.horizontalOverflow = HorizontalWrapMode.Wrap;
+                guideText.text = section.guide;
+            }
 
             // 会話の箱（下）。上のふちに橙の細い線
             RectTransform box = MenuKit.Place(new GameObject("Box", typeof(RectTransform)), root, 90, 520, 1100, 172);

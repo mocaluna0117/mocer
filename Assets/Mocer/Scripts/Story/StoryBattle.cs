@@ -160,6 +160,9 @@ namespace Mocer.Story
             {
                 shownOutcome = battle.Outcome.Value;
                 bool won = shownOutcome == BattleOutcome.Win;
+                // 次の会話を分けるために覚えておく（話の上で負ける勝負に勝ったとき）
+                Mocer.Save.GameProfile.Current.story.lastWon = won;
+                Mocer.Save.GameProfile.Save();
                 Say(spec.lines + (won ? "_勝ち" : "_負け"));
                 Leaving = won || !spec.mustWin;
                 if (hud != null)

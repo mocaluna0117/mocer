@@ -105,6 +105,42 @@ namespace Mocer.Tests
             Assert.Greater(StoryChapters.Mido2.grip, StoryChapters.Mido1.grip, "2 回目の御堂は 1 回目より上の腕");
         }
 
+        [UnityTest]
+        public IEnumerator 工場で中古の部品を選ぶ画面_ガイドの出る会話_を撮る()
+        {
+            var camGo = new GameObject("TestCamera");
+            Camera cam = camGo.AddComponent<Camera>();
+            camGo.tag = "MainCamera";
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = Color.black;
+            PlayerProfile p = GameProfile.Current;
+            p.currentCar = "";
+            StoryLogic.ChooseCar(p, "kazahana");
+            p.money = 36000;
+            StoryScript script = StoryScript.Load(StoryChapters.Chapter1Script);
+            StoryTuneView tune = StoryTuneView.Show(script);
+            yield return null;
+            Capture(tune.GetComponentInChildren<Canvas>(), "Logs/story_tune.png");
+            Object.Destroy(tune.gameObject);
+
+            ConversationView talk = ConversationView.Show(script.Get("7_工場_タイヤ"));
+            yield return null;
+            StringAssert.Contains("走行ライン", talk.GuideText, "会話の画面にもガイドが出る");
+            for (int i = 0; i < 40; i++) yield return null;
+            Capture(talk.GetComponentInChildren<Canvas>(), "Logs/story_guide_talk.png");
+            Object.Destroy(talk.gameObject);
+            Object.Destroy(camGo);
+        }
+
+        static void Capture(Canvas canvas, string path)
+        {
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.worldCamera = Camera.main;
+            canvas.planeDistance = 0.5f;
+            Canvas.ForceUpdateCanvases();
+            SkidPadSceneTestsCapture.Save(Camera.main, path, 1280, 720);
+        }
+
         // ---- 速さの釣り合い -------------------------------------------------------------
 
         /// <summary>
@@ -189,7 +225,7 @@ namespace Mocer.Tests
                 yield return Run($"{m.name}（少し慣れた人）", m.id, learned.Clone(), false, 0f);
                 yield return Run($"{m.name}（少し慣れた人・雨）", m.id, learned.Clone(), true, 0f);
             }
-            foreach (StoryBattleSpec s in new[] { StoryChapters.Mido1, StoryChapters.Togawa, StoryChapters.Daimon, StoryChapters.Nishina, StoryChapters.Mido2 })
+            foreach (StoryBattleSpec s in new[] { StoryChapters.Mido1, StoryChapters.Togawa, StoryChapters.Daimon1, StoryChapters.Nishina, StoryChapters.Mido2 })
                 yield return Run($"相手 {s.lines}（{CarCatalog.Find(s.carId).name}{(s.rain ? "・雨" : "")}）", s.carId, s.Skill(), s.rain, 0f);
             Debug.Log("[SCENARIO] 1 章の相手の速さ（霧坂を 1 台で走った秒数）:" + log);
             Assert.Greater(times[$"{StoryLogic.StarterCars()[0].name}（少し慣れた人・雨）"], times[$"{StoryLogic.StarterCars()[0].name}（少し慣れた人）"] + 3f,
@@ -207,7 +243,7 @@ namespace Mocer.Tests
             Assert.Less(T(StoryChapters.Mido1), bestGood - 3f, "御堂は、走り屋の腕のいちばん速い車より 3 秒以上速い（話の上で負ける勝負）");
             Assert.Less(T(StoryChapters.Mido2), T(StoryChapters.Mido1) + 0.01f, "2 回目の御堂は 1 回目と同じかそれより速い");
             Assert.Greater(T(StoryChapters.Togawa), worstLearned + 2f, "戸川には、少し慣れた人ならどの車でも勝てる");
-            Assert.Greater(T(StoryChapters.Daimon), worstLearned + 1f, "大門には、少し慣れた人ならどの車でも勝てる");
+            Assert.Greater(T(StoryChapters.Daimon1), worstLearned + 1f, "大門には、少し慣れた人ならどの車でも勝てる");
             Assert.Greater(T(StoryChapters.Nishina), worstLearnedRain + 1f, "仁科（雨）には、少し慣れた人ならどの車でも勝てる");
         }
     }

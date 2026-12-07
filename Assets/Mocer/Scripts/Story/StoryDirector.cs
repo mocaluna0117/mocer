@@ -35,6 +35,7 @@ namespace Mocer.Story
         public StoryStep CurrentStep { get; private set; }
         public ConversationView Conversation { get; private set; }
         public CarChoiceView Choice { get; private set; }
+        public StoryTuneView Tune { get; private set; }
         public StoryDrive Drive { get; private set; }
         public StoryBattle Battle { get; private set; }
 
@@ -102,7 +103,8 @@ namespace Mocer.Story
                 string title = s.step == 0 ? StoryChapters.ChapterTitle(s.chapter) : null;
                 switch (CurrentStep.kind)
                 {
-                    case StepKind.Talk: yield return RunTalk(CurrentStep.section, title); break;
+                    case StepKind.Talk: yield return RunTalk(CurrentStep.SectionFor(s.lastWon), title); break;
+                    case StepKind.Tune: yield return RunTune(); break;
                     case StepKind.Drive:
                     case StepKind.Battle: yield return RunDrive(CurrentStep); break;
                     case StepKind.ChooseCar: yield return RunChooseCar(); break;
@@ -127,6 +129,23 @@ namespace Mocer.Story
             }
             if (Conversation != null) Destroy(Conversation.gameObject);
             Conversation = null;
+        }
+
+        // ---- 車を仕上げる（鷲尾の工場の中古部品） -------------------------------
+
+        IEnumerator RunTune()
+        {
+            yield return EnsureStage();
+            Tune = StoryTuneView.Show(Script);
+            while (!Tune.Done && !aborted)
+            {
+                if (AutoSkipTalk) break; // テスト: 何も買わずに進む
+                yield return null;
+            }
+            if (aborted) yield break;
+            GameProfile.Save();
+            Destroy(Tune.gameObject);
+            Tune = null;
         }
 
         // ---- 車選び ----------------------------------------------------------

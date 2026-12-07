@@ -61,6 +61,9 @@ namespace Mocer.Save
         [Tooltip("鷲尾に借りているお金（円）。序章で車を選んだときの値段")]
         public long debt;
 
+        [Tooltip("ストーリーで、いちばん最近の峠バトルに勝ったか（話の上で負ける勝負に勝ったとき、次の会話を分けるのに使う）")]
+        public bool lastWon;
+
         [Tooltip("ストーリーを最後（終章）まで終えたか。終えると、御堂の車（Yogiri 280R）がガレージで買えるようになる。" +
                  "終章ができたら、そこで true にする（いまは序章だけなので、まだ true にならない。2026-12-07）")]
         public bool cleared;
