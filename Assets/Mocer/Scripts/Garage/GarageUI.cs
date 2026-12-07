@@ -36,6 +36,7 @@ namespace Mocer.Garage
         readonly List<(Button button, Tab tab, PartCategory category)> tabButtons = new List<(Button, Tab, PartCategory)>();
         Tab tab = Tab.Parts;
         PartCategory category = PartCategory.Engine;
+        string carGrade; // クルマの画面で見ている区分（「はじめ」「中」）。null なら、いま乗っている車の区分
 
         /// <summary>画面のCanvas（テストで撮影するときに使う）。</summary>
         public Canvas Canvas => canvas;
@@ -381,14 +382,27 @@ namespace Mocer.Garage
             float y = 8f;
             Label(content, 12, y, 400, 26, 18, FontStyle.Bold).text = "クルマ（買う・乗り換える）";
             y += 32f;
+
+            // 区分ごとに分けて見せる（車が 10 台になり、1 画面に入らなくなったので。2026-12-07）。
+            // 最初は、いま乗っている車の区分
+            if (carGrade == null) carGrade = CarCatalog.Find(profile.currentCar).grade;
+            for (int i = 0; i < CarCatalog.Grades.Length; i++)
+            {
+                string grade = CarCatalog.Grades[i];
+                Button b = ButtonAt(content, 12 + i * 96, y, 90, 30, grade, () => { carGrade = grade; Refresh(); });
+                if (grade == carGrade) b.GetComponent<Image>().color = SelectedColor;
+            }
+            y += 38f;
+
             foreach (CarModel model in CarCatalog.Models)
             {
-                RectTransform row = Row(content, y, 92);
+                if (model.grade != carGrade) continue;
+                RectTransform row = Row(content, y, 86);
                 bool owned = GarageLogic.OwnsCar(profile, model.id);
                 bool current = profile.currentCar == model.id;
                 Label(row, 10, 4, 290, 22, 15, FontStyle.Bold).text = model.name;
                 Label(row, 10, 26, 290, 20, 13).text = $"{CarStatsText(model)}   {(owned ? "持っている" : model.price == 0 ? "" : $"¥{model.price:N0}")}";
-                Text desc = Label(row, 10, 48, 396, 40, 12);
+                Text desc = Label(row, 10, 48, 396, 36, 12);
                 desc.horizontalOverflow = HorizontalWrapMode.Wrap;
                 desc.text = model.description;
                 desc.color = Grey;
@@ -404,7 +418,7 @@ namespace Mocer.Garage
                     Button b = ButtonAt(row, 300, 8, 106, 34, "買う", () => garage.BuyCar(model.id));
                     if (profile.money < model.price) b.GetComponent<Image>().color = new Color(0.3f, 0.2f, 0.2f);
                 }
-                y += 98f;
+                y += 92f;
             }
         }
 

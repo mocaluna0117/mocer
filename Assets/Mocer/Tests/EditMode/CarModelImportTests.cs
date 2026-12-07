@@ -201,7 +201,7 @@ namespace Mocer.Tests
                 Object.DestroyImmediate(spec);
             }
             Debug.Log(log.ToString());
-            Assert.GreaterOrEqual(count, 6, "6 台とも 3D モデル（Kaze 200T・Tsumuji 16V・Kogarashi S・Hibari MR・Ikazuchi 4WD・Oboro GT）");
+            Assert.GreaterOrEqual(count, 10, "10 台とも 3D モデル（Kaze 200T・Tsumuji 16V・Kogarashi S・Hibari MR・Ikazuchi 4WD・Oboro GT と、「はじめ」の Kazahana 160・Murakumo 250・Nowaki AWD・Kazakiri 16M）");
         }
     }
 }

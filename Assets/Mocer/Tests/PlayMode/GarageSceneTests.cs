@@ -95,6 +95,22 @@ namespace Mocer.Tests
             FindButton("クルマ").onClick.Invoke();
             yield return null;
             Capture(ui, "Logs/garage_cars.png");
+            // 一覧は区分ごと（2026-12-07）。最初は、いま乗っている Kaze 200T の区分「中」なので、「はじめ」の車は出ていない
+            Assert.IsNull(FindButton("買う", "Kogarashi S"), "最初は「中」の区分を見せる");
+            FindButton(CarCatalog.GradeStarter).onClick.Invoke();
+            yield return null;
+            Capture(ui, "Logs/garage_cars_starter.png");
+            // 「はじめ」の 6 台が、どれも画面の中身の欄に収まる（下にはみ出さない）
+            int starterRows = 0;
+            foreach (CarModel m in CarCatalog.Models)
+            {
+                if (m.grade != CarCatalog.GradeStarter) continue;
+                Button buyButton = FindButton("買う", m.name);
+                Assert.IsNotNull(buyButton, $"{m.name} の「買う」ボタンが「はじめ」の区分にある");
+                Assert.LessOrEqual(-((RectTransform)buyButton.transform.parent).anchoredPosition.y + 86f, 640f, $"{m.name} の行が中身の欄に収まる");
+                starterRows++;
+            }
+            Assert.AreEqual(6, starterRows, "「はじめ」は 6 台（Tsumuji 16V・Kogarashi S と、四面図 H1〜H4 の 4 台）");
             long beforeCar = GameProfile.Current.money;
             Button buyCar = FindButton("買う", "Kogarashi S");
             Assert.IsNotNull(buyCar, "Kogarashi S の「買う」ボタンがある");
@@ -113,6 +129,8 @@ namespace Mocer.Tests
             Capture(ui, "Logs/garage_looks.png");
             // 元の車へ戻す（このあとの確認のため）
             FindButton("クルマ").onClick.Invoke();
+            yield return null;
+            FindButton(CarCatalog.GradeMiddle).onClick.Invoke(); // Kaze 200T は「中」の区分（さっきは「はじめ」を見ていた）
             yield return null;
             FindButton("乗る", "Kaze 200T").onClick.Invoke();
             yield return null;

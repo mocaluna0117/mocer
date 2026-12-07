@@ -207,7 +207,7 @@ namespace Mocer.Tests
         }
 
         /// <summary>
-        /// Kaze 200T のほかの、3D モデルのある車（五車種のシートから作った車。2026-12-06）を、ガレージで買ってフルエアロにし、
+        /// Kaze 200T のほかの、3D モデルのある車（五車種のシートから作った車。2026-12-06。四面図 H1〜H4 の 4 台。2026-12-07）を、ガレージで買ってフルエアロにし、
         /// 峠で撮る（Logs/carmodel_<車の id>_*.png）。Blender の画像ではなく、Unity で材料を付け直した見た目を確かめるため。
         /// どの車も、3D モデルで作られ、材料が URP、当たり判定の箱はボディの大きさ、GT ウイングとヘッドライトの光がある。
         /// </summary>
@@ -286,7 +286,7 @@ namespace Mocer.Tests
                 shotCars++;
             }
             Debug.Log($"[CARMODEL] ほかの車を {shotCars} 台撮った");
-            Assert.GreaterOrEqual(shotCars, 5, "五車種のシートから作った車（Tsumuji・Kogarashi・Hibari・Ikazuchi・Oboro）は 3D モデル");
+            Assert.GreaterOrEqual(shotCars, 9, "五車種のシートから作った車（Tsumuji・Kogarashi・Hibari・Ikazuchi・Oboro）と、四面図 H1〜H4 の 4 台（Kazahana・Murakumo・Nowaki・Kazakiri）は 3D モデル");
         }
     }
 }

@@ -318,6 +318,163 @@ namespace Mocer.Vehicle
             return spec;
         }
 
+        // ---- 「はじめ」の 4 台（2026-12-07。ユーザーの四面図 H1〜H4 から） ------------------------
+        // 序章の終わりに選ぶ安い車（docs/car-lineup.md の枠 H1〜H4）。馬力・重さ・駆動・持ち味は、その枠の値。
+        // ホイールベース・トレッド・タイヤの大きさ・車体の大きさは、3D モデル（design/out/<車>/config.json の physics）と同じ値にする
+        // （ずれると、EditMode のテスト「すべての車の3Dモデル_…」で、タイヤの穴の位置が合わずに落ちる）。
+
+        /// <summary>
+        /// FRの軽いクーペ「Kazahana 160」（枠 H1。80 年代）。1.6L 高回転・約130馬力・950kg。
+        /// 軽くて素直。力は小さいが、滑り出しが分かりやすく、ドリフトの基本を覚えやすい。
+        /// </summary>
+        public static CarSpec CreateFRLightCoupe()
+        {
+            var spec = ScriptableObject.CreateInstance<CarSpec>();
+            spec.name = "Kazahana160";
+            spec.displayName = "Kazahana 160";
+            var size = new Vector3(1.755f, 1.32f, 4.28f); // 3D モデルのボディの大きさ（幅・高さ・長さ）
+            spec.body = new BodySpec { mass = 950f, wheelbase = 2.40f, frontWeightRatio = 0.53f, comHeight = 0.47f,
+                                       inertia = InertiaFor(950f, size), size = size, groundClearance = 0.14f, style = BodyStyle.Coupe,
+                                       visualModel = "Kazahana160" }; // ユーザーの四面図 H1 から Claude が Blender で作った 3D モデル（2026-12-07）
+            spec.front = Axle(1.49f, 28000f, 2100f, 3700f, 10000f, 0.30f, 0.205f, 0.9f, -1.5f,
+                              new TireParams { peakFrictionLat = 1.05f, peakFrictionLong = 1.07f });
+            // 後ろのスタビは弱め（後輪が踏ん張りすぎず、アクセルで素直に滑り出す）
+            spec.rear = Axle(1.49f, 24000f, 1900f, 3300f, 4500f, 0.30f, 0.205f, 0.95f, -1.0f,
+                             new TireParams { peakFrictionLat = 1.00f, peakFrictionLong = 1.04f, slideGripRatio = 0.87f });
+            // 1.6L・4 気筒の高回転型（最大トルク約150N·m/5000rpm、最高出力約132馬力/6600〜7200rpm）
+            spec.engine = new EngineSpec
+            {
+                torqueCurve = LinearCurve(500f, 60f, 1000f, 80f, 2000f, 105f, 3000f, 125f, 4000f, 140f, 5000f, 150f,
+                                          5800f, 148f, 6600f, 140f, 7200f, 128f, 7600f, 112f, 8000f, 90f),
+                idleRpm = 850f, redlineRpm = 7600f, inertia = 0.12f, frictionBase = 11f, frictionPerKrpm = 7f, turbo = false, boostGain = 0f
+            };
+            spec.gearbox = new GearboxSpec { ratios = new[] { 3.587f, 2.022f, 1.384f, 1.000f, 0.861f }, reverseRatio = 3.484f, finalDrive = 4.30f,
+                                             shiftTime = 0.2f, clutchMaxTorque = 260f, launchRpmStart = 1200f, launchRpmFull = 4000f,
+                                             upshiftRpm = 7300f, downshiftRpm = 2800f };
+            spec.differential = new DifferentialSpec { type = DifferentialType.LimitedSlip, preloadTorque = 50f, lockPower = 0.45f, lockCoast = 0.3f };
+            // 軽い車なので、サイドブレーキは控えめ（Kogarashi S と同じ考え方）
+            spec.brakes = new BrakeSpec { maxTorque = 4000f, frontBias = 0.62f, handbrakeTorque = 1500f };
+            spec.steering = new SteeringSpec { maxAngleDeg = 42f };
+            // 80 年代の角ばった形で、ダウンフォースはほとんど無い
+            spec.aero = new AeroSpec { dragArea = 0.60f, downforceFront = 0.03f, downforceRear = 0.04f };
+            return spec;
+        }
+
+        /// <summary>
+        /// FRのクーペ「Murakumo 250」（枠 H2。90 年代）。2.5L 直列6気筒・ターボなし・約180馬力・1250kg。
+        /// 重めで安定していて、滑り出しがゆっくり（急には回らない）。
+        /// </summary>
+        public static CarSpec CreateFRSixCoupe()
+        {
+            var spec = ScriptableObject.CreateInstance<CarSpec>();
+            spec.name = "Murakumo250";
+            spec.displayName = "Murakumo 250";
+            var size = new Vector3(1.785f, 1.385f, 4.46f); // 3D モデルのボディの大きさ（幅・高さ・長さ）
+            // 回りにくさを少し大きく（重くて長い車。向きがゆっくり変わる）。
+            // style = GT は、エンジンの音を 6 気筒にするため（CarAudio は GT の形を 6 気筒の音にしている）
+            spec.body = new BodySpec { mass = 1250f, wheelbase = 2.50f, frontWeightRatio = 0.55f, comHeight = 0.49f,
+                                       inertia = InertiaFor(1250f, size, 1.05f), size = size, groundClearance = 0.14f, style = BodyStyle.GT,
+                                       visualModel = "Murakumo250" }; // ユーザーの四面図 H2 から Claude が Blender で作った 3D モデル（2026-12-07）
+            spec.front = Axle(1.50f, 36000f, 2500f, 4400f, 14000f, 0.32f, 0.225f, 1.15f, -1.5f,
+                              new TireParams { peakFrictionLat = 1.06f, peakFrictionLong = 1.08f });
+            // 後輪は、滑ってからも力が残る（slideGripRatio が大きい）ので、滑り出しがゆっくりで、急に抜けない
+            spec.rear = Axle(1.50f, 30000f, 2200f, 3900f, 6500f, 0.32f, 0.225f, 1.2f, -1.0f,
+                             new TireParams { peakFrictionLat = 1.01f, peakFrictionLong = 1.05f, slideGripRatio = 0.88f });
+            // 2.5L・直列6気筒（最大トルク約232N·m/4800rpm、最高出力約181馬力/6200rpm）。低い回転から力がある
+            spec.engine = new EngineSpec
+            {
+                torqueCurve = LinearCurve(500f, 110f, 1000f, 150f, 2000f, 190f, 3000f, 210f, 4000f, 225f, 4800f, 232f,
+                                          5600f, 222f, 6200f, 205f, 6800f, 180f, 7200f, 155f),
+                idleRpm = 800f, redlineRpm = 7000f, inertia = 0.20f, frictionBase = 15f, frictionPerKrpm = 9f, turbo = false, boostGain = 0f
+            };
+            spec.gearbox = new GearboxSpec { ratios = new[] { 3.57f, 2.06f, 1.39f, 1.000f, 0.84f }, reverseRatio = 3.54f, finalDrive = 3.92f,
+                                             shiftTime = 0.22f, clutchMaxTorque = 400f, launchRpmStart = 1200f, launchRpmFull = 3800f,
+                                             upshiftRpm = 6700f, downshiftRpm = 2600f };
+            spec.differential = new DifferentialSpec { type = DifferentialType.LimitedSlip, preloadTorque = 70f, lockPower = 0.45f, lockCoast = 0.25f };
+            spec.brakes = new BrakeSpec { maxTorque = 5400f, frontBias = 0.64f, handbrakeTorque = 2400f };
+            spec.steering = new SteeringSpec { maxAngleDeg = 40f };
+            spec.aero = new AeroSpec { dragArea = 0.62f, downforceFront = 0.04f, downforceRear = 0.06f };
+            return spec;
+        }
+
+        /// <summary>
+        /// 4WDのクーペ「Nowaki AWD」（枠 H3。90 年代）。1.8L ターボ・約160馬力・1150kg。
+        /// 雨と立ち上がりに強い。前に 4 割の力を配るので、ドリフトは続けにくい（Ikazuchi 4WD は 3.5 割）。
+        /// </summary>
+        public static CarSpec CreateAWDCoupe()
+        {
+            var spec = ScriptableObject.CreateInstance<CarSpec>();
+            spec.name = "NowakiAWD";
+            spec.displayName = "Nowaki AWD";
+            var size = new Vector3(1.775f, 1.33f, 4.28f); // 3D モデルのボディの大きさ（幅・高さ・長さ）
+            spec.body = new BodySpec { mass = 1150f, wheelbase = 2.50f, frontWeightRatio = 0.60f, comHeight = 0.49f,
+                                       inertia = InertiaFor(1150f, size), size = size, groundClearance = 0.15f, style = BodyStyle.Coupe,
+                                       visualModel = "NowakiAWD" }; // ユーザーの四面図 H3 から Claude が Blender で作った 3D モデル（2026-12-07）
+            spec.front = Axle(1.50f, 36000f, 2500f, 4400f, 12000f, 0.30f, 0.215f, 1.0f, -1.5f,
+                              new TireParams { peakFrictionLat = 1.05f, peakFrictionLong = 1.08f });
+            spec.rear = Axle(1.50f, 32000f, 2300f, 4000f, 8000f, 0.30f, 0.215f, 1.0f, -1.0f,
+                             new TireParams { peakFrictionLat = 1.03f, peakFrictionLong = 1.06f, slideGripRatio = 0.85f });
+            // 1.8L・4 気筒ターボ（ブーストはひかえめ。最大トルク約212N·m/4400rpm、最高出力約161馬力/6000rpm）
+            spec.engine = new EngineSpec
+            {
+                torqueCurve = LinearCurve(500f, 85f, 1000f, 110f, 2000f, 150f, 2800f, 190f, 3600f, 208f, 4400f, 212f,
+                                          5200f, 205f, 6000f, 188f, 6600f, 165f, 7000f, 145f),
+                idleRpm = 900f, redlineRpm = 7000f, inertia = 0.16f, frictionBase = 13f, frictionPerKrpm = 8f,
+                turbo = true, boostGain = 0.6f, spoolStartRpm = 2000f, fullBoostRpm = 3400f, turboLag = 0.4f
+            };
+            spec.gearbox = new GearboxSpec { ratios = new[] { 3.48f, 2.21f, 1.52f, 1.16f, 0.86f }, reverseRatio = 3.33f, finalDrive = 4.11f,
+                                             shiftTime = 0.22f, clutchMaxTorque = 380f, launchRpmStart = 1400f, launchRpmFull = 4000f,
+                                             upshiftRpm = 6600f, downshiftRpm = 2800f };
+            spec.drivetrain = new DrivetrainSpec
+            {
+                layout = DriveLayout.AllWheelDrive, frontTorqueShare = 0.40f, centerLock = 0.40f, centerPreload = 60f,
+                frontDifferential = new DifferentialSpec { type = DifferentialType.Open, preloadTorque = 0f, lockPower = 0f, lockCoast = 0f }
+            };
+            spec.differential = new DifferentialSpec { type = DifferentialType.LimitedSlip, preloadTorque = 50f, lockPower = 0.4f, lockCoast = 0.2f };
+            spec.brakes = new BrakeSpec { maxTorque = 5000f, frontBias = 0.63f, handbrakeTorque = 2300f };
+            spec.steering = new SteeringSpec { maxAngleDeg = 38f };
+            spec.aero = new AeroSpec { dragArea = 0.62f, downforceFront = 0.04f, downforceRear = 0.06f };
+            return spec;
+        }
+
+        /// <summary>
+        /// MRの小さなクーペ「Kazakiri 16M」（枠 H4。80〜90 年代）。1.6L 高回転・約140馬力・950kg。
+        /// よく曲がるが、限界を超えると急に回る（Hibari MR より力が小さく、軽くて短い）。
+        /// </summary>
+        public static CarSpec CreateMRLightCoupe()
+        {
+            var spec = ScriptableObject.CreateInstance<CarSpec>();
+            spec.name = "Kazakiri16M";
+            spec.displayName = "Kazakiri 16M";
+            var size = new Vector3(1.695f, 1.235f, 3.95f); // 3D モデルのボディの大きさ（幅・高さ・長さ）
+            // エンジンが真ん中にあり、重さが後ろ寄り。重いものが真ん中に集まっているので、回りにくさは少し小さい（向きがすぐ変わる）
+            spec.body = new BodySpec { mass = 950f, wheelbase = 2.30f, frontWeightRatio = 0.43f, comHeight = 0.44f,
+                                       inertia = InertiaFor(950f, size, 0.95f), size = size, groundClearance = 0.13f, style = BodyStyle.Midship,
+                                       visualModel = "Kazakiri16M" }; // ユーザーの四面図 H4 から Claude が Blender で作った 3D モデル（2026-12-07）
+            // タイヤの半径は前後同じ（3D モデルの車輪の大きさ）。幅は後ろを少し太く（重さが後ろ寄りなので）
+            spec.front = Axle(1.46f, 28000f, 2100f, 3700f, 8500f, 0.29f, 0.185f, 0.85f, -1.5f,
+                              new TireParams { peakFrictionLat = 1.03f, peakFrictionLong = 1.05f });
+            // 後輪はよく踏ん張るが、滑ると力が落ちやすい（slideGripRatio が小さい = 限界を超えると急に回る）
+            spec.rear = Axle(1.46f, 34000f, 2400f, 4200f, 6500f, 0.29f, 0.195f, 0.95f, -1.2f,
+                             new TireParams { peakFrictionLat = 1.05f, peakFrictionLong = 1.09f, slideGripRatio = 0.84f });
+            // 1.6L・4 気筒の高回転型（最大トルク約150N·m/5000rpm、最高出力約140馬力/7000rpm）
+            spec.engine = new EngineSpec
+            {
+                torqueCurve = LinearCurve(500f, 65f, 1000f, 85f, 2000f, 110f, 3000f, 128f, 4000f, 142f, 5000f, 150f,
+                                          6000f, 148f, 7000f, 140f, 7400f, 132f, 7800f, 115f, 8200f, 95f),
+                idleRpm = 900f, redlineRpm = 7800f, inertia = 0.12f, frictionBase = 11f, frictionPerKrpm = 7f, turbo = false, boostGain = 0f
+            };
+            spec.gearbox = new GearboxSpec { ratios = new[] { 3.166f, 1.904f, 1.392f, 1.031f, 0.815f }, reverseRatio = 3.25f, finalDrive = 4.31f,
+                                             shiftTime = 0.2f, clutchMaxTorque = 260f, launchRpmStart = 1200f, launchRpmFull = 4200f,
+                                             upshiftRpm = 7400f, downshiftRpm = 3000f };
+            spec.drivetrain = new DrivetrainSpec { layout = DriveLayout.RearWheelDrive, engine = EnginePosition.Mid };
+            spec.differential = new DifferentialSpec { type = DifferentialType.LimitedSlip, preloadTorque = 50f, lockPower = 0.45f, lockCoast = 0.25f };
+            spec.brakes = new BrakeSpec { maxTorque = 4000f, frontBias = 0.58f, handbrakeTorque = 1300f };
+            spec.steering = new SteeringSpec { maxAngleDeg = 42f };
+            spec.aero = new AeroSpec { dragArea = 0.56f, downforceFront = 0.03f, downforceRear = 0.06f };
+            return spec;
+        }
+
         /// <summary>
         /// (rpm, トルク) の組を順に並べて、点と点を直線でつないだカーブを作る。
         /// </summary>
