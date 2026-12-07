@@ -33,6 +33,60 @@ namespace Mocer.Story
         /// <summary>主人公（透）は左、ほかの人は右に立つ。</summary>
         public static bool StandsLeft(string speaker) => speaker == "透";
 
+        /// <summary>
+        /// 台詞の「人」の名前 → 人物の id（VRM のフォルダ名・会話の絵のファイル名に使う）。
+        /// 会話の絵は Resources/Portraits/&lt;id&gt;_&lt;表情&gt;.png（エディタの「MOCER > 人物 > 会話の絵を作る」で作る）。
+        /// </summary>
+        static readonly Dictionary<string, string> portraitIds = new Dictionary<string, string>
+        {
+            { "透", "makabe_toru" },
+            { "鷲尾", "washio_osamu" },
+            { "御堂", "mido_rei" },
+            { "灯", "nanase_akari" },
+        };
+
+        /// <summary>会話の絵を作る人物の id の一覧。</summary>
+        public static IEnumerable<string> PortraitIds => portraitIds.Values;
+
+        /// <summary>人物の id（会話の絵の無い人は null）。</summary>
+        public static string PortraitId(string speaker) => speaker != null && portraitIds.TryGetValue(speaker, out string id) ? id : null;
+
+        /// <summary>
+        /// 台詞のファイルに書く表情の名前 → 会話の絵のファイル名の表情。
+        /// 書き方: 「灯(笑): 台詞」。書かなければ「通常」。
+        /// </summary>
+        static readonly Dictionary<string, string> expressionNames = new Dictionary<string, string>
+        {
+            { "通常", "neutral" }, { "笑", "happy" }, { "怒", "angry" }, { "悲", "sad" }, { "驚", "surprised" }, { "和", "relaxed" },
+        };
+
+        /// <summary>表情の名前（「笑」など）を、絵のファイル名の表情（"happy" など）に直す。知らない名前・空は "neutral"。</summary>
+        public static string ExpressionFile(string expression) =>
+            !string.IsNullOrEmpty(expression) && expressionNames.TryGetValue(expression, out string e) ? e : "neutral";
+
+        static readonly Dictionary<string, Sprite> portraitCache = new Dictionary<string, Sprite>();
+
+        /// <summary>
+        /// 会話の絵（無ければ null。そのときは仮の影絵を出す）。表情の絵が無ければ、通常の絵を使う。
+        /// 絵は git に入れていない場所（Assets/Mocer/Private）にあるので、公開のリポジトリから取ってきたときは無い。
+        /// </summary>
+        public static Sprite Portrait(string speaker, string expression)
+        {
+            string id = PortraitId(speaker);
+            if (id == null) return null;
+            return LoadPortrait(id + "_" + ExpressionFile(expression)) ?? LoadPortrait(id + "_neutral");
+        }
+
+        static Sprite LoadPortrait(string name)
+        {
+            if (!portraitCache.TryGetValue(name, out Sprite s))
+            {
+                s = Resources.Load<Sprite>("Portraits/" + name);
+                portraitCache[name] = s;
+            }
+            return s;
+        }
+
         static Sprite circle, gradient, glow;
 
         /// <summary>ふちのなめらかな白い丸（人物の頭と肩の形に使う）。</summary>

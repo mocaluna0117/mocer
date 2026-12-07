@@ -66,6 +66,41 @@ namespace Mocer.Tests
         }
 
         [Test]
+        public void 台詞に表情を書ける_かっこは全角でも半角でもよく_書かなければ通常()
+        {
+            StoryScript s = StoryScript.Parse(
+                "== 場面\n" +
+                "灯(笑): こんばんは。\n" +
+                "御堂（怒）：遅い。\n" +
+                "透: はい。\n");
+            var lines = s.Get("場面").lines;
+            Assert.AreEqual("灯", lines[0].speaker, "かっこの前が人の名前");
+            Assert.AreEqual("笑", lines[0].expression);
+            Assert.AreEqual("こんばんは。", lines[0].text);
+            Assert.AreEqual("御堂", lines[1].speaker, "全角のかっこ・コロンでもよい");
+            Assert.AreEqual("怒", lines[1].expression);
+            Assert.AreEqual("", lines[2].expression, "書かなければ空（通常の絵）");
+            Assert.AreEqual("happy", StoryStyle.ExpressionFile("笑"));
+            Assert.AreEqual("surprised", StoryStyle.ExpressionFile("驚"));
+            Assert.AreEqual("neutral", StoryStyle.ExpressionFile(""));
+            Assert.AreEqual("neutral", StoryStyle.ExpressionFile("知らない表情"), "知らない表情は通常の絵");
+        }
+
+        [Test]
+        public void 会話の絵は人物ごとに決まり_絵の無い人は影絵()
+        {
+            Assert.AreEqual("nanase_akari", StoryStyle.PortraitId("灯"));
+            Assert.AreEqual("mido_rei", StoryStyle.PortraitId("御堂"));
+            Assert.AreEqual("makabe_toru", StoryStyle.PortraitId("透"));
+            Assert.IsNull(StoryStyle.PortraitId("ナレーション"));
+            Assert.IsNull(StoryStyle.Portrait("知らない人", "笑"), "会話の絵の無い人は null（影絵を出す）");
+            // 会話の絵は git に入れていない（公開のリポジトリから取ってきたときは無い）。あるときだけ、表情の絵が読めるかを見る
+            if (StoryStyle.Portrait("灯", "") == null) Assert.Ignore("会話の絵がまだ無い（MOCER > 人物 > 会話の絵を作る）");
+            Assert.IsNotNull(StoryStyle.Portrait("灯", "笑"));
+            Assert.AreNotSame(StoryStyle.Portrait("灯", ""), StoryStyle.Portrait("灯", "笑"), "表情ごとに別の絵");
+        }
+
+        [Test]
         public void 序章で使う場面が台詞のファイルにすべてある()
         {
             StoryScript s = StoryScript.Load(StoryChapters.PrologueScript);

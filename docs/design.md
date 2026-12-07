@@ -29,7 +29,9 @@ Assets/Mocer/
                         SettingsPanel、MenuKit
   Scripts/Audio/        CarSoundSynth（音の合成）、CarAudio、GameAudio（消音のフラグ）
   Scripts/Story/        ストーリー（StoryDirector 進め役、StoryScript 台詞のファイル、StoryChapters 出来事の並び、StoryLogic セーブの決まり、
-                        ConversationView 会話、StoryDrive 走る出来事、CarChoiceView 車選び、StoryStyle 色と仮の絵）。docs/story.md の 15 節
+                        ConversationView 会話、StoryDrive 走る出来事、CarChoiceView 車選び、StoryStyle 色と仮の絵・会話の絵）。docs/story.md の 15 節
+  Editor/Portraits/     会話の絵を作る道具（PortraitCapture。UniVRM を使うのはここだけ。別の asmdef）
+  Private/              公開しないもの（git に入れない）。Private/Resources/Portraits/ に会話の絵の PNG
   Resources/Story/      台詞のファイル（prologue.txt など。ユーザーが直す）
   Scripts/Effects/      CarEffects、TireEffects（煙）、SkidMarks（タイヤの跡）
   Scripts/Core/         GamePause、FrameRate（垂直同期）、BuildSelfCheck（アプリの自動確認）
@@ -248,3 +250,14 @@ docs/                   この資料と README の画像
 | 車の見た目を M9 で差し替える | **6 台とも 3D モデルにした（2026-12-06）。「はじめ」の 4 台も足して 10 台（2026-12-07）**。ユーザーの三面図から Claude が Blender で作った（上の「車の見た目」） |
 
 **計画になかったが、途中の要望で足したもの**: 走行ライン（緑・黄・赤）、ドリフト補助（F キー）、キー配置の切り替え（K キー）、タイトル画面・設定・一時停止メニュー、旧セーブの引き継ぎ、テストの消音。
+
+## 会話の絵（2026-12-08）
+
+- ユーザーが VRoid Studio で作った人（VRM 1.0）を、エディタのメニュー **`MOCER > 人物 > 会話の絵を作る`**（`PortraitCapture`）で撮り、胸から上の PNG（720×1140・背景は透明）を表情ごとに 6 枚作る（`<id>_neutral / happy / angry / sad / surprised / relaxed.png`）
+  - VRM は、リポジトリの外の iCloud のフォルダ（`~/Library/Mobile Documents/com~apple~CloudDocs/model_vroid_studio/mocer/<id>/<id>.vrm`。環境変数 `MOCER_VRM_DIR` で変えられる）から直接読む。Assets には入れない
+  - 人物の id は `StoryStyle` の表（透 = `makabe_toru`、鷲尾 = `washio_osamu`、御堂 = `mido_rei`、灯 = `nanase_akari`）。VRM の無い人は飛ばす
+  - 撮り方: 腕を下ろす（T の字の腕を、二の腕の向きで真下へ）・正面から 18° 回ったカメラ（顔が画面の左を向く）・目はカメラを見る・白い光 1 つと弱い環境光・輪郭の線（`PortraitOutlineFeature`。撮る間だけ描き方の設定に足す）
+  - 絵は `Assets/Mocer/Private/Resources/Portraits/`（git に入れない）。取りこみの設定（UI の絵 = Sprite）は `PortraitImportRule` が決める
+- VRM を読むしくみは **UniVRM**（v0.131.4、MIT。`Packages/manifest.json` の `com.vrmc.gltf`・`com.vrmc.vrm`）。**ゲームを動かすときには使わない**（ゲームは PNG を読むだけ）
+- ゲーム: `ConversationView` は、話す人の会話の絵があれば影絵の代わりに出す（`StoryStyle.Portrait`。表情の絵が無ければふつうの顔、絵が無ければ影絵）。透は左で、絵を左右反転して画面の真ん中を向かせる。ほかの人は右。話していない人は暗く（明るさ 0.64）。会話の箱の上の端より下は切る（`RectMask2D`）
+- 台詞のファイルの表情: `灯(笑): 台詞`（かっこ・コロンは全角でも半角でも）。笑 = happy、怒 = angry、悲 = sad、驚 = surprised、和 = relaxed

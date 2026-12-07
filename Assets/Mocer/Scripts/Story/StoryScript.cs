@@ -8,6 +8,8 @@ namespace Mocer.Story
     {
         public string speaker;
         public string text;
+        /// <summary>表情（「灯(笑): 台詞」の「笑」）。書いていなければ空。</summary>
+        public string expression = "";
 
         /// <summary>ナレーション（人物の絵を出さない地の文）か。</summary>
         public bool IsNarration => speaker == StoryScript.Narration;
@@ -32,7 +34,7 @@ namespace Mocer.Story
     /// ストーリーの台詞のファイル（Resources/Story/*.txt）を読む。
     /// 台詞はコードに書かず、このテキストのファイルに書く（ユーザーが直しやすいように。2026-12-07）。
     /// 書き方はファイルの先頭のメモを見る:
-    ///   == 名前   場面のはじまり / @場所 ... / @目標 ... / @説明 ... / 人: 台詞 / # メモ
+    ///   == 名前   場面のはじまり / @場所 ... / @目標 ... / @説明 ... / 人: 台詞 / 人(表情): 台詞 / # メモ
     /// </summary>
     public class StoryScript
     {
@@ -84,8 +86,18 @@ namespace Mocer.Story
 
                 // 「人: 台詞」。コロンは半角でも全角でもよい。コロンの無い行はナレーションにする
                 int colon = IndexOfColon(line);
-                if (colon > 0 && colon <= 12)
-                    section.lines.Add(new StoryLine { speaker = line.Substring(0, colon).Trim(), text = line.Substring(colon + 1).Trim() });
+                if (colon > 0 && colon <= 16)
+                {
+                    // 「人(表情)」なら、表情を分ける。かっこは半角でも全角でもよい
+                    string who = line.Substring(0, colon).Trim(), expression = "";
+                    int open = who.IndexOfAny(new[] { '(', '（' });
+                    if (open > 0 && (who.EndsWith(")") || who.EndsWith("）")))
+                    {
+                        expression = who.Substring(open + 1, who.Length - open - 2).Trim();
+                        who = who.Substring(0, open).Trim();
+                    }
+                    section.lines.Add(new StoryLine { speaker = who, expression = expression, text = line.Substring(colon + 1).Trim() });
+                }
                 else
                     section.lines.Add(new StoryLine { speaker = Narration, text = line });
             }

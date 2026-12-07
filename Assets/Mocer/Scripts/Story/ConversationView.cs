@@ -7,7 +7,8 @@ namespace Mocer.Story
     /// <summary>
     /// 会話の画面（docs/ui.md の 4 節: 画面の下に会話の箱、左右に人物の絵）。台詞のファイルの場面を 1 つ、順に見せる。
     /// 進め方: Enter・スペース・クリック・ゲームパッドの A。文字が出ている途中なら、残りを一度に出す。Tab を押している間は早送り。
-    /// 人物の絵は、ユーザーが VRoid Studio で作るまでの仮の絵（シルエット）。
+    /// 人物の絵: 会話の絵（ユーザーが VRoid Studio で作った人を撮ったもの。StoryStyle.Portrait）があればそれを、
+    /// 無ければ仮の絵（シルエット）を出す。話している人を明るく、ほかの人を暗くする。
     /// </summary>
     public class ConversationView : MonoBehaviour
     {
@@ -112,6 +113,14 @@ namespace Mocer.Story
         static Image Silhouette(RectTransform root, float x)
         {
             RectTransform holder = MenuKit.Place(new GameObject("Person", typeof(RectTransform)), root, x, 150, 360, 570);
+            // 会話の箱（上の端が 520）より下は切る。会話の絵は色が明るいので、箱の下から透けて見えて、文字が読みにくかった（2026-12-08）
+            var mask = holder.gameObject.AddComponent<RectMask2D>();
+            mask.padding = new Vector4(0f, 720f - 520f, 0f, 0f); // 左・下・右・上
+            // 会話の絵（あれば、影絵の代わりに出す）。絵は 720×1140 で、枠（360×570）にぴったり入る
+            Image portrait = Stretch(new GameObject("Portrait", typeof(RectTransform)), holder).gameObject.AddComponent<Image>();
+            portrait.preserveAspect = true;
+            portrait.raycastTarget = false;
+            portrait.enabled = false;
             Image shoulders = MenuKit.Place(new GameObject("Shoulders", typeof(RectTransform)), holder, 0, 260, 360, 420).gameObject.AddComponent<Image>();
             shoulders.sprite = StoryStyle.Circle;
             Image head = MenuKit.Place(new GameObject("Head", typeof(RectTransform)), holder, 105, 60, 150, 176).gameObject.AddComponent<Image>();
@@ -119,6 +128,7 @@ namespace Mocer.Story
             // 色は頭と肩でそろえるので、親の CanvasGroup ではなく、2 つの Image を同じ色にする（Tint で変える）
             var tint = holder.gameObject.AddComponent<SilhouetteTint>();
             tint.parts = new[] { shoulders, head };
+            tint.portrait = portrait;
             holder.gameObject.SetActive(false);
             return shoulders;
         }
@@ -143,6 +153,7 @@ namespace Mocer.Story
                 SilhouetteTint t = side.transform.parent.GetComponent<SilhouetteTint>();
                 t.gameObject.SetActive(true);
                 t.speaker = l.speaker;
+                t.SetPortrait(StoryStyle.Portrait(l.speaker, l.expression), StoryStyle.StandsLeft(l.speaker));
             }
             foreach (Image img in new[] { left, right })
             {
@@ -186,6 +197,16 @@ namespace Mocer.Story
             else Next();
         }
 
+        /// <summary>次の台詞へ進める（テスト用。キーを押したのと同じ）。</summary>
+        public void Advance() => Next();
+
+        /// <summary>左（true）か右の人物の絵（テスト用）。出ていなければ null。</summary>
+        public SilhouetteTint Person(bool leftSide)
+        {
+            SilhouetteTint t = (leftSide ? left : right).transform.parent.GetComponent<SilhouetteTint>();
+            return t.gameObject.activeSelf ? t : null;
+        }
+
         /// <summary>最後まで飛ばす（テスト用）。</summary>
         public void SkipAll()
         {
@@ -194,16 +215,37 @@ namespace Mocer.Story
         }
     }
 
-    /// <summary>仮の人物の絵の、頭と肩の色をそろえて変える。</summary>
+    /// <summary>人物の絵 1 つ分。会話の絵があればそれを、無ければ仮の絵（頭と肩の影絵）を出し、明るさを変える。</summary>
     public class SilhouetteTint : MonoBehaviour
     {
         public Image[] parts;
+        public Image portrait;
         public string speaker;
+
+        /// <summary>会話の絵があるか（テスト用）。</summary>
+        public bool HasPortrait => portrait != null && portrait.enabled;
+
+        /// <summary>
+        /// 会話の絵を替える（null なら影絵）。絵は顔が画面の左を向くように撮ってあるので、左に立つ人（透）は左右を反転して、
+        /// 画面の真ん中の方を向かせる。
+        /// </summary>
+        public void SetPortrait(Sprite sprite, bool mirror)
+        {
+            if (portrait == null) return;
+            portrait.sprite = sprite;
+            portrait.enabled = sprite != null;
+            portrait.rectTransform.localScale = new Vector3(mirror ? -1f : 1f, 1f, 1f);
+            foreach (Image p in parts) p.enabled = sprite == null;
+        }
 
         public void Apply(Color color, float brightness)
         {
             Color c = new Color(color.r * brightness, color.g * brightness, color.b * brightness, 1f);
             foreach (Image p in parts) p.color = c;
+            // 会話の絵は色を変えず、明るさだけを下げる（話していない人は暗く）
+            // 影絵より暗く見えるので、少し明るめにする（話していない人は 0.45 → 0.64）
+            float b = 0.35f + 0.65f * brightness;
+            if (portrait != null) portrait.color = new Color(b, b, b, 1f);
         }
     }
 }

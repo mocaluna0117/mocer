@@ -49,3 +49,6 @@ crashlytics-build.properties
 # Unity に読み込んだあとにできるファイルも、公開しない場所に置く
 /design/characters/
 *.vrm
+# 会話の絵（VRoid の人物を撮った PNG）も、いまは公開しない（2026-12-08。公開してよいかはユーザーが決める）
+/Assets/Mocer/Private/
+/Assets/Mocer/Private.meta

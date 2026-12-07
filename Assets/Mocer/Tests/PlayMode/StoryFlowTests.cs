@@ -73,6 +73,53 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        public IEnumerator 会話の絵_話す人の絵を出し_話していない人は暗く_絵の無い人は影絵()
+        {
+            var camGo = new GameObject("TestCamera");
+            Camera cam = camGo.AddComponent<Camera>();
+            camGo.tag = "MainCamera";
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = Color.black;
+            StoryScript s = StoryScript.Parse(
+                "== 試し\n@場所 夜の埠頭\n" +
+                "透: はじめまして。\n" +
+                "灯(笑): 君、理屈で走るんだって？\n" +
+                "戸川: 行くぞ。\n");
+            ConversationView view = ConversationView.Show(s.Get("試し"));
+            try
+            {
+                yield return null;
+                bool hasPortraits = StoryStyle.Portrait("灯", "") != null;
+                SilhouetteTint left = view.Person(true);
+                Assert.IsNotNull(left, "透は左に出る");
+                Assert.AreEqual(StoryStyle.Portrait("透", "") != null, left.HasPortrait, "透の会話の絵があれば絵、無ければ影絵");
+
+                view.Advance(); // 灯(笑)
+                yield return null;
+                SilhouetteTint right = view.Person(false);
+                Assert.IsNotNull(right, "灯は右に出る");
+                Assert.AreEqual(hasPortraits, right.HasPortrait);
+                if (hasPortraits)
+                {
+                    Assert.AreSame(StoryStyle.Portrait("灯", "笑"), right.portrait.sprite, "表情の絵");
+                    Assert.Less(left.portrait.color.r, 0.8f, "話していない人（透）は暗い");
+                    Assert.AreEqual(1f, right.portrait.color.r, 1e-3f, "話している人は明るい");
+                }
+                for (int i = 0; i < 30; i++) yield return null; // 文字を出し切る
+                Capture(view.GetComponentInChildren<Canvas>(), "Logs/story_portraits.png");
+
+                view.Advance(); // 戸川（会話の絵の無い人）
+                yield return null;
+                Assert.IsFalse(view.Person(false).HasPortrait, "会話の絵の無い人は影絵");
+            }
+            finally
+            {
+                Object.Destroy(view.gameObject);
+                Object.Destroy(camGo);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator タイトルから序章を始めて最後まで進むと_車を選んでタイトルへ戻る()
         {
             // 前のセーブ（お金と車がある）

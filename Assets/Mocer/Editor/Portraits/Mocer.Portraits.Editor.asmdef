@@ -1,0 +1,24 @@
+{
+    "name": "Mocer.Portraits.Editor",
+    "rootNamespace": "Mocer.EditorTools",
+    "references": [
+        "Mocer.Runtime",
+        "VRM10",
+        "UniGLTF",
+        "UniGLTF.Utils",
+        "VRM10.MToon10",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -178,3 +178,11 @@
 - 車についていく反射プローブは、車（`Vehicle` のレイヤー）を撮らない。撮ると、車の中から見たボディの裏が映る
 - その場で撮る反射プローブは、品質の設定（Project Settings > Quality の Realtime Reflection Probes）が切だと、何も撮らない（このプロジェクトは PC・Mobile とも切だった）。`GameLook` がゲームを始めたときに入にする
 - 画面を出さない起動（テスト）では、ゲームのカメラは画面に描かれないので、「描く前」のしくみ（`RenderPipelineManager.beginContextRendering`）は動かない。`GameLook` はシーンを読み込んだときにもカメラの後処理を入にする
+
+## 会話の絵を撮るとき（UniVRM。2026-12-08）
+
+- 描いた先（RenderTexture）を MSAA（ふちのギザギザ取り、`antiAliasing = 8`）にすると、`ReadPixels` で読んだ絵が真っ黒・透明になった。会話の絵の RenderTexture は MSAA なしにした
+- エディタ（遊んでいない状態）では、表情（顔の形の変化。SkinnedMeshRenderer のブレンドシェイプ）を変えても、描くときに形が作り直されず、6 枚とも同じ顔になった（値は入っていた）。撮る前に `BakeMesh` で固まった形に写して描く
+- VRoid の材料（MToon）の輪郭の線は、URP の追加の手順が要るが、UniVRM の手順（`MToonOutlineRenderPass`）は Unity 6 では `#if` で切られている（新しい描き方 RenderGraph に未対応）。`PortraitOutlineFeature` で書き直し、撮る間だけ描き方の設定に足す
+- 会話の絵の PNG だけを写すと（`.meta` が無いと）、ふつうの画像として読まれ、ゲームが絵を見つけられず影絵のままになった → `PortraitImportRule` でいつも Sprite にする。すでにふつうの画像として読まれたものは、メニューで撮り直すか、右クリックの Reimport で直る
+- エディタのスクリプトの名前空間が `Mocer.EditorTools` なので、`Environment` と書くと `Mocer.Environment`（ゲームの天候などのフォルダ）になる。`System.Environment` と書く
