@@ -476,7 +476,10 @@ namespace Mocer.Vehicle
         }
 
         /// <summary>
-        /// 御堂 怜（ライバル）の車「Yogiri 280R」（夜霧。枠 M1。90 年代の FR）。2.5L 直列6気筒ターボ・約280馬力・1350kg。
+        /// 御堂 怜（ライバル）の車「Yogiri 280R」（夜霧。枠 M1。90 年代の FR）。2.5L 直列6気筒ターボ・約320馬力・1300kg。
+        /// ユーザー: 「結構速めにしてほしい」（2026-12-07）→ いまの車でいちばん速くした（峠の AI のタイム・0-100km/h・横G）。
+        /// 名前の「280」は、カタログの馬力（90 年代の日本の車は、カタログでは 280 馬力までにしていた）。本当の力は約 320 馬力で、
+        /// 軽く作り（R）、グリップの高いタイヤと、描いたエアロ（スポイラー・カナード・スプリッター）の押さえつける力がある。
         /// 速く、よく曲がり、滑らせても後ろが粘る（走り屋のエースの車）。ユーザーの四面図 M1 から Claude が Blender で作った 3D モデル（2026-12-07）。
         /// ストーリーをクリアするまでは、ガレージで買えない（CarModel.afterStoryClear）。
         /// </summary>
@@ -487,29 +490,32 @@ namespace Mocer.Vehicle
             spec.displayName = "Yogiri 280R";
             var size = new Vector3(1.815f, 1.355f, 4.446f); // 3D モデルのボディの大きさ（幅・高さ・長さ）
             // style = GT は、エンジンの音を 6 気筒にするため（CarAudio は GT の形を 6 気筒の音にしている）
-            spec.body = new BodySpec { mass = 1350f, wheelbase = 2.525f, frontWeightRatio = 0.54f, comHeight = 0.47f,
-                                       inertia = InertiaFor(1350f, size), size = size, groundClearance = 0.13f, style = BodyStyle.GT,
+            // 1300kg: 「R」は軽くした型（炭素のボンネット・薄いガラスなど）。重心も少し低い
+            spec.body = new BodySpec { mass = 1300f, wheelbase = 2.525f, frontWeightRatio = 0.53f, comHeight = 0.46f,
+                                       inertia = InertiaFor(1300f, size), size = size, groundClearance = 0.13f, style = BodyStyle.GT,
                                        visualModel = "Yogiri280R" }; // ユーザーの四面図 M1 から Claude が Blender で作った 3D モデル（2026-12-07）
-            spec.front = Axle(1.51f, 42000f, 2800f, 4900f, 15000f, 0.317f, 0.235f, 1.2f, -1.6f,
-                              new TireParams { peakFrictionLat = 1.10f, peakFrictionLong = 1.12f });
-            // 後輪は前より少しグリップを落とし、滑ってからも粘る（Kaze 200T と同じ考え方。力が大きいぶん、後ろのタイヤを太くした）
-            spec.rear = Axle(1.51f, 36000f, 2500f, 4400f, 6500f, 0.317f, 0.245f, 1.3f, -1.0f,
-                             new TireParams { peakFrictionLat = 1.03f, peakFrictionLong = 1.07f, slideGripRatio = 0.86f });
-            // 2.5L・直列6気筒ターボ（最大トルク約378N·m/4800rpm、最高出力約280馬力/6400rpm）
+            // 足回りは硬め、タイヤはグリップの高いスポーツタイヤ（Oboro GT より前 +0.03・後ろ +0.04）
+            spec.front = Axle(1.51f, 46000f, 3000f, 5200f, 16000f, 0.317f, 0.235f, 1.3f, -1.8f,
+                              new TireParams { peakFrictionLat = 1.13f, peakFrictionLong = 1.15f });
+            // 後輪は前より少しグリップを落とし、滑ってからも粘る（Kaze 200T と同じ考え方）
+            spec.rear = Axle(1.51f, 40000f, 2700f, 4700f, 7000f, 0.317f, 0.245f, 1.4f, -1.2f,
+                             new TireParams { peakFrictionLat = 1.08f, peakFrictionLong = 1.11f, slideGripRatio = 0.86f });
+            // 2.5L・直列6気筒ターボ（最大トルク約415N·m/4400rpm、最高出力約320馬力/6200rpm。カタログでは 280 馬力）
             spec.engine = new EngineSpec
             {
-                torqueCurve = LinearCurve(500f, 110f, 1000f, 150f, 2000f, 235f, 2800f, 320f, 3600f, 372f, 4800f, 378f,
-                                          5600f, 355f, 6400f, 312f, 7000f, 270f, 7400f, 230f),
-                idleRpm = 850f, redlineRpm = 7200f, inertia = 0.22f, frictionBase = 17f, frictionPerKrpm = 10f,
-                turbo = true, boostGain = 0.75f, spoolStartRpm = 2000f, fullBoostRpm = 3500f, turboLag = 0.45f
+                torqueCurve = LinearCurve(500f, 115f, 1000f, 160f, 2000f, 255f, 2800f, 350f, 3600f, 405f, 4400f, 415f,
+                                          5200f, 405f, 6000f, 375f, 6600f, 340f, 7000f, 305f, 7400f, 260f),
+                idleRpm = 850f, redlineRpm = 7200f, inertia = 0.21f, frictionBase = 17f, frictionPerKrpm = 10f,
+                turbo = true, boostGain = 0.75f, spoolStartRpm = 2000f, fullBoostRpm = 3400f, turboLag = 0.42f
             };
             spec.gearbox = new GearboxSpec { ratios = new[] { 3.25f, 1.955f, 1.31f, 1.000f, 0.753f }, reverseRatio = 3.38f, finalDrive = 3.92f,
-                                             shiftTime = 0.22f, clutchMaxTorque = 560f, launchRpmStart = 1300f, launchRpmFull = 4200f,
+                                             shiftTime = 0.2f, clutchMaxTorque = 640f, launchRpmStart = 1300f, launchRpmFull = 4200f,
                                              upshiftRpm = 6900f, downshiftRpm = 2700f };
-            spec.differential = new DifferentialSpec { type = DifferentialType.LimitedSlip, preloadTorque = 90f, lockPower = 0.6f, lockCoast = 0.45f };
-            spec.brakes = new BrakeSpec { maxTorque = 6200f, frontBias = 0.64f, handbrakeTorque = 2800f };
+            spec.differential = new DifferentialSpec { type = DifferentialType.LimitedSlip, preloadTorque = 100f, lockPower = 0.6f, lockCoast = 0.45f };
+            spec.brakes = new BrakeSpec { maxTorque = 7000f, frontBias = 0.63f, handbrakeTorque = 2900f };
             spec.steering = new SteeringSpec { maxAngleDeg = 40f };
-            spec.aero = new AeroSpec { dragArea = 0.60f, downforceFront = 0.05f, downforceRear = 0.10f };
+            // 描いたエアロ（スポイラー・カナード・スプリッター）で、前も後ろも押さえつける
+            spec.aero = new AeroSpec { dragArea = 0.62f, downforceFront = 0.09f, downforceRear = 0.15f };
             return spec;
         }
 

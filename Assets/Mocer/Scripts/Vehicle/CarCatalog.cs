@@ -56,9 +56,9 @@ namespace Mocer.Vehicle
                            description = "4WD・2.0Lターボ・約300馬力・1420kg。立ち上がりと雨に強い。サイドブレーキで向きは変えられるが、ドリフトは続けにくい" },
             // 御堂 怜（ライバル）の車（枠 M1。ユーザーの四面図 M1 から。名前はユーザーが選んだ。2026-12-07）。
             // ユーザー: 「プレイヤーはクリア後に変えるようになる感じにしたい」→ ストーリーをクリアするまでは、ガレージに出ない。値段は仮
-            new CarModel { id = "yogiri", name = "Yogiri 280R", price = 340000, create = CarSpecFactory.CreateFRTurboSixCoupe, defaultPaint = 2,
+            new CarModel { id = "yogiri", name = "Yogiri 280R", price = 450000, create = CarSpecFactory.CreateFRTurboSixCoupe, defaultPaint = 2,
                            afterStoryClear = true,
-                           description = "FR・2.5L直列6気筒ターボ・約280馬力・1350kg。御堂 怜と同じ型。速く、よく曲がり、滑らせても後ろが粘る" },
+                           description = "FR・2.5L直列6気筒ターボ・約320馬力・1300kg。御堂 怜と同じ型。いちばん速い。よく曲がり、滑らせても後ろが粘る" },
             new CarModel { id = "oboro", name = "Oboro GT", price = 380000, create = CarSpecFactory.CreateFRGT, defaultPaint = 3,
                            description = "FR・ツインターボ・約320馬力・1480kg。いちばん速いが、重くて止まりにくい" },
         };
