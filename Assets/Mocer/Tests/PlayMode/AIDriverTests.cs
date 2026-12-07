@@ -158,6 +158,7 @@ namespace Mocer.Tests
                 if (model.id == CarCatalog.StarterId) continue;
                 TestProfileIsolation.ClearSave();
                 Mocer.Save.GameProfile.Current.money = 999999;
+                Mocer.Save.GameProfile.Current.story.cleared = true; // ストーリーをクリアしたら買える車（御堂の車）も買えるように
                 Mocer.Garage.GarageLogic.BuyCar(Mocer.Save.GameProfile.Current, model.id);
                 Mocer.Save.GameProfile.Save();
                 yield return Load("Touge");

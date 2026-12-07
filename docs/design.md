@@ -186,10 +186,11 @@ docs/                   この資料と README の画像
 
 ## 車の見た目
 
-- `CarFactory` が組み立てる。`CarSpec.body.visualModel` に名前がある車（10 台とも。FBX の名前は車の名前から空白を除いたもの）は、`Resources/Cars/<名前>.fbx` の 3D モデルで、無い車は箱と円柱の仮ボディで作る（モデルが読めないときも仮ボディ）
+- `CarFactory` が組み立てる。`CarSpec.body.visualModel` に名前がある車（11 台とも。FBX の名前は車の名前から空白を除いたもの）は、`Resources/Cars/<名前>.fbx` の 3D モデルで、無い車は箱と円柱の仮ボディで作る（モデルが読めないときも仮ボディ）
 - 3D モデルは、ユーザーの三面図から Claude が Blender で作る（`Tools/CarModel/`。[car-looks.md](car-looks.md#車のデザイン2026-12-06)）。FBX には、ボディ・部品・ウイングぜんぶ・車輪 1 つ（原点・右の向き）・ブレーキの右と左が入っている。取り込みの設定は `Editor/CarModelImport.cs`（大きさ 1・軸の違いを焼き込む・動きやカメラは取り込まない。`Resources/Cars/` のどの FBX にも効く）。どの車にも要る部品は `CarFactory.ModelPartNames`、車によって無い部品（ヘッドライトの丸いレンズ `Projectors`・インタークーラー・リベット）は `OptionalModelParts`（屋根の無い Kogarashi S だけの、フロントガラス `Windshield`・座席 `Seats`・ロールバー `RollHoops`・ハンドル `Steering` も）。使える材料の名前は `ModelMaterialNames`（EditMode のテストが、どの FBX の材料もこの中にあるかを確かめる）
 - 材料は、FBX の材料の名前（`Paint`・`Glass`・`Rim` など）を見て、URP の材料に付け替える（`CarFactory.ModelMaterial`）。ボディの色・ホイールの色・ガラス・タイヤ・ライトは、仮ボディと同じ `CarVisualMaterials`（ガレージの色・シーンの相手の車の色）。光る材料（ヘッドライトのレンズ・テールランプの帯）は `_EMISSION` を入れ、「GI での光り方」を Baked にする。ヘッドライトの光（Light）は、丸いレンズ（`Projectors`）の所、無い車はボディのライトの材料（`Headlight`）の所に置く（`CarFactory.MaterialArea`）
 - リアウイングは、エアロパーツの段階で替わる: 0 = リップ・1 = ダックテール・2 = GT ウイング。段階 2（フルエアロ）のときだけ、スプリッター・カナード・サイドスカートも出す（`CarFactory.FullAeroParts`）。GT ウイングの形は 5 つ（`CarLooks.WingStyles`）から、ガレージの「見た目」で選ぶ（`PlayerProfile.wingStyle`、車ごと。2,000 円。見た目だけで走りは同じ）。3D モデルの無い車は、これまでどおり箱のウイング（形は選べない）
+- 御堂の車 Yogiri 280R は、描いたトランクのスポイラーが段階 1 の `Wing_Duck`。ストーリーの御堂の車は、段階 1 とフルエアロの部品を一緒に出す（`CarLook.forceFullAero`。`MidoCar.Look(章)` が章ごとの姿を返す。プレイヤーの車には使わない）
 - 車輪: 走り（CarSpec）の位置に 4 つのピボット（`Wheel_FL` など。`VehicleController` が上下・ハンドル・回転を付ける）を作り、その下にモデルの車輪を写す（左は 180 度回す）。ブレーキは回らないので、別の入れ物（`Brake_FL` など、`VehicleController.brakeVisuals`）に入れ、上下とハンドルの向きだけを合わせる
 - **当たり判定**: 3D モデルのある車は、モデルのボディ（`Body` の部品）の大きさの箱（`CarFactory.ModelBodyBounds`。Kaze 200T: 長さ 4.08m・幅 1.746m・上は屋根の高さ 1.14m。下の面は `groundClearance` のまま。屋根の無い Kogarashi S は、上をフロントガラスの上の枠（約 1.13m）にする。ボディの上はドアの縁の高さで低いので）。2026-12-06 にユーザーが合わせると決めた（前は `CarSpec.body.size` の 4.45m × 1.70m）。無い車は、いままでどおり `CarSpec.body.size` の箱。回りにくさ（慣性モーメント）と重心は性能データの数字なので、箱の大きさでは変わらない。AI が前の車との間をはかる長さ（`AIDriver`）は、いまも `CarSpec.body.size.z`
 - シーンの車は、シーンを作るときに組み立てて保存する。ガレージで変えた見た目は、プレイヤーの車だけ、走る前に作り直す（`PlayerCarBuild`・`GarageController`・`TitleMenu`）
@@ -216,6 +217,7 @@ docs/                   この資料と README の画像
 - ゼロヨン: 賞金は勝つと 1万 / 2万 / 4万円（3 本勝負は 2.5 倍）、負けても 1000 円（3 本勝負は 2000 円）、初勝利は 5 割増し。勝った回数はコース・勝負の形・強さごと、ET（0.3m 動いてから 400m まで）は車ごとに記録する
 - 軽い2台（Kogarashi S・Hibari）は、サイドブレーキが強いと一瞬で回りすぎるので、サイドブレーキを 1500 / 1400 N·m、切れ角を 43° / 42° にしてある。「はじめ」の軽い 2 台も同じ考え方で、Kazahana 160 は 1500 N·m・42°、Kazakiri 16M は 1300 N·m・42°
 - 車の区分（`CarModel.grade`。docs/car-lineup.md の「はじめ」「中」）: ガレージの車の一覧は区分ごとに分けて見せる（1 画面に 6 台まで。最初は、いま乗っている車の区分）。区分の並びは `CarCatalog.Grades`
+- **ストーリーをクリアしたら買える車**（`CarModel.afterStoryClear`。いまは御堂の車 Yogiri 280R だけ）: `StoryState.cleared` が入るまで、ガレージの一覧に出さず（持っていれば出す）、`GarageLogic.BuyCar` も `PurchaseResult.NotOnSale` を返す（`GarageLogic.OnSale`）。`cleared` は、終章を作ったら終えたときに入れる（いまはどこでも入らない）。テストで全部の車を買うときは `cleared` を入れてから買う
 - Murakumo 250 は直列 6 気筒なので、`BodyStyle.GT` にして音を 6 気筒にしている（`CarAudio` は GT の形を 6 気筒の音にする。形の見た目は 3D モデルなので変わらない）
 - キー配置は4種類（K キーか設定画面）。初期値は「Space=ブレーキ」（↓ がブレーキだとやりにくい、というユーザーの声から）
 - ゲームパッドの Start は「一時停止」（もとは「やり直し」だった。やり直しは一時停止メニューか Enter）

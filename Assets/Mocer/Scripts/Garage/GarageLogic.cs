@@ -4,7 +4,8 @@ using Mocer.Vehicle;
 
 namespace Mocer.Garage
 {
-    public enum PurchaseResult { Ok, AlreadyOwned, NotEnoughMoney, NotOwned, Unknown, NotCompatible }
+    /// <summary>買い物の結果。NotOnSale = まだ売っていない（ストーリーをクリアしたら買える車。2026-12-07）</summary>
+    public enum PurchaseResult { Ok, AlreadyOwned, NotEnoughMoney, NotOwned, Unknown, NotCompatible, NotOnSale }
 
     /// <summary>
     /// ガレージでの買い物と付け替え（画面は扱わない）。セーブデータ（PlayerProfile）だけを書き換える。
@@ -155,12 +156,19 @@ namespace Mocer.Garage
 
         public static bool OwnsCar(PlayerProfile profile, string carId) => OwnedCars(profile).Contains(carId);
 
+        /// <summary>
+        /// その車が、いまガレージで売っているか。ストーリーをクリアしたら買える車（御堂の車）は、クリアするまで売っていない
+        /// （ユーザー: 「プレイヤーはクリア後に変えるようになる感じにしたい」、2026-12-07）。
+        /// </summary>
+        public static bool OnSale(PlayerProfile profile, CarModel model) => !model.afterStoryClear || profile.story.cleared;
+
         /// <summary>車を買う（買ったらその車に乗り換える）。セッティングはその車の値から始まる。</summary>
         public static PurchaseResult BuyCar(PlayerProfile profile, string carId)
         {
             CarModel model = CarCatalog.Models.Find(m => m.id == carId);
             if (model == null) return PurchaseResult.Unknown;
             if (OwnsCar(profile, carId)) return PurchaseResult.AlreadyOwned;
+            if (!OnSale(profile, model)) return PurchaseResult.NotOnSale;
             if (!profile.TrySpend(model.price)) return PurchaseResult.NotEnoughMoney;
             CarSpec spec = model.create();
             profile.storedCars.Add(new StoredCar { carId = carId, tuning = TuningSetup.FromSpec(spec), paint = model.defaultPaint });

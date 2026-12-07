@@ -227,6 +227,14 @@ namespace Mocer.Tests
             car.Teleport(f.position + f.up * 0.05f - f.right * 1.6f, f.Rotation); // 左に寄せて止まる
             input.inputLocked = true;
             yield return WaitUntil(() => drive.Rival != null, 5f, "後ろから車が来る");
+            // 後ろから来る車は、御堂の車 Yogiri 280R（ユーザーの四面図 M1）。図のとおり、描いたスポイラーとカナードなどが出ている
+            Assert.AreEqual("Yogiri 280R", drive.Rival.spec.displayName);
+            Transform model = drive.Rival.transform.Find("Visual/Model");
+            Assert.IsNotNull(model, "3D モデルで作る");
+            Assert.IsTrue(model.Find("Wing_Duck").gameObject.activeSelf, "描いたスポイラー（段階 1）");
+            Assert.IsFalse(model.Find("Wing_GT").gameObject.activeSelf, "GT ウイングは出さない");
+            foreach (string part in CarFactory.FullAeroParts)
+                Assert.IsTrue(model.Find(part).gameObject.activeSelf, $"描いた {part} も出す");
             yield return WaitUntil(() => drive.Overtaken, 40f, "後ろの車に抜かれる");
             Assert.Less(Vector3.Angle(drive.Rival.transform.up, Vector3.up), 60f, "抜いた車はひっくり返っていない");
 

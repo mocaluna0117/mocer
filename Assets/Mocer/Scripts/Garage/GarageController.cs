@@ -127,6 +127,10 @@ namespace Mocer.Garage
             {
                 GameMessages.Post($"お金が足りません（{model.name} ¥{model.price:N0} / 所持金 ¥{Profile.money:N0}）", new Color(1f, 0.5f, 0.4f));
             }
+            else if (r == PurchaseResult.NotOnSale)
+            {
+                GameMessages.Post($"{model.name}は、ストーリーをクリアすると買えます", new Color(1f, 0.5f, 0.4f));
+            }
             return r;
         }
 

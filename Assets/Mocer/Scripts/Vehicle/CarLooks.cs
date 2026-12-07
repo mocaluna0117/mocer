@@ -13,6 +13,13 @@ namespace Mocer.Vehicle
 
         /// <summary>GT ウイングの形（CarLooks.WingStyles の番号）。3D モデルのある車で、wing が 2 のときだけ使う。見た目だけ。</summary>
         public int wingStyle;
+
+        /// <summary>
+        /// 相手の車だけで使う: ウイングの段階に関係なく、フルエアロの部品（スプリッター・カナード・サイドスカート）を出す。
+        /// 御堂の車を、ユーザーの図のとおりの姿（描いたスポイラー = 段階 1 + カナードなど）で出すため（2026-12-07）。
+        /// プレイヤーの車は使わない（ガレージのエアロパーツの決まりのまま。見た目だけで、走りは変わらない）。
+        /// </summary>
+        public bool forceFullAero;
     }
 
     /// <summary>選べる色。</summary>

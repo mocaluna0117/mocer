@@ -397,8 +397,9 @@ namespace Mocer.Garage
             foreach (CarModel model in CarCatalog.Models)
             {
                 if (model.grade != carGrade) continue;
-                RectTransform row = Row(content, y, 86);
                 bool owned = GarageLogic.OwnsCar(profile, model.id);
+                if (!owned && !GarageLogic.OnSale(profile, model)) continue; // まだ売っていない車（ストーリーをクリアしたら出る）は見せない
+                RectTransform row = Row(content, y, 86);
                 bool current = profile.currentCar == model.id;
                 Label(row, 10, 4, 290, 22, 15, FontStyle.Bold).text = model.name;
                 Label(row, 10, 26, 290, 20, 13).text = $"{CarStatsText(model)}   {(owned ? "持っている" : model.price == 0 ? "" : $"¥{model.price:N0}")}";

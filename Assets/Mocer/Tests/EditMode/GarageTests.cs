@@ -263,6 +263,32 @@ namespace Mocer.Tests
         }
 
         [Test]
+        public void 御堂の車はストーリーをクリアするまで売っておらず_クリアしたら買える()
+        {
+            // ユーザー: 「プレイヤーはクリア後に変えるようになる感じにしたい」（2026-12-07）
+            var profile = new PlayerProfile { money = 999999 };
+            CarModel yogiri = CarCatalog.Models.Find(m => m.id == "yogiri");
+            Assert.IsNotNull(yogiri, "御堂の車（Yogiri 280R）が車の一覧にある");
+            Assert.IsTrue(yogiri.afterStoryClear);
+            Assert.IsFalse(GarageLogic.OnSale(profile, yogiri), "クリアするまでは売っていない");
+            Assert.AreEqual(PurchaseResult.NotOnSale, GarageLogic.BuyCar(profile, "yogiri"));
+            Assert.AreEqual(999999, profile.money, "お金は減らない");
+            Assert.IsFalse(GarageLogic.OwnsCar(profile, "yogiri"));
+
+            profile.story.cleared = true;
+            Assert.IsTrue(GarageLogic.OnSale(profile, yogiri), "クリアしたら売っている");
+            Assert.AreEqual(PurchaseResult.Ok, GarageLogic.BuyCar(profile, "yogiri"));
+            Assert.AreEqual("yogiri", profile.currentCar);
+            Assert.AreEqual(999999 - yogiri.price, profile.money);
+
+            // ほかの車は、クリアしなくても売っている
+            foreach (CarModel m in CarCatalog.Models)
+                if (m.id != "yogiri") Assert.IsTrue(GarageLogic.OnSale(new PlayerProfile(), m), m.name);
+            // 古いセーブ（cleared の項目が無い）は、クリアしていない扱い
+            Assert.IsFalse(JsonUtility.FromJson<PlayerProfile>("{\"money\":5000,\"story\":{\"started\":true}}").story.cleared);
+        }
+
+        [Test]
         public void 車種が増える前のセーブは_最初の車のデータとして読み込まれる()
         {
             string json = "{\"version\":1,\"money\":87000,\"ownedParts\":[\"engine1\"],\"installedParts\":[\"engine1\"],\"tireCompound\":\"drift\"," +

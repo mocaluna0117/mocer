@@ -93,6 +93,18 @@ namespace Mocer.Tests
         }
 
         [Test]
+        public void 序章で抜いていく御堂の車は_Yogiri280Rの図のとおりの姿()
+        {
+            // 御堂の車は、ユーザーの四面図 M1 から作った Yogiri 280R（2026-12-07。それまでは Oboro GT で代わりにしていた）
+            Assert.AreEqual("yogiri", StoryDrive.RivalCarId);
+            Assert.AreEqual("Yogiri 280R", CarCatalog.Find(StoryDrive.RivalCarId).name, "車の一覧にある（無い id は最初の車になってしまう）");
+            // 序章の姿: 描いたスポイラー（ウイングの段階 1）と、描いたカナードなど（フルエアロの部品）
+            CarLook look = MidoCar.Look(0);
+            Assert.AreEqual(1, look.wing);
+            Assert.IsTrue(look.forceFullAero);
+        }
+
+        [Test]
         public void 序章の車選びは区分はじめの6台で_安い順()
         {
             var cars = StoryLogic.StarterCars();

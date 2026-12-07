@@ -476,6 +476,44 @@ namespace Mocer.Vehicle
         }
 
         /// <summary>
+        /// 御堂 怜（ライバル）の車「Yogiri 280R」（夜霧。枠 M1。90 年代の FR）。2.5L 直列6気筒ターボ・約280馬力・1350kg。
+        /// 速く、よく曲がり、滑らせても後ろが粘る（走り屋のエースの車）。ユーザーの四面図 M1 から Claude が Blender で作った 3D モデル（2026-12-07）。
+        /// ストーリーをクリアするまでは、ガレージで買えない（CarModel.afterStoryClear）。
+        /// </summary>
+        public static CarSpec CreateFRTurboSixCoupe()
+        {
+            var spec = ScriptableObject.CreateInstance<CarSpec>();
+            spec.name = "Yogiri280R";
+            spec.displayName = "Yogiri 280R";
+            var size = new Vector3(1.815f, 1.355f, 4.446f); // 3D モデルのボディの大きさ（幅・高さ・長さ）
+            // style = GT は、エンジンの音を 6 気筒にするため（CarAudio は GT の形を 6 気筒の音にしている）
+            spec.body = new BodySpec { mass = 1350f, wheelbase = 2.525f, frontWeightRatio = 0.54f, comHeight = 0.47f,
+                                       inertia = InertiaFor(1350f, size), size = size, groundClearance = 0.13f, style = BodyStyle.GT,
+                                       visualModel = "Yogiri280R" }; // ユーザーの四面図 M1 から Claude が Blender で作った 3D モデル（2026-12-07）
+            spec.front = Axle(1.51f, 42000f, 2800f, 4900f, 15000f, 0.317f, 0.235f, 1.2f, -1.6f,
+                              new TireParams { peakFrictionLat = 1.10f, peakFrictionLong = 1.12f });
+            // 後輪は前より少しグリップを落とし、滑ってからも粘る（Kaze 200T と同じ考え方。力が大きいぶん、後ろのタイヤを太くした）
+            spec.rear = Axle(1.51f, 36000f, 2500f, 4400f, 6500f, 0.317f, 0.245f, 1.3f, -1.0f,
+                             new TireParams { peakFrictionLat = 1.03f, peakFrictionLong = 1.07f, slideGripRatio = 0.86f });
+            // 2.5L・直列6気筒ターボ（最大トルク約378N·m/4800rpm、最高出力約280馬力/6400rpm）
+            spec.engine = new EngineSpec
+            {
+                torqueCurve = LinearCurve(500f, 110f, 1000f, 150f, 2000f, 235f, 2800f, 320f, 3600f, 372f, 4800f, 378f,
+                                          5600f, 355f, 6400f, 312f, 7000f, 270f, 7400f, 230f),
+                idleRpm = 850f, redlineRpm = 7200f, inertia = 0.22f, frictionBase = 17f, frictionPerKrpm = 10f,
+                turbo = true, boostGain = 0.75f, spoolStartRpm = 2000f, fullBoostRpm = 3500f, turboLag = 0.45f
+            };
+            spec.gearbox = new GearboxSpec { ratios = new[] { 3.25f, 1.955f, 1.31f, 1.000f, 0.753f }, reverseRatio = 3.38f, finalDrive = 3.92f,
+                                             shiftTime = 0.22f, clutchMaxTorque = 560f, launchRpmStart = 1300f, launchRpmFull = 4200f,
+                                             upshiftRpm = 6900f, downshiftRpm = 2700f };
+            spec.differential = new DifferentialSpec { type = DifferentialType.LimitedSlip, preloadTorque = 90f, lockPower = 0.6f, lockCoast = 0.45f };
+            spec.brakes = new BrakeSpec { maxTorque = 6200f, frontBias = 0.64f, handbrakeTorque = 2800f };
+            spec.steering = new SteeringSpec { maxAngleDeg = 40f };
+            spec.aero = new AeroSpec { dragArea = 0.60f, downforceFront = 0.05f, downforceRear = 0.10f };
+            return spec;
+        }
+
+        /// <summary>
         /// (rpm, トルク) の組を順に並べて、点と点を直線でつないだカーブを作る。
         /// </summary>
         public static AnimationCurve LinearCurve(params float[] rpmAndTorque)

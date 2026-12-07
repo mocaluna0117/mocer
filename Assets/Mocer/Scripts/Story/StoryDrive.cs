@@ -37,8 +37,8 @@ namespace Mocer.Story
         public const float DriftLineAt = 0.45f;
         public const float RivalAt = 0.70f;
 
-        /// <summary>後ろから来る車（御堂の車。ユーザーが M1 を描くまでは Oboro GT の暗い色で代わりにする）。</summary>
-        public const string RivalCarId = "oboro";
+        /// <summary>後ろから来る車（御堂の車 Yogiri 280R。ユーザーの四面図 M1 から作った。2026-12-07 までは Oboro GT の暗い色で代わりにしていた）。</summary>
+        public const string RivalCarId = MidoCar.CarId;
 
         DriveKind kind;
         StoryScript script;
@@ -228,9 +228,9 @@ namespace Mocer.Story
             TrackFrame f = path.Evaluate(d);
 
             CarSpec spec = CarCatalog.Create(RivalCarId);
-            var look = new CarLook { paint = new Color(0.16f, 0.17f, 0.19f), rim = new Color(0.1f, 0.1f, 0.11f), wing = 1 };
+            CarLook look = MidoCar.Look(Mocer.Save.GameProfile.Current.story.chapter);
             Rival = CarFactory.Create(spec, true, null, look);
-            Rival.gameObject.name = "Rival_御堂（仮の車）";
+            Rival.gameObject.name = "Rival_御堂（Yogiri 280R）";
             SceneManager.MoveGameObjectToScene(Rival.gameObject, gameObject.scene);
             Rival.Teleport(f.position + f.up * 0.05f, f.Rotation);
             float speed = Mathf.Clamp(Mathf.Abs(car.SpeedKmh) + 20f, 60f, 100f);
@@ -433,6 +433,30 @@ namespace Mocer.Story
             rt.anchoredPosition = new Vector2(x, y);
             rt.sizeDelta = new Vector2(width, height);
             return rt;
+        }
+    }
+
+    /// <summary>
+    /// 御堂 怜の車（Yogiri 280R）の、章ごとの見た目。
+    /// ユーザー: エアロは「物語が進むにつれ、性能が良さそうなやつに変わっていく感じにしたい」（2026-12-07）。
+    /// 章ごとに、リアウイングの段階（CarLook.wing）・GT ウイングの形・フルエアロの部品を出すかを、ここで決める。
+    /// いまは序章だけ: ユーザーの図のとおりの姿（描いたスポイラー = 段階 1 + カナード・スプリッター・サイドスカート）。
+    /// あとの章の姿はユーザーと決める（docs/car-looks.md の「Yogiri 280R」）。見た目だけで、走りは変わらない。
+    /// </summary>
+    public static class MidoCar
+    {
+        public const string CarId = "yogiri";
+
+        /// <summary>その章で、御堂の車をどう見せるか（色はいまは暗い色。ユーザーが決めたら替える）。</summary>
+        public static CarLook Look(int chapter)
+        {
+            return new CarLook
+            {
+                paint = new Color(0.16f, 0.17f, 0.19f),
+                rim = new Color(0.1f, 0.1f, 0.11f),
+                wing = 1,             // 描いたスポイラー
+                forceFullAero = true, // 描いたカナード・スプリッター・サイドスカート
+            };
         }
     }
 }

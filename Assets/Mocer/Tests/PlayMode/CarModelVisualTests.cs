@@ -229,6 +229,7 @@ namespace Mocer.Tests
                 TestProfileIsolation.ClearSave();
                 PlayerProfile profile = GameProfile.Current;
                 profile.money = 999999;
+                profile.story.cleared = true; // ストーリーをクリアしたら買える車（御堂の車 Yogiri 280R）も買えるように
                 Assert.AreEqual(PurchaseResult.Ok, GarageLogic.BuyCar(profile, model.id), displayName + " を買う");
                 profile.ownedParts.Add("aero2");
                 GarageLogic.Install(profile, "aero2");

@@ -319,7 +319,7 @@ namespace Mocer.Vehicle
         /// - ボディと部品は「Visual/Model」の下。材料は名前（Paint・Glass など）を見て、URP の材料に付け替える
         ///   （ボディの色・ホイールの色・ガラス・タイヤ・ライトは、仮ボディと同じ材料 m を使う。シーンの相手の車の色もこれで付く）
         /// - リアウイングは、段階 0 = リップ・1 = ダックテール・2 = GT ウイング（形は look.wingStyle）。
-        ///   段階 2（フルエアロ）のときだけ、スプリッター・カナード・サイドスカートも出す
+        ///   段階 2（フルエアロ）のときだけ、スプリッター・カナード・サイドスカートも出す（相手の車は look.forceFullAero でも出す）
         /// - 車輪は、走り（CarSpec）の位置に置いた 4 つのピボット（VehicleController が動かす）の下に、モデルの車輪を写して置く。
         ///   ブレーキは回らないので、別の入れ物（Brake_FL など）に入れ、VehicleController が位置と向きだけを合わせる
         /// </summary>
@@ -354,10 +354,11 @@ namespace Mocer.Vehicle
             string wingPart = wing <= 0 ? "Wing_Lip" : wing == 1 ? "Wing_Duck" : CarLooks.WingStyles[style].part;
             foreach (Transform part in model.transform)
                 if (part.name.StartsWith("Wing_")) part.gameObject.SetActive(part.name == wingPart);
+            bool fullAero = wing >= 2 || (look != null && look.forceFullAero); // 相手の車は、段階に関係なく出すことがある（御堂の車）
             foreach (string name in FullAeroParts)
             {
                 Transform part = model.transform.Find(name);
-                if (part != null) part.gameObject.SetActive(wing >= 2);
+                if (part != null) part.gameObject.SetActive(fullAero);
             }
 
             // 車輪とブレーキ

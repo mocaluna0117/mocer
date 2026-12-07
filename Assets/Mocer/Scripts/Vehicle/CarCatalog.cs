@@ -13,6 +13,12 @@ namespace Mocer.Vehicle
         public Func<CarSpec> create;
         public int defaultPaint;     // 買ったときのボディの色（CarLooks.Paints の番号）
         public string grade = CarCatalog.GradeMiddle; // 区分（docs/car-lineup.md の「はじめ」「中」など）。ガレージの一覧を区分ごとに分けて見せる
+
+        /// <summary>
+        /// ストーリーを最後までクリアしたら、ガレージで買えるようになる車か（御堂の車。2026-12-07）。
+        /// それまでは、ガレージの一覧に出ず、買えない（Garage.GarageLogic.OnSale）。
+        /// </summary>
+        public bool afterStoryClear;
     }
 
     public static class CarCatalog
@@ -48,6 +54,11 @@ namespace Mocer.Vehicle
                            description = "MR・1.8L高回転・約190馬力・1000kg。よく曲がるが、限界を超えると急に回る" },
             new CarModel { id = "ikazuchi", name = "Ikazuchi 4WD", price = 260000, create = CarSpecFactory.CreateAWDSedan, defaultPaint = 4,
                            description = "4WD・2.0Lターボ・約300馬力・1420kg。立ち上がりと雨に強い。サイドブレーキで向きは変えられるが、ドリフトは続けにくい" },
+            // 御堂 怜（ライバル）の車（枠 M1。ユーザーの四面図 M1 から。名前はユーザーが選んだ。2026-12-07）。
+            // ユーザー: 「プレイヤーはクリア後に変えるようになる感じにしたい」→ ストーリーをクリアするまでは、ガレージに出ない。値段は仮
+            new CarModel { id = "yogiri", name = "Yogiri 280R", price = 340000, create = CarSpecFactory.CreateFRTurboSixCoupe, defaultPaint = 2,
+                           afterStoryClear = true,
+                           description = "FR・2.5L直列6気筒ターボ・約280馬力・1350kg。御堂 怜と同じ型。速く、よく曲がり、滑らせても後ろが粘る" },
             new CarModel { id = "oboro", name = "Oboro GT", price = 380000, create = CarSpecFactory.CreateFRGT, defaultPaint = 3,
                            description = "FR・ツインターボ・約320馬力・1480kg。いちばん速いが、重くて止まりにくい" },
         };
