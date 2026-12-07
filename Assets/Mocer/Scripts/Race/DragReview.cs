@@ -403,7 +403,8 @@ namespace Mocer.Race
             else if (tcsAtGo && hasPlan && !plan.tcs)
             {
                 // TCS は、空転が小さくてもアクセルを戻してしまうので、力の強くない車では遅くなる（全部の車で測った）
-                advice.Add($"TCS（空転を抑える装置）が入っていた。この車は {tcsKey} で切ったほうが速い（発進の目安: {target}）");
+                // 回転の上限で待つなら TCS を入れたほうが速い車もあるので、「切る」と「回転を目安に合わせる」を一緒に言う
+                advice.Add($"TCS（空転を抑える装置）が入っていた。この車は、{tcsKey} で TCS を切って、発進の回転を目安（{target}）に合わせると速い");
             }
 
             if (manual)

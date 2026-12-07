@@ -255,7 +255,7 @@ namespace Mocer.Tests
             slow.review.Finish(slow.Run(0.85f, 2.6f, 15f), null);
             List<string> b = slow.review.Advice("E", "M", "左Shift", "2");
             Assert.AreEqual(3, b.Count, string.Join("\n", b));
-            StringAssert.Contains("TCS（空転を抑える装置）が入っていた。この車は 2 で切ったほうが速い（発進の目安: 3,000rpm）", b[0], "発進のことは、反応より先");
+            StringAssert.Contains("TCS（空転を抑える装置）が入っていた。この車は、2 で TCS を切って、発進の回転を目安（3,000rpm）に合わせると速い", b[0], "発進のことは、反応より先");
             StringAssert.Contains("反応が 0.850秒", b[1]);
             StringAssert.Contains("3つ目の 0.5 秒あとに緑", b[1], "信号の柱のこつ");
             StringAssert.Contains("M で MT にして", b[2]);

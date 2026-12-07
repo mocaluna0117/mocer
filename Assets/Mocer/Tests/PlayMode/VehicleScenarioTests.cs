@@ -2211,9 +2211,10 @@ namespace Mocer.Tests
         /// → と ↑ を押しっぱなしで円を描く（序章の「はじめてのドリフト」に近い）。キーボードの補助あり / 切（発進の空転抑制も切）、乾いた / 濡れた路面。
         /// 落とす（0.35）と落とさない（0）を比べ、数値を残す。
         /// 確かめること: 落とさないときに、どれかの場面で本当に 1.5 を超えている（この比べ方に意味がある）。
-        /// キーボードの補助あり（初期の設定）では、スピンするか・角度・速さが変わらない。
-        /// 補助を切ると変わる場面がある（2026-12-07: 15km/h から乾いた路面で、落とさないと平均 38° でゆっくり回り続け、落とすとスピン）。
-        /// それは数値を残すだけにする（docs/drag-race.md 5 節）。
+        /// 止まった所から発進した直後（キーボードの「発進の空転抑制」が効いている間）は、スピンするか・角度・速さが変わらない。
+        /// 走ってきて遅いコーナーに入った場面（発進の空転抑制は効かない）では、15km/h で全開・切りきりを続けると、
+        /// 落とさないと平均 40° 前後でゆっくり回り続け、落とすとスピンする（ドリフト補助の入 / 切どちらも。Kaze 200T とユーザーの Oboro GT。
+        /// 20・25km/h は変わらない。2026-12-07）。それは数値を残すだけにする（docs/drag-race.md 5 節）。
         /// </summary>
         [Test]
         public void 大きな空転で力を落とす変更_スリップ率が1点5を超える低速の円でどれだけ変わるか()
@@ -2250,13 +2251,40 @@ namespace Mocer.Tests
                 }
                 if (assistOn)
                 {
-                    string where = $"補助あり {entry}km/h 濡れ{wet}";
+                    string where = $"発進の空転抑制あり {entry}km/h 濡れ{wet}";
                     Assert.AreEqual(res[0].spun, res[1].spun, $"{where}: スピンするかが変わった");
                     Assert.AreEqual(res[0].maxAngle, res[1].maxAngle, 1f, $"{where}: いちばん大きい角度が変わった");
                     Assert.AreEqual(res[0].meanSpeed, res[1].meanSpeed, 1f, $"{where}: 速さが変わった");
                 }
             }
-            Report("大きな空転で力を落とす変更と、低速で → と ↑ を押しっぱなしの円（Kaze 200T・6 秒）:" + sb);
+            // 走ってきて遅いコーナーに入った場面: ゲームでは、いちど 11km/h より遅くならないと「発進の空転抑制」は効かない
+            // （DriveAssist の launching）。テストの車は止まった所から始めたことになるので、抑制を 0 にしてそろえる。
+            // ユーザーの Oboro GT（ユーザーのパーツ）と Kaze 200T で、ゲームのドリフト補助 入 / 切（きっかけ補助だけ）、15・20・25km/h（数値を残すだけ）
+            foreach (string id in new[] { "oboro_user", "kaze200t" })
+            foreach (bool assistOn in new[] { true, false })
+            foreach (float entry in new[] { 15f, 20f, 25f })
+            {
+                sb.Append($"\n  {CarLabel(id)} 走ってきた所から ドリフト補助{(assistOn ? "入" : "切")} {entry:0}km/h 乾き:");
+                foreach (float loss in new[] { 0f, 0.35f })
+                {
+                    TearDown(); SetUp(); UseCatalogCar(id);
+                    SetSpinLoss(loss, 1.5f, 4f);
+                    ControlProfile profile = ControlProfile.Keyboard();
+                    profile.driftStart = assistOn;
+                    profile.launchTraction = 0f;
+                    float maxKappa = 0f, over = 0f;
+                    DriftResult r = Drive(profile, entry, 1, 6f, (t, seen) =>
+                    {
+                        float kappa = Mathf.Max(car.Wheels[2].slipRatio, car.Wheels[3].slipRatio);
+                        maxKappa = Mathf.Max(maxKappa, kappa);
+                        if (kappa > 1.5f) over += Dt;
+                        return new RawInput { steer = 1f, throttle = 1f };
+                    });
+                    sb.Append($"  [落とし{loss:0.00}: {(r.spun ? "スピン" : "スピンなし")} 最大{r.maxAngle:0}° 後半の平均{r.meanAngle:0}°・{r.meanSpeed:0}km/h" +
+                              $" 回った角度{r.totalYaw:0}° スリップ率の最大{maxKappa:0.0}（1.5 超え {over:0.0}秒）]");
+                }
+            }
+            Report("大きな空転で力を落とす変更と、低速で → と ↑ を押しっぱなしの円（6 秒）:" + sb);
             Assert.IsTrue(crossed, "どの場面でもスリップ率が 1.5 に届かない（比べる意味がない）");
         }
 
