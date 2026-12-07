@@ -44,3 +44,8 @@ crashlytics-build.properties
 # Assets の中の .pdb（ひな形の部品のデバッグ情報）は入れる。
 # 入れないと .meta だけが残り、取り出したときに Unity がその .meta を消してしまう
 !/[Aa]ssets/**/*.pdb
+
+# 登場人物の 3D モデル（VRoid Studio で作った VRM）は公開しない（ユーザーの指示、2026-12-08。売る予定のため）
+# Unity に読み込んだあとにできるファイルも、公開しない場所に置く
+/design/characters/
+*.vrm
