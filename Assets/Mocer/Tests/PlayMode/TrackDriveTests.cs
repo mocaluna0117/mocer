@@ -2,6 +2,7 @@ using System.Collections;
 using System.Text;
 using NUnit.Framework;
 using Mocer.Controls;
+using Mocer.Hud;
 using Mocer.Race;
 using Mocer.Tracks;
 using Mocer.Vehicle;
@@ -317,8 +318,49 @@ namespace Mocer.Tests
             DriveResult r = DriveRun(480f, 0.8f, laps: 3);
             ReportRun("サーキット", r);
             TrackDefinition def = Object.FindAnyObjectByType<TrackRuntime>().definition;
-            RunResult result = Object.FindAnyObjectByType<CourseSession>().Result;
+            CourseSession session = Object.FindAnyObjectByType<CourseSession>();
+            RunResult result = session.Result;
             Debug.Log($"[SCENARIO] サーキット タイムアタックの結果: {(result == null ? "なし" : $"ベストラップ{LapTimer.Format(result.time)} ランク{result.rank} 賞金¥{result.prize:N0} 各周[{string.Join(" / ", result.laps)}]")}");
+
+            // コーナーごとの振り返り: ベストの周を振り返り、結果の欄に出る
+            CornerReview review = session.Review;
+            Assert.IsNotNull(review, "タイムアタックでは振り返りを記録する");
+            Assert.IsTrue(review.HasContent);
+            Assert.AreEqual(3, review.Laps.Count, "3 周ぶん記録した");
+            Assert.IsTrue(review.Chosen.valid);
+            Assert.AreEqual(result.time, review.Chosen.lapTime, 0.001f, "振り返るのはベストラップ");
+            float sum = 0f;
+            foreach (CornerStats s in review.Chosen.stats) sum += s.time;
+            Assert.AreEqual(review.Chosen.lapTime, sum, 0.3f, "コーナーごとの時間を足すと、ほぼその周のタイム");
+            Debug.Log("[SCENARIO] サーキット コーナーごとの振り返り（自動運転）\n" + string.Join("\n", review.FactLines()) + "\n" +
+                      string.Join("\n", review.Advice()) + "\n" + string.Join("\n", review.Tips("Q")));
+            var hud = Object.FindAnyObjectByType<Mocer.Hud.TelemetryHUD>();
+            if (hud != null && hud.Canvas != null)
+            {
+                hud.Refresh();
+                Canvas canvas = hud.Canvas;
+                canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                canvas.worldCamera = Camera.main;
+                canvas.planeDistance = 0.5f;
+                Canvas.ForceUpdateCanvases();
+                SkidPadSceneTestsCapture.Save(Camera.main, "Logs/corner_review.png", 1280, 720);
+
+                // 直すところが 3 つ（いちばん長い文）のとき: 欄が右下のお金の欄（上端 600）に届かない
+                session.SetReviewForTest(WorstCaseReview(review));
+                GameMessages.Post("タイヤが残り 18%（グリップ -20%）。とても滑りやすいので、N で新品に交換しよう（¥15,000）", Color.white, 8f);
+                hud.Refresh();
+                Canvas.ForceUpdateCanvases();
+                SkidPadSceneTestsCapture.Save(Camera.main, "Logs/corner_review_advice.png", 1280, 720);
+                RectTransform panel = null;
+                foreach (RectTransform rt in canvas.GetComponentsInChildren<RectTransform>())
+                    if (rt.name == "Review") panel = rt;
+                Assert.IsNotNull(panel, "振り返りの欄が出ている");
+                float top = -panel.anchoredPosition.y, bottom = top + panel.sizeDelta.y;
+                Debug.Log($"[SCENARIO] 振り返りの欄（直すところ 3 つ・お知らせあり）: 上端 {top:0}・下端 {bottom:0}（画面の下端 720）");
+                Assert.Greater(top, 324f, "振り返りの欄は、左上の速度の欄（下端 324）より下");
+                Assert.Less(bottom, 712f, "振り返りの欄が、画面の下からはみ出さない");
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            }
             yield return Unload();
 
             Assert.IsNotNull(result, "3周走ると結果が出る");
@@ -331,6 +373,48 @@ namespace Mocer.Tests
             Assert.That(r.time, Is.InRange(70f, 160f), "ラップタイム");
             Assert.Less(r.maxLateral, def.HalfWidth, "路面の上を走っている");
             Assert.Less(r.maxVertical, 1.5f, "路面を突き抜けたり飛んだりしていない");
+        }
+
+        /// <summary>
+        /// 直すところが 3 つ出る振り返り（画面の大きさを確かめる用）。本当のコーナーの区切りを使い、
+        /// 前の走り（問題なし）と比べて、3 つのコーナーで「ギアが高い・深い角度・はみ出し」をすべて出す。
+        /// </summary>
+        static CornerReview WorstCaseReview(CornerReview real)
+        {
+            CornerReview Make() => new CornerReview(real.corners, real.runLength, real.halfWidth, real.offTrackMargin, real.loop)
+            { carId = "test_worst_case", eventId = "test_worst_case" };
+            CornerSample Clean(float x) => new CornerSample
+            {
+                position = x, lateral = 1f, speedKmh = 100f, gear = 3, autoShift = true, throttle = 1f, slipAngleDeg = 3f,
+                rpm = 6000f, powerRatio = 0.92f, lowerRpm = 8100f, lowerPowerRatio = 0.6f, lowerRpmLimit = 6900f,
+            };
+            CornerReview previous = Make();
+            previous.BeginLap(1);
+            for (float x = 0f; x < real.runLength; x += 1f) previous.Sample(Clean(x), 0.03f);
+            previous.EndLap(real.runLength * 0.03f, true);
+            previous.Finish();
+
+            CornerReview worst = Make();
+            worst.BeginLap(2);
+            var flagged = new System.Collections.Generic.HashSet<int> { 1, 2, 5 };
+            for (float x = 0f; x < real.runLength; x += 1f)
+            {
+                CornerSample s = Clean(x);
+                float dt = 0.03f;
+                int i = worst.CornerIndexAt(x);
+                CornerInfo c = real.corners[i];
+                if (flagged.Contains(i))
+                {
+                    dt = 0.034f;
+                    s.speedKmh = 70f + Mathf.Abs(x - c.apex) * 0.2f;
+                    if (x < c.apex) { s.gear = 4; s.rpm = 2900f; s.powerRatio = 0.38f; s.lowerRpm = 3900f; s.lowerPowerRatio = 0.56f; }
+                    else if (x < c.apex + 60f) { s.slipAngleDeg = 38f; s.lateral = x > c.apex + 40f ? -7.9f : -4f; }
+                }
+                worst.Sample(s, dt);
+            }
+            worst.EndLap(real.runLength * 0.031f, true);
+            worst.Finish();
+            return worst;
         }
 
         [UnityTest]

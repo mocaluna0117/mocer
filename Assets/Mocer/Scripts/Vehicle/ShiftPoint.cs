@@ -42,6 +42,37 @@ namespace Mocer.Vehicle
         static float Torque(EngineSpec e, float rpm) => Mathf.Max(0f, e.torqueCurve.Evaluate(rpm));
 
         /// <summary>
+        /// その回転で出る力（馬力）が、いちばん力の出る回転の何割か（0〜1）。
+        /// 馬力は「トルク × 回転」に比例する。コーナーの振り返りで「ギアが高すぎて、力の出ない回転だった」を見分けるのに使う。
+        /// </summary>
+        public static float PowerRatio(EngineSpec e, float rpm) => PowerRatio(e, rpm, MaxPower(e));
+
+        /// <summary>PowerRatio の、いちばん大きい力（MaxPower）を先に求めておく形（毎ステップ呼ぶとき用）。</summary>
+        public static float PowerRatio(EngineSpec e, float rpm, float maxPower)
+        {
+            float r = Mathf.Min(rpm, e.redlineRpm);
+            return maxPower > 0f ? Torque(e, r) * r / maxPower : 0f;
+        }
+
+        /// <summary>いちばん大きい「トルク × 回転」（回転の上限まで、50rpm きざみで探す）。</summary>
+        public static float MaxPower(EngineSpec e)
+        {
+            float max = 0f;
+            for (float rpm = e.idleRpm; rpm <= e.redlineRpm; rpm += 50f) max = Mathf.Max(max, Torque(e, rpm) * rpm);
+            return max;
+        }
+
+        /// <summary>車速から求めた、ギア gear でのエンジン回転数 [rpm]（RoadRpm のギアを選べる形）。</summary>
+        public static float RoadRpmInGear(VehicleController car, int gear)
+        {
+            if (car == null || car.Powertrain == null || car.Wheels == null || car.Wheels.Length < 4 || gear == 0) return 0f;
+            float radius = car.Wheels[2].radius;
+            if (radius <= 0f) return 0f;
+            float speed = Mathf.Max(0f, car.ForwardSpeed);
+            return speed / radius * 60f / (2f * Mathf.PI) * Mathf.Abs(car.Powertrain.TotalRatio(gear));
+        }
+
+        /// <summary>
         /// 車速から求めた、いまのギアでのエンジン回転数 [rpm]（駆動輪が空転していても、実際の速さに合った回転）。
         /// シフトのランプと AI のシフトの判断に使う。
         /// </summary>

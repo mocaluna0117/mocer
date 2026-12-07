@@ -86,6 +86,17 @@ namespace Mocer.Race
         /// <summary>いまのイベントの自己ベスト（無ければ null）。</summary>
         public EventRecord Record => GameProfile.Current.FindRecord(CurrentEvent.id);
 
+        /// <summary>
+        /// タイムアタックの、コーナーごとの振り返り（スタートラインを越えたら記録を始め、走り終わったら中身が決まる）。
+        /// ドリフトのイベントとストーリーの走りでは作らない（null）。
+        /// </summary>
+        public CornerReview Review { get; private set; }
+
+        // コースのコーナーの区切り（コースごとに 1 回だけ求めて、覚えておく。走行ラインの計算に少し時間がかかるため）
+        static readonly Dictionary<string, List<CornerInfo>> cornerCache = new Dictionary<string, List<CornerInfo>>();
+        List<CornerInfo> corners; // このコースのコーナーの区切り
+        float maxPower; // この車のいちばん大きい「トルク × 回転」（力の割合を出すのに使う）
+
         TrackDefinition def;
         TrackPath path;
         float offTrackTimer, wrongWayTimer;
@@ -113,6 +124,9 @@ namespace Mocer.Race
             Drift = new DriftScorer();
             car.resetPoseProvider = NearestPose;
             car.WallHit += OnWallHit;
+            // コーナーの区切り（振り返り用）は、ここで先に求めておく。走行ラインの計算に少し時間がかかるので、
+            // スタートラインを越えた瞬間に求めると、その瞬間だけ画面が止まるため（コースごとに 1 回だけ）
+            corners = CornersFor(def, path, RunLength);
             initialized = true;
         }
 
@@ -188,6 +202,7 @@ namespace Mocer.Race
                 SinceLastEvent += dt;
             }
             if (e == TimingEvent.Lap || e == TimingEvent.Finished) lapTimes.Add((Timer.LastLap.Value, Timer.LastLapValid));
+            UpdateReview(e, dt);
 
             // ドリフトの採点（計測中だけ）
             if (Mode == EventMode.Drift && Timer.Phase != TimingPhase.WaitingForStart)
@@ -275,7 +290,88 @@ namespace Mocer.Race
             result.moneyAfter = profile.money;
             ProfileTireLink.Store(car, profile);
             GameProfile.Save();
+            Review?.Finish(); // 振り返る周を決め、同じ車の前の走りと比べられるようにする
             Result = result;
+        }
+
+        /// <summary>
+        /// タイムアタックの振り返りの記録を進める（Timer を進めたあとに呼ぶ）。
+        /// スタートラインを越えたら始め、1 周ごと（峠はゴール）に区切る。
+        /// </summary>
+        void UpdateReview(TimingEvent e, float dt)
+        {
+            if (storyMode || Mode != EventMode.TimeAttack) return;
+            if (e == TimingEvent.Started)
+            {
+                Review = new CornerReview(corners, RunLength, def.HalfWidth, def.offTrackMargin, def.closed)
+                {
+                    carId = GameProfile.Current.currentCar,
+                    eventId = CurrentEvent.id
+                };
+                maxPower = ShiftPoint.MaxPower(car.spec.engine);
+                Review.BeginLap(1);
+                return;
+            }
+            if (Review == null || Review.Finished) return;
+            if (e == TimingEvent.Lap)
+            {
+                Review.EndLap(Timer.LastLap.Value, Timer.LastLapValid);
+                Review.BeginLap(Timer.Lap);
+            }
+            else if (e == TimingEvent.Finished)
+            {
+                Review.EndLap(Timer.LastLap ?? Timer.Time, Timer.LastLapValid);
+            }
+            else if (Timer.Phase == TimingPhase.Running)
+            {
+                Review.Sample(BuildReviewSample(), dt);
+            }
+        }
+
+        /// <summary>振り返りを差し替える（テスト用: 直すところが多いときの画面を確かめる）。</summary>
+        public void SetReviewForTest(CornerReview review) => Review = review;
+
+        /// <summary>振り返りに渡す、いまの車の状態。</summary>
+        CornerSample BuildReviewSample()
+        {
+            Powertrain pt = car.Powertrain;
+            EngineSpec engine = car.spec.engine;
+            int gear = pt.Gear;
+            float rpm = gear > 0 ? ShiftPoint.RoadRpmInGear(car, gear) : 0f;
+            float lowerRpm = gear > 1 ? ShiftPoint.RoadRpmInGear(car, gear - 1) : 0f;
+            // 周回コースは、この周のスタートラインからの距離にする（Progress は周を重ねると 1 周ぶんずつ増える）
+            float position = def.closed ? Progress.Progress - (Timer.Lap - 1) * RunLength : Progress.Progress;
+            return new CornerSample
+            {
+                position = position,
+                lateral = Progress.Lateral,
+                speedKmh = car.SpeedKmh,
+                gear = gear,
+                shifting = pt.IsShifting,
+                autoShift = pt.AutoShift,
+                throttle = car.command.throttle,
+                slipAngleDeg = Mathf.Abs(car.BodySlipAngleDeg),
+                rpm = rpm,
+                powerRatio = ShiftPoint.PowerRatio(engine, rpm, maxPower),
+                lowerRpm = lowerRpm,
+                lowerPowerRatio = gear > 1 ? ShiftPoint.PowerRatio(engine, lowerRpm, maxPower) : 0f,
+                // 1 段下げても、AT がすぐ上げ直さない回転まで（シフトアップの回転の 500rpm 手前）
+                lowerRpmLimit = car.spec.gearbox.upshiftRpm - 500f,
+            };
+        }
+
+        /// <summary>コースのコーナーの区切り（コースごとに 1 回だけ求める）。</summary>
+        static List<CornerInfo> CornersFor(TrackDefinition def, TrackPath path, float runLength)
+        {
+            string key = $"{def.id}|{runLength:0}";
+            if (!cornerCache.TryGetValue(key, out List<CornerInfo> corners))
+            {
+                // 雨などで変わらないよう、決まったグリップで求めた走行ラインを使う（画面の走行ラインとは別に作る）
+                var line = new RacingLine(path, def.HalfWidth, 1.7f);
+                corners = CornerReview.FindCorners(line, def.startDistance, runLength, def.sectors);
+                cornerCache[key] = corners;
+            }
+            return corners;
         }
 
         /// <summary>スタート位置に戻して、最初からやり直す。</summary>
@@ -284,6 +380,7 @@ namespace Mocer.Race
             Timer.Reset();
             Drift.Reset();
             Result = null;
+            Review = null;
             lapTimes.Clear();
             PlaceOnGrid();
         }

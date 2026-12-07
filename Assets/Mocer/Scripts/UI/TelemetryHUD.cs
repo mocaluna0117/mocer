@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Mocer.Controls;
 using Mocer.Environment;
 using Mocer.Race;
@@ -36,11 +37,16 @@ namespace Mocer.Hud
         static readonly Color Yellow = new Color(1f, 0.85f, 0.3f);
         static readonly Color Red = new Color(1f, 0.3f, 0.25f);
         static readonly Color Blue = new Color(0.3f, 0.8f, 1f);
+        static readonly Color Amber = new Color(1f, 0.72f, 0.3f);
 
         Font font;
         Canvas canvas;
         GameObject helpPanel, weatherPanel, timingPanel, driftPanel, resultPanel, moneyPanel, toastPanel, tirePanel;
         Text helpText, driftTotal, driftChain, resultTitle, resultValue, resultRank, resultPrize, resultInfo, resultToast, moneyText, toastText;
+        // 結果の欄の、コーナーごとの振り返り（タイムアタックのとき）
+        Text resultRankCaption, reviewTitle, reviewFacts, adviceTitle, adviceBody, tipsBody;
+        GameObject reviewPanel;
+        RectTransform resultRect, reviewRect;
         string lastHelp;
         PlayerDriverInput playerInput;
         WeatherSystem weather;
@@ -100,7 +106,8 @@ namespace Mocer.Hud
             if (canvas == null) return;
 
             canvas.enabled = visible && vehicle != null && vehicle.IsReady;
-            helpPanel.SetActive(showHelp);
+            // 結果（と振り返り）を出している間は、右上の操作説明を隠す（結果の欄を広く使うため）
+            helpPanel.SetActive(showHelp && !resultPanel.activeSelf);
             if (!canvas.enabled) return;
 
             timer -= Time.unscaledDeltaTime;
@@ -337,7 +344,11 @@ namespace Mocer.Hud
             RunResult r = session.storyMode ? null : session.Result; // ストーリーの走りは結果の枠を出さない（台詞で終わる）
             resultPanel.SetActive(r != null);
             tirePanel.SetActive(r == null && !hideTirePanel); // 横幅の狭い画面で結果と重ならないよう、結果の間はタイヤ欄を隠す
-            if (r == null) return;
+            if (r == null)
+            {
+                reviewPanel.SetActive(false);
+                return;
+            }
             CourseEvent ev = r.courseEvent;
             resultTitle.text = $"{session.Definition.displayName}  {ev.displayName}";
             if (ev.mode == EventMode.Drift)
@@ -354,8 +365,75 @@ namespace Mocer.Hud
                 : ev.mode == EventMode.Drift ? $"次のランクまで: {next.Value:N0}点以上"
                 : $"次のランクまで: {LapTimer.Format(next.Value)} 以内";
             string laps = r.laps.Count > 1 ? $"各周 {string.Join(" / ", r.laps)}\n" : "";
-            resultInfo.text = $"{(r.newBest ? "自己ベスト更新！\n" : "")}{laps}{nextText}\n所持金 ¥{r.moneyAfter:N0}";
+            resultInfo.text = $"{(r.newBest ? "自己ベスト更新！\n" : "")}{laps}{nextText}   所持金 ¥{r.moneyAfter:N0}";
+            RefreshReview(session.Review);
         }
+
+        /// <summary>シフトダウンのキーの名前（振り返りの文に使う）。</summary>
+        string ShiftDownKey => playerInput == null || playerInput.UsingKeyboard ? "Q" : "X(□)";
+
+        /// <summary>結果の欄の下に、タイムアタックのコーナーごとの振り返り（CornerReview）を出す。</summary>
+        void RefreshReview(CornerReview review)
+        {
+            bool show = review != null && review.HasContent;
+            reviewPanel.SetActive(show);
+            if (!show) return;
+            reviewTitle.text = "―― コーナーごとの振り返り ――";
+            reviewFacts.text = string.Join("\n", review.FactLines());
+            List<string> advice = review.Advice();
+            adviceTitle.text = advice.Count > 0 ? "直すと速くなるところ" : "直すところは見つかりませんでした";
+            var body = new System.Text.StringBuilder();
+            for (int i = 0; i < advice.Count; i++) body.Append(i > 0 ? "\n" : "").Append("・").Append(advice[i]);
+            if (advice.Count == 0)
+                body.Append(review.CanCompare ? "前の走りとの差が大きいコーナーで、走り方を変えて比べてみよう"
+                                              : "ドリフトとグリップで走り比べると、コーナーごとのタイムの差が出ます");
+            adviceBody.text = body.ToString();
+            List<string> tips = review.Tips(ShiftDownKey);
+            tipsBody.text = tips.Count > 0 ? "こつ\n" + string.Join("\n", tips) : "";
+            tipsBody.gameObject.SetActive(tips.Count > 0);
+        }
+
+        /// <summary>
+        /// 結果の欄と振り返りの欄の中身を、上から順に詰めて並べ、欄の高さを中身に合わせる
+        /// （振り返りの文の長さは毎回ちがうので、決まった位置に置くと、はみ出したり空いたりする）。
+        /// 振り返りの欄は、結果の欄のすぐ下に置く。
+        /// </summary>
+        void LayoutResult()
+        {
+            float y = 10f;
+            void Place(Text t, float gapAfter)
+            {
+                if (!t.gameObject.activeSelf) return;
+                RectTransform rt = t.rectTransform;
+                float height = Mathf.Ceil(t.preferredHeight);
+                rt.anchoredPosition = new Vector2(rt.anchoredPosition.x, -y);
+                rt.sizeDelta = new Vector2(rt.sizeDelta.x, height);
+                y += height + gapAfter;
+            }
+            Place(resultTitle, 4f);
+            // タイムとランクは横に並べる（縦に並べると、振り返りの欄が画面の下まで届くため）
+            const float rowHeight = 52f;
+            foreach (Text t in new[] { resultValue, resultRankCaption, resultRank })
+                t.rectTransform.anchoredPosition = new Vector2(t.rectTransform.anchoredPosition.x, -y);
+            y += rowHeight + 6f;
+            Place(resultPrize, 6f);
+            Place(resultInfo, 8f);
+            resultToast.gameObject.SetActive(resultToast.text.Length > 0);
+            Place(resultToast, 6f);
+            resultRect.sizeDelta = new Vector2(resultRect.sizeDelta.x, y);
+
+            if (!reviewPanel.activeSelf) return;
+            // 振り返りの欄: 結果の欄の 8 下から
+            reviewRect.anchoredPosition = new Vector2(0f, resultRect.anchoredPosition.y - y - 8f);
+            y = 8f;
+            Place(reviewTitle, 6f);
+            Place(reviewFacts, 8f);
+            Place(adviceTitle, 4f);
+            Place(adviceBody, 10f);
+            Place(tipsBody, 8f);
+            reviewRect.sizeDelta = new Vector2(reviewRect.sizeDelta.x, y);
+        }
+
 
         /// <summary>
         /// 右下の所持金の欄。タイヤが交換どき（8割以上減った）なら、赤い字で交換をすすめる。
@@ -403,6 +481,11 @@ namespace Mocer.Hud
             toastPanel.SetActive(GameMessages.Visible && !showingResult);
             resultToast.text = GameMessages.Visible && showingResult ? GameMessages.Text : "";
             resultToast.color = GameMessages.Color;
+            if (showingResult) LayoutResult();
+            // 振り返りを出している間は、右下のお金と天気の欄を隠す（振り返りの欄を画面の下まで使うため）
+            bool reviewShown = reviewPanel.activeSelf;
+            moneyPanel.SetActive(!reviewShown);
+            if (reviewShown) weatherPanel.SetActive(false);
             if (GameMessages.Visible && !showingResult)
             {
                 toastText.text = GameMessages.Text;
@@ -521,18 +604,40 @@ namespace Mocer.Hud
             driftChain = Label(drift, 0, 32, 340, 22, 13, FontStyle.Normal, TextAnchor.MiddleCenter);
             driftPanel.SetActive(false);
 
-            RectTransform result = Panel(parent, "Result", new Vector2(0.5f, 0.5f), new Vector2(0f, -40f), new Vector2(440f, 330f));
-            result.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.78f);
+            // 結果（タイム表示のすぐ下から。高さは中身に合わせて LayoutResult で決める）。
+            // 幅は、横幅の狭い画面（4:3）でも左上の速度の欄（右端 332）に重ならない大きさ
+            RectTransform result = Panel(parent, "Result", new Vector2(0.5f, 1f), new Vector2(0f, -146f), new Vector2(ResultWidth, 220f));
+            result.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.82f);
+            resultRect = result;
             resultPanel = result.gameObject;
-            resultTitle = Label(result, 0, 10, 440, 24, 16, FontStyle.Normal, TextAnchor.MiddleCenter);
-            resultValue = Label(result, 0, 38, 440, 30, 24, FontStyle.Bold, TextAnchor.MiddleCenter);
-            Label(result, 0, 74, 440, 20, 13, FontStyle.Normal, TextAnchor.MiddleCenter).text = "ランク";
-            resultRank = Label(result, 0, 90, 440, 70, 64, FontStyle.Bold, TextAnchor.MiddleCenter);
-            resultPrize = Label(result, 0, 164, 440, 24, 16, FontStyle.Normal, TextAnchor.MiddleCenter);
+            const float inner = ResultWidth - 40f;
+            resultTitle = Label(result, 0, 0, ResultWidth, 24, 16, FontStyle.Normal, TextAnchor.MiddleCenter);
+            resultValue = Label(result, 10, 0, 270, 52, 26, FontStyle.Bold, TextAnchor.MiddleCenter);
+            resultRankCaption = Label(result, 278, 0, 52, 52, 13, FontStyle.Normal, TextAnchor.MiddleRight);
+            resultRankCaption.text = "ランク";
+            resultRank = Label(result, 336, 0, 100, 52, 46, FontStyle.Bold, TextAnchor.MiddleLeft);
+            resultPrize = Label(result, 0, 0, ResultWidth, 24, 16, FontStyle.Normal, TextAnchor.MiddleCenter);
             resultPrize.color = Green;
-            resultInfo = Label(result, 0, 192, 440, 100, 14, FontStyle.Normal, TextAnchor.UpperCenter);
-            resultToast = Label(result, 10, 298, 420, 26, 13, FontStyle.Normal, TextAnchor.MiddleCenter);
+            resultInfo = WrappedLabel(result, 20, inner, 14, TextAnchor.UpperCenter);
+            resultToast = WrappedLabel(result, 20, inner, 13, TextAnchor.UpperCenter);
             resultPanel.SetActive(false);
+
+            // コーナーごとの振り返り（タイムアタック）。結果の欄のすぐ下に、横に広く置く（文が長いため）。
+            // 左上の速度の欄（下端 324）より下から始まるので、幅を広くしても重ならない。
+            // 出している間は、右下のお金と天気の欄を隠す（下まで使えるように。お金は結果の欄にも出ている）
+            RectTransform review = Panel(parent, "Review", new Vector2(0.5f, 1f), new Vector2(0f, -400f), new Vector2(ReviewWidth, 200f));
+            review.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.82f);
+            reviewRect = review;
+            reviewPanel = review.gameObject;
+            const float reviewInner = ReviewWidth - 40f;
+            reviewTitle = Label(review, 0, 0, ReviewWidth, 20, 14, FontStyle.Bold, TextAnchor.MiddleCenter);
+            reviewTitle.color = Amber;
+            reviewFacts = WrappedLabel(review, 20, reviewInner, 13, TextAnchor.UpperLeft);
+            adviceTitle = Label(review, 20, 0, reviewInner, 20, 14, FontStyle.Bold, TextAnchor.MiddleLeft);
+            adviceBody = WrappedLabel(review, 20, reviewInner, 13, TextAnchor.UpperLeft);
+            tipsBody = WrappedLabel(review, 20, reviewInner, 13, TextAnchor.UpperLeft);
+            tipsBody.color = new Color(0.85f, 0.92f, 1f);
+            reviewPanel.SetActive(false);
 
             RectTransform money = Panel(parent, "Money", new Vector2(1f, 0f), new Vector2(-12f, 92f), new Vector2(370f, 28f));
             moneyPanel = money.gameObject;
@@ -592,6 +697,21 @@ namespace Mocer.Hud
 
         // ---- 部品を作る小道具 -------------------------------------------------
         // 座標は「パネルの左上を原点に、右へx・下へy」で指定する。
+
+        /// <summary>結果の欄の幅（画面の中央に置くと、横幅の狭い画面でも左上の速度の欄の右端 332 に重ならない）。</summary>
+        const float ResultWidth = 440f;
+
+        /// <summary>振り返りの欄の幅（左上の速度の欄より下に置くので、広くしてよい。横幅の狭い画面（4:3）でも収まる大きさ）。</summary>
+        const float ReviewWidth = 1000f;
+
+        /// <summary>折り返す文の欄（高さは LayoutResult で中身に合わせる）。</summary>
+        Text WrappedLabel(RectTransform parent, float x, float width, int size, TextAnchor anchor)
+        {
+            Text t = Label(parent, x, 0, width, 20, size, FontStyle.Normal, anchor);
+            t.horizontalOverflow = HorizontalWrapMode.Wrap;
+            t.lineSpacing = 1.2f; // 日本語の長い文は、行の間を少し広げると読みやすい
+            return t;
+        }
 
         /// <summary>半透明の黒い下地。corner は画面のどの角に寄せるか（(0,1)=左上, (1,1)=右上, (0,0)=左下）。</summary>
         RectTransform Panel(Transform parent, string name, Vector2 corner, Vector2 offset, Vector2 size)
