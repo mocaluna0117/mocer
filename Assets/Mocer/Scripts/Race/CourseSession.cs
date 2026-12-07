@@ -399,10 +399,18 @@ namespace Mocer.Race
             // 走りきった周が 1 つ以上あるのに、結果（3 周走りきったとき）がまだ出ていない走りだけ。
             // Finish で振り返る周（いちばん速い有効な周。無ければ最後の周）を決め、次の走りと比べられるように覚える
             CornerReview before = null;
-            if (showReviewOfRun && Result == null && Review != null && !Review.Finished && Review.Laps.Count > 0)
+            if (showReviewOfRun)
             {
-                Review.Finish();
-                if (Review.HasContent) before = Review;
+                if (Result == null && Review != null && !Review.Finished && Review.Laps.Count > 0)
+                {
+                    Review.Finish();
+                    if (Review.HasContent) before = Review;
+                }
+                else if (Timer.Phase == TimingPhase.WaitingForStart)
+                {
+                    // スタート前にもう一度やり直した（Enter を 2 回押した）ときは、出している振り返りをそのまま残す
+                    before = RestartReview;
+                }
             }
             RestartReview = before;
             Timer.Reset();

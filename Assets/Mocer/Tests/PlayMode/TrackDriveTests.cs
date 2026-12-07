@@ -423,6 +423,8 @@ namespace Mocer.Tests
             Assert.IsNull(session.Review, "次の走りの振り返りは、スタートラインを越えてから作る");
             Assert.AreSame(before.Chosen, CornerReview.PreviousFor(before.carId, before.eventId), "次の走りと比べられるように覚えている");
             Debug.Log("[SCENARIO] やり直す前の走りの振り返り\n" + string.Join("\n", before.FactLines()) + "\n" + string.Join("\n", before.Advice()));
+            session.Restart(); // スタート前に、もう一度 Enter を押した
+            Assert.AreSame(before, session.RestartReview, "スタート前にもう一度やり直しても、出している振り返りは消えない");
 
             RectTransform PanelNamed(Canvas c, string name)
             {
