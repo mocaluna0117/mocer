@@ -31,6 +31,7 @@ import bpy
 import bmesh
 import numpy as np
 from mathutils import Vector
+from mathutils.geometry import tessellate_polygon
 
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 OUT = os.path.abspath(ARGS[0])
@@ -45,8 +46,10 @@ HEIGHT = P["height"]
 # 1 台目（Kaze 200T）は、設定に書いていない部品の位置を、この中の値（1 台目の図の画素）で決めている。
 # 2 台目からは、その値を使うと別の車の図の場所を指してしまうので、書き忘れたら止める（2026-12-06）
 FIRST_CAR = P.get("car") == "Kaze 200T"
-# ボディの断面の角（横の面と上の面の境目＝肩、窓の下の線など）を、細い丸みのまま残すか（2026-12-07 の試し）
-CRISP = os.environ.get("CAR_CRISP") == "1"
+# ボディの断面の角（横の面と上の面の境目＝肩、窓の下の線など）を、細い丸みのまま残すか。
+# 2026-12-07 に試し、2026-12-08 にユーザーが「くっきりさせる方向でいいです」と決めたので、いまは標準。
+# 前の丸い形に戻して比べるときは CAR_CRISP=0 で動かす
+CRISP = os.environ.get("CAR_CRISP", "1") != "0"
 
 
 def part_config(key, first_car_value):
@@ -501,6 +504,24 @@ def visible_from(bm, faces, centers, candidates, direction):
     return result
 
 
+def inner_point(f):
+    """
+    面の中に必ず入る 1 点。図の線で切ったあとの面は、ほかの形の端が食いこんだ「へこんだ多角形」になることがあり、
+    点の平均（calc_center_median）が面の外、例えば食いこんだすじの中に出てしまう。すると、すじの外の大きな面が
+    すじの一部と見なされて、黒く押しこまれた（くっきりの試し、トランクの線の端とテールランプの間。2026-12-08）。
+    そこで、面を三角形に分けて、いちばん大きい三角形の重心を使う（三角形の重心は、その三角形の中にある）。
+    """
+    co = [v.co.copy() for v in f.verts]
+    if len(co) == 3:
+        return (co[0] + co[1] + co[2]) / 3
+    best, best_area = None, -1.0
+    for a, b, c in tessellate_polygon([co]):
+        area = (co[b] - co[a]).cross(co[c] - co[a]).length
+        if area > best_area:
+            best, best_area = (co[a] + co[b] + co[c]) / 3, area
+    return best if best is not None else f.calc_center_median()
+
+
 def shape_regions(body):
     """図の線でボディの面を切り、内側の面の材料を替えて、押しこむ（へこみ・すじ）か押し出す（オーバーフェンダー）。"""
     shapes = region_shapes()
@@ -551,6 +572,19 @@ def shape_regions(body):
             pts, d, facing = centers[:, [0, 1]], centers[:, 2], normals[:, 2]
         else:
             pts, d, facing = centers[:, [0, 2]], centers[:, 1], normals[:, 1] * sign
+        # 4 つ以上の点の面は、点の平均が面の外に出ることがあるので（inner_point）、形の近くの面だけ、面の中の点で測り直す
+        poly = np.asarray(s["poly"], float)
+        lo2, hi2 = poly.min(axis=0) - 0.05, poly.max(axis=0) + 0.05
+        near = paint & (facing > 0.15) & np.all((pts > lo2) & (pts < hi2), axis=1)
+        for i in np.nonzero(near)[0]:
+            if len(faces[i].verts) > 3:
+                centers[i] = inner_point(faces[i])[:]
+        if view == "side":
+            pts, d = centers[:, [1, 2]], centers[:, 0]
+        elif view == "top":
+            pts, d = centers[:, [0, 1]], centers[:, 2]
+        else:
+            pts, d = centers[:, [0, 2]], centers[:, 1]
         hit = paint & (facing > 0.15) & (d > s["range"][0]) & (d < s["range"][1]) & inside(pts, s["poly"])
         if not FIRST_CAR and hit.any():
             # 2 台目から: その図の向きから見える面だけにする。見えない面（例: 後ろのランプの形の中に入るが、
@@ -1192,6 +1226,12 @@ def build_canard_blade(bm, sx, front_pt, rear_pt, out, limit=None):
     pts = []
     for y, z in (front_pt, rear_pt):
         loc, _ = surface((sx * 2.0, y, z), (-sx, 0, 0))
+        # 当たらなかったら、少しずつ上で当て直す。くっきりにしたら、Murakumo 250 の前の端の下の角が細くなり、
+        # 決めた高さでボディに当たらず、羽が x = 0.8m の宙に浮いて前の角から飛び出した（2026-12-08）
+        dz = 0.0
+        while loc is None and dz < 0.12:
+            dz += 0.01
+            loc, _ = surface((sx * 2.0, y, z + dz), (-sx, 0, 0))
         pts.append((loc.x if loc else sx * 0.8, y, z))
     (xa, ya, za), (xb, yb, zb) = pts
     if limit is not None:
