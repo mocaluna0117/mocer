@@ -20,8 +20,15 @@ namespace Mocer.AI
         [Tooltip("反応の遅れのばらつき [秒]（この幅で毎回変わる）")]
         public float reactionSpread = 0.05f;
 
-        [Tooltip("待っている間に保つエンジンの回転 [rpm]（低いと発進で力が足りない。いまの物理では、高いほど速いか同じ）")]
+        [Tooltip("待っている間に保つエンジンの回転 [rpm]（低いと発進で力が足りず、高すぎると大きく空転してタイヤの力が落ちる）。\n" +
+                 "0 なら回転の上限まで回す。planLaunch が true なら使わず、車ごとの目安（LaunchAdvisor）にする")]
         public float launchRpm = 4500f;
+
+        [Tooltip("true なら、発進の回転と TCS を車ごとの目安（LaunchAdvisor.Plan）で決める")]
+        public bool planLaunch;
+
+        [Tooltip("planLaunch のとき、目安よりどれだけ高い回転で待ってしまうか [rpm]（0 なら目安どおり。回転の上限は超えない）")]
+        public float overPlanRpm;
 
         [Tooltip("いちばん速いシフトの回転より、どれだけ早く上げてしまうか [rpm]（この範囲で毎回変わる）")]
         public float shiftEarlyMin = 100f, shiftEarlyMax = 400f;
@@ -31,12 +38,17 @@ namespace Mocer.AI
         /// <summary>
         /// 3 段階の強さ。名前は峠バトル・サーキットレースとそろえる。
         /// 走り屋の反応 0.18 秒は、人としてはかなり速い（ふつうは 0.25〜0.35 秒）。
+        /// 発進（2026-12-07 から。大きく空転するとタイヤの力が落ちるようになったため）。どの車でも「走り屋 ≧ 中級 ≧ ルーキー」になるよう、
+        /// 車ごとの目安（LaunchAdvisor）からのずれで決める（決まった回転にすると、車によって 4500rpm が上限まで回すより遅い、などが起きる）:
+        ///  ・ルーキー: 回転の上限まで回して待つ・TCS なし（2 輪駆動の多くは大きく空転する。4WD・MR は目安と同じ）
+        ///  ・中級: 目安より 1000rpm 高い回転で待つ（TCS は目安どおり）
+        ///  ・走り屋: 目安どおり（回転と TCS）
         /// </summary>
         public static readonly DragSkill[] Levels =
         {
-            new DragSkill { name = "ルーキー", reaction = 0.45f, reactionSpread = 0.08f, launchRpm = 3000f, shiftEarlyMin = 400f, shiftEarlyMax = 900f },
-            new DragSkill { name = "中級", reaction = 0.30f, reactionSpread = 0.05f, launchRpm = 4500f, shiftEarlyMin = 100f, shiftEarlyMax = 400f },
-            new DragSkill { name = "走り屋", reaction = 0.18f, reactionSpread = 0.03f, launchRpm = 6000f, shiftEarlyMin = 0f, shiftEarlyMax = 120f }
+            new DragSkill { name = "ルーキー", reaction = 0.45f, reactionSpread = 0.08f, launchRpm = 0f, shiftEarlyMin = 400f, shiftEarlyMax = 900f },
+            new DragSkill { name = "中級", reaction = 0.30f, reactionSpread = 0.05f, planLaunch = true, overPlanRpm = 1000f, shiftEarlyMin = 100f, shiftEarlyMax = 400f },
+            new DragSkill { name = "走り屋", reaction = 0.18f, reactionSpread = 0.03f, planLaunch = true, shiftEarlyMin = 0f, shiftEarlyMax = 120f }
         };
 
         public static DragSkill Level(int level) => Levels[Mathf.Clamp(level, 0, Levels.Length - 1)].Clone();
@@ -45,11 +57,12 @@ namespace Mocer.AI
     /// <summary>
     /// ドラッグレースの AI の運転手。まっすぐな車線を走るだけなので、峠の AIDriver よりずっと単純。
     ///
-    ///  ・待つ（Stage）: クラッチを切ってアクセルで回転を launchRpm に保つ。ブレーキも踏んで動かない
+    ///  ・待つ（Stage）: クラッチを切ってアクセルで回転を StageRpm に保つ。ブレーキも踏んで動かない
     ///  ・合図（Go を呼ぶ）: 反応の遅れのあと、クラッチをつないでアクセル全開
     ///  ・走る: 車線の中心を保つようにハンドルを切り、シフトは自分で上げる（MT。車速から求めた回転で判断）
     ///  ・ゴールのあと（CoolDown）: ゆっくりブレーキをかけて止まる
-    /// TCS（空転を抑える装置）は使わない（ゼロヨンでは使うと遅い。2026-12-03 に測った）。
+    /// TCS（空転を抑える装置）は、ふだんは使わない（力の強くない車では、使うと遅い）。
+    /// 中級と走り屋は、車ごとの目安（LaunchAdvisor）が「TCS を入れる」なら入れる（力の強い車は、大きく空転するとタイヤの力が落ちるため）。
     /// </summary>
     [RequireComponent(typeof(VehicleController))]
     [DefaultExecutionOrder(-10)] // 車の物理より先に指示を出す
@@ -79,6 +92,9 @@ namespace Mocer.AI
 
         /// <summary>この走りで、合図からクラッチをつなぐまでの遅れ [秒]（毎回ばらつく）。</summary>
         public float ReactionDelay { get; private set; }
+
+        /// <summary>スタートラインで待つエンジンの回転 [rpm]（Prepare で決める）。</summary>
+        public float StageRpm { get; private set; }
 
         /// <summary>このギアから上げる回転 [rpm]（gear 1 から。0 番は使わない）。</summary>
         public float ShiftRpm(int gear) => shiftRpm != null && gear > 0 && gear < shiftRpm.Length ? shiftRpm[gear] : 0f;
@@ -118,7 +134,18 @@ namespace Mocer.AI
                 float early = Mathf.Lerp(skill.shiftEarlyMin, skill.shiftEarlyMax, (float)this.random.NextDouble());
                 shiftRpm[g] = ShiftPoint.BestUpshiftRpm(Car.spec, g) - early;
             }
-            Car.aids.tcs = false;
+            // 発進の回転と TCS: 車ごとの目安（＋ずれ）か、決まった回転（0 なら上限まで）。回転の上限は超えない
+            float redline = Car.spec.engine.redlineRpm;
+            bool tcs = false;
+            StageRpm = skill.launchRpm > 0f ? skill.launchRpm : redline;
+            if (skill.planLaunch)
+            {
+                LaunchPlan plan = LaunchAdvisor.Plan(Car.spec);
+                StageRpm = (plan.rpm > 0f ? plan.rpm : redline) + skill.overPlanRpm;
+                tcs = plan.tcs;
+            }
+            StageRpm = Mathf.Min(StageRpm, redline);
+            Car.aids.tcs = tcs;
             Car.aids.abs = true;
         }
 
@@ -161,7 +188,7 @@ namespace Mocer.AI
                 case Mode.Stage:
                 {
                     // クラッチを切って、アクセルで回転を保つ（回りすぎたら戻す）。ブレーキも踏んでおく
-                    float throttle = Mathf.Clamp01((skill.launchRpm - Car.Powertrain.EngineRpm) / 600f);
+                    float throttle = Mathf.Clamp01((StageRpm - Car.Powertrain.EngineRpm) / 600f);
                     return new DriverCommand { clutch = 1f, throttle = throttle, brake = 1f };
                 }
                 case Mode.Run:
@@ -169,7 +196,7 @@ namespace Mocer.AI
                     sinceGo += dt;
                     if (sinceGo < ReactionDelay)
                     {
-                        float throttle = Mathf.Clamp01((skill.launchRpm - Car.Powertrain.EngineRpm) / 600f);
+                        float throttle = Mathf.Clamp01((StageRpm - Car.Powertrain.EngineRpm) / 600f);
                         return new DriverCommand { clutch = 1f, throttle = throttle, brake = 1f };
                     }
                     // シフト: 車速から求めた回転が、決めた回転に届いたら上げる（空転で回転計だけ上がっても上げない）

@@ -522,8 +522,13 @@ namespace Mocer.Race
                 carId = GameProfile.Current.currentCar,
                 signal = SignalKind,
                 heatNumber = Heat + 1,
-                launchSetting = e.launchControlRpm > 0f && e.launchControlRpm < e.redlineRpm ? e.launchControlRpm : 0f
+                launchSetting = e.launchControlRpm > 0f && e.launchControlRpm < e.redlineRpm ? e.launchControlRpm : 0f,
+                plan = LaunchAdvisor.Plan(player.spec),
+                hasPlan = true
             };
+            // 力が落ち始めるスリップ率は、駆動輪のタイヤから取る（パーツで変わってもよいように、車に付いているタイヤを見る）
+            foreach (WheelState w in player.Wheels)
+                if (w.driven && w.tire != null) { playerReview.spinLossStart = w.tire.spinLossStartRatio; break; }
             int gears = player.Powertrain.GearCount;
             bestShiftRpm = new float[gears + 1];
             for (int g = 1; g <= gears; g++) bestShiftRpm[g] = ShiftPoint.BestUpshiftRpm(player.spec, g);

@@ -198,6 +198,8 @@ namespace Mocer.Hud
         string ShiftUpKey => UsingKeyboard ? "E" : "B";
         /// <summary>AT と MT を切り替えるキー（キーボードは M、ゲームパッドは Y / △）。</summary>
         string ToggleKey => UsingKeyboard ? "M" : "Y";
+        /// <summary>TCS（空転を抑える装置）を入れ切りするキー（キーボードは 2、ゲームパッドは十字キーの右）。</summary>
+        string TcsKey => UsingKeyboard ? "2" : "十字キーの右";
 
         /// <summary>フライングで決まった直後で、まだ合図の表示（赤）を見せている間か。</summary>
         bool JumpShowing => race.State == DragRace.Phase.HeatResult && race.SinceHeatEnd < JumpShowSeconds
@@ -258,7 +260,7 @@ namespace Mocer.Hud
             reviewTitle.text = $"―― 振り返り（{which}） ――";
             reviewFacts.text = string.Join("\n", review.FactLines());
             reviewFacts.gameObject.SetActive(reviewFacts.text.Length > 0);
-            var advice = review.Advice(ShiftUpKey, ToggleKey, HoldKey);
+            var advice = review.Advice(ShiftUpKey, ToggleKey, HoldKey, TcsKey);
             adviceTitle.text = advice.Count > 0 ? "直すと速くなるところ" : "直すところは見つかりませんでした";
             var body = new System.Text.StringBuilder();
             // 多すぎると読まないので、大事な順に 3 つまで

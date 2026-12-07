@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using NUnit.Framework;
 using Mocer.Race;
+using Mocer.Vehicle;
 
 namespace Mocer.Tests
 {
@@ -134,7 +135,69 @@ namespace Mocer.Tests
             StringAssert.Contains("空転 1.50秒（60ft まで 1.00秒）", facts);
             List<string> advice = r.Advice("E", "M", "左Shift");
             Assert.IsTrue(advice.Exists(a => a.Contains("アクセルを戻していた時間が 0.5秒")), string.Join("\n", advice));
-            Assert.IsFalse(advice.Exists(a => a.Contains("空転")), "空転は「直すところ」には出さない（いまの物理では、空転してもタイムがほとんど変わらない車が多い）");
+            Assert.AreEqual(0.2f, r.bigSpinSeconds, 0.02f, "力が落ちる大きな空転（スリップ率 1.5 より大きい）は、はじめの 0.2 秒だけ");
+            Assert.IsFalse(advice.Exists(a => a.Contains("空転")), "大きな空転が短ければ「直すところ」には出さない（小さな空転では、タイヤの力は落ちない）");
+        }
+
+        /// <summary>大きく空転した走り（6500rpm で待って、発進で 0.6 秒、スリップ率 3）を作る。</summary>
+        static Feeder BigSpinRun(LaunchPlan plan, float waitRpm = 6500f, bool tcs = false)
+        {
+            var f = new Feeder();
+            f.review.plan = plan;
+            f.review.hasPlan = true;
+            f.Feed(1.1f, t => new DragSample { moving = false, engineRpm = waitRpm, clutchCut = true, tcs = tcs });
+            f.Feed(0.6f, t => new DragSample { moving = true, drivenSlip = 3f, speedKmh = 20f, throttle = 1f, roadRpm = 1500f, engineRpm = 7000f, tcs = tcs });
+            f.Feed(0.5f, t => new DragSample { moving = true, drivenSlip = 0.2f, speedKmh = 50f, throttle = 1f, roadRpm = 5000f, engineRpm = 5200f, tcs = tcs });
+            f.review.Finish(f.Run(0.5f, 2.3f, 14.5f), null);
+            return f;
+        }
+
+        [Test]
+        public void 大きく空転したら_車ごとの目安と一緒に_発進の回転を下げるかTCSを入れるとすすめる()
+        {
+            // 力の強くない車（目安 3000rpm）: 発進の回転を下げる
+            DragReview r = BigSpinRun(new LaunchPlan { rpm = 3000f }).review;
+            Assert.AreEqual(0.6f, r.bigSpinSeconds, 0.02f);
+            StringAssert.Contains("大きな空転 0.60秒", string.Join("\n", r.FactLines()));
+            List<string> a = r.Advice("E", "M", "左Shift", "2");
+            Assert.AreEqual(1, a.Count, string.Join("\n", a));
+            StringAssert.Contains("大きく空転した（0.6秒）。タイヤが路面の 2.5 倍より速く回ると、力が落ちる。", a[0]);
+            StringAssert.Contains("ガレージの「発進の回転」を下げる（この車の目安: 3,000rpm）", a[0]);
+
+            // 力の強い車（目安 TCS 入・2000rpm）で、TCS を切っていた: TCS を入れる
+            a = BigSpinRun(new LaunchPlan { rpm = 2000f, tcs = true }).review.Advice("E", "M", "左Shift", "十字キーの右");
+            Assert.AreEqual(1, a.Count, string.Join("\n", a));
+            StringAssert.Contains("十字キーの右 で TCS（空転を抑える装置）を入れ、発進の回転を下げる（目安: TCS 入・2,000rpm）", a[0]);
+
+            // TCS は入れていたが、回転の上限で待った: 回転を下げる
+            a = BigSpinRun(new LaunchPlan { rpm = 2000f, tcs = true }, tcs: true).review.Advice("E", "M", "左Shift", "2");
+            Assert.AreEqual(1, a.Count, string.Join("\n", a));
+            StringAssert.Contains("「発進の回転」を下げる（この車の目安: TCS 入・2,000rpm）", a[0]);
+
+            // 目安が「回転の上限まで」の車（4WD など）や、目安どおりの回転で発進した車には、回転を下げろとは言わない
+            Assert.IsEmpty(BigSpinRun(new LaunchPlan { rpm = 0f }).review.Advice("E", "M", "左Shift"));
+            Assert.IsEmpty(BigSpinRun(new LaunchPlan { rpm = 3000f }, waitRpm: 3200f).review.Advice("E", "M", "左Shift"));
+
+            // シフトの早すぎ・遅い反応があっても、大きな空転の助言がいちばん先（画面は 3 つまでなので、いちばん損の大きいものを先に）
+            var many = new Feeder();
+            many.review.plan = new LaunchPlan { rpm = 3000f };
+            many.review.hasPlan = true;
+            many.Feed(1.9f, t => new DragSample { moving = false, engineRpm = 6500f, clutchCut = true });
+            many.Feed(0.6f, t => new DragSample { moving = true, drivenSlip = 3f, speedKmh = 20f, throttle = 1f, roadRpm = 1500f, engineRpm = 7000f });
+            many.Drive(0.5f, 4000f, 5000f);
+            many.Shift(2, 5000f);                          // 2000rpm 早い
+            many.Drive(0.5f, 3500f, 5000f);
+            many.Shift(3, 5000f);                          // 2000rpm 早い
+            many.Drive(0.5f, 4000f, 5000f);
+            many.review.Finish(many.Run(0.9f, 2.6f, 15.2f), null);
+            a = many.review.Advice("E", "M", "左Shift", "2");
+            Assert.GreaterOrEqual(a.Count, 3, string.Join("\n", a));
+            StringAssert.Contains("大きく空転した", a[0], "大きな空転がいちばん先");
+            StringAssert.Contains("早く上げすぎた", a[1]);
+            StringAssert.Contains("反応が 0.900秒", a[2]);
+
+            Assert.AreEqual("2,700rpm", DragReview.PlanText(new LaunchPlan { rpm = 2700f }));
+            Assert.AreEqual("回転の上限まで", DragReview.PlanText(new LaunchPlan { rpm = 0f }));
         }
 
         [Test]
@@ -185,14 +248,16 @@ namespace Mocer.Tests
 
             // 反応が遅い・TCS・AT
             var slow = new Feeder { manual = false };
+            slow.review.plan = new LaunchPlan { rpm = 3000f }; // 力の強くない車（目安は TCS 切）
+            slow.review.hasPlan = true;
             slow.Feed(1.1f, t => new DragSample { moving = false, engineRpm = 3000f, tcs = true });
             slow.Drive(1f, 3000f, 6000f);
             slow.review.Finish(slow.Run(0.85f, 2.6f, 15f), null);
-            List<string> b = slow.review.Advice("E", "M", "左Shift");
+            List<string> b = slow.review.Advice("E", "M", "左Shift", "2");
             Assert.AreEqual(3, b.Count, string.Join("\n", b));
-            StringAssert.Contains("反応が 0.850秒", b[0]);
-            StringAssert.Contains("3つ目の 0.5 秒あとに緑", b[0], "信号の柱のこつ");
-            StringAssert.Contains("TCS", b[1]);
+            StringAssert.Contains("TCS（空転を抑える装置）が入っていた。この車は 2 で切ったほうが速い（発進の目安: 3,000rpm）", b[0], "発進のことは、反応より先");
+            StringAssert.Contains("反応が 0.850秒", b[1]);
+            StringAssert.Contains("3つ目の 0.5 秒あとに緑", b[1], "信号の柱のこつ");
             StringAssert.Contains("M で MT にして", b[2]);
 
             // 相手のフライングで、合図の前に決まった: 振り返りは無い

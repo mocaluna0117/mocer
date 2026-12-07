@@ -214,5 +214,36 @@ namespace Mocer.Tests
             float ratio = TireModel.GripMultiplier(tire, load, grass) / TireModel.GripMultiplier(tire, load, ideal);
             Assert.AreEqual(0.6f, ratio, 1e-4f);
         }
+
+        /// <summary>
+        /// 大きく空転したときに力を落とす（2026-12-07、ユーザー: 「作ってください」）。
+        /// 0 なら前と同じ。落とすのはスリップ率が始まりの値（1）を超えた駆動の空転だけで、ブレーキの向きとドリフトの範囲（1 以下）は変えない。
+        /// </summary>
+        [Test]
+        public void 大きく空転したときだけ力が落ち_ブレーキとドリフトの範囲は変わらない()
+        {
+            var off = new TireParams { spinGripLoss = 0f };
+            var on = new TireParams { spinGripLoss = 0.3f, spinLossStartRatio = 1f, spinLossFullRatio = 3f };
+            TireConditions c = TireConditions.Ideal(off);
+            foreach (float kappa in new[] { -1f, -0.3f, 0.1f, 0.5f, 1f })
+            foreach (float tan in new[] { 0f, 0.2f, 0.6f })
+            {
+                TireModel.Evaluate(off, load, kappa, tan, c, out float fx0, out float fy0);
+                TireModel.Evaluate(on, load, kappa, tan, c, out float fx1, out float fy1);
+                Assert.AreEqual(fx0, fx1, 1e-3f, $"スリップ率 {kappa} では変わらない（前後）");
+                Assert.AreEqual(fy0, fy1, 1e-3f, $"スリップ率 {kappa} では変わらない（横）");
+            }
+            Assert.AreEqual(1f, TireModel.SpinLossFactor(off, 5f), 1e-6f, "0 なら、どれだけ空転しても落とさない（前と同じ）");
+            Assert.AreEqual(1f, TireModel.SpinLossFactor(on, 1f), 1e-6f, "始まりの値までは落とさない");
+            Assert.AreEqual(0.85f, TireModel.SpinLossFactor(on, 2f), 1e-4f, "始まりと最大の間は、なめらかに落ちる（真ん中で半分）");
+            Assert.AreEqual(0.7f, TireModel.SpinLossFactor(on, 3f), 1e-4f, "最大の値で、決めた割合だけ落ちる");
+            Assert.AreEqual(0.7f, TireModel.SpinLossFactor(on, 6f), 1e-4f, "それより空転しても、それ以上は落とさない");
+
+            // 横の力も同じ割合で落ちる（滑っているゴムは、どの向きにも同じようにすべりやすくなる）
+            TireModel.Evaluate(off, load, 4f, 0.3f, c, out float fxOff, out float fyOff);
+            TireModel.Evaluate(on, load, 4f, 0.3f, c, out float fxOn, out float fyOn);
+            Assert.AreEqual(fxOff * 0.7f, fxOn, Mathf.Abs(fxOff) * 1e-3f);
+            Assert.AreEqual(fyOff * 0.7f, fyOn, Mathf.Abs(fyOff) * 1e-3f);
+        }
     }
 }

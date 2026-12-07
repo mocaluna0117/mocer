@@ -2021,6 +2021,245 @@ namespace Mocer.Tests
             Physics.SyncTransforms();
         }
 
+        // ---- 大きく空転したときのタイヤの力（2026-12-07） ------------------------------------
+
+        /// <summary>すべてのタイヤの「大きく空転したときの力の落ち方」を変える（調査・比べる用）。</summary>
+        void SetSpinLoss(float loss, float start, float full)
+        {
+            foreach (WheelState w in car.Wheels)
+            {
+                w.tire.spinGripLoss = loss;
+                w.tire.spinLossStartRatio = start;
+                w.tire.spinLossFullRatio = full;
+            }
+        }
+
+        /// <summary>
+        /// ゼロヨンの 1 本を、ゼロヨンの場面を使わずに走らせる（調査用）。キーボードと同じ入力の補助（DriveAssist）を通す。
+        /// 止まってクラッチを切り、アクセル全開で 1.5 秒待つ（launchRpm が 0 なら回転の上限まで回る）→ 一気につなぐ →
+        /// MT で、車の速さから求めた回転が、いちばん速く加速できる回転（シフトのランプが緑になる回転）に届いたら上げる。
+        /// startGear: 発進のギア。assist: 発進の空転抑制（launchTraction。ゼロヨンの場面ではいまは 0）。
+        /// 時間は、ゼロヨンと同じく 0.3m 動いた時から数える。spinOver はスリップ率が力の落ち始め（spinLossStartRatio）を超えていた時間。
+        /// </summary>
+        (float sixty, float et, float maxSpin, float spinOver) DragLaunch(float launchRpm, bool tcs, int startGear, float assist)
+        {
+            Settle(1f);
+            spec.engine.launchControlRpm = launchRpm;
+            car.aids.tcs = tcs;
+            car.Powertrain.AutoShift = false;
+            car.Powertrain.SetGearImmediate(startGear);
+            ControlProfile profile = ControlProfile.Keyboard();
+            profile.driftStart = false;
+            profile.launchTraction = assist;
+            var driveAssist = new DriveAssist();
+            for (int i = 0; i < 150; i++) Step(driveAssist.Process(profile, new RawInput { throttle = 1f, brake = 1f, clutch = 1f }, car, Dt));
+            Vector3 start = car.transform.position;
+            float lossStart = car.Wheels[2].tire.spinLossStartRatio;
+            float t0 = -1f, sixty = -1f, maxSpin = 0f, over = 0f, limit = time + 40f;
+            while (time < limit)
+            {
+                Powertrain pt = car.Powertrain;
+                if (!pt.IsShifting && pt.Gear >= 1 && pt.Gear < pt.GearCount && ShiftPoint.RoadRpm(car) >= ShiftPoint.BestUpshiftRpm(spec, pt.Gear))
+                    pt.ShiftUp();
+                Step(driveAssist.Process(profile, new RawInput { throttle = 1f }, car, Dt));
+                float d = Vector3.Dot(car.transform.position - start, Vector3.forward);
+                if (t0 < 0f && d >= DragRules.StartMoveDistance) t0 = time;
+                float spin = 0f;
+                foreach (WheelState w in car.Wheels) if (w.driven) spin = Mathf.Max(spin, w.slipRatio);
+                maxSpin = Mathf.Max(maxSpin, spin);
+                if (spin > lossStart) over += Dt;
+                if (t0 >= 0f && sixty < 0f && d >= 18.288f + DragRules.StartMoveDistance) sixty = time - t0;
+                if (t0 >= 0f && d >= DragRules.ZeroYon + DragRules.StartMoveDistance) return (sixty, time - t0, maxSpin, over);
+            }
+            return (sixty, -1f, maxSpin, over);
+        }
+
+        /// <summary>いちばんチューンしたときのパーツ（エンジン・ターボ・軽量化・足まわり・ブレーキ・エアロ・LSD）。</summary>
+        static readonly string[] FullTune = { "engine3", "turbo3", "weight3", "susp2", "brake2", "aero2", "lsd1" };
+
+        /// <summary>
+        /// id の車を作る。oboro_user はユーザーの Oboro GT（セーブのパーツ: フルエアロ・ブレーキ・LSD・フル軽量化・足まわり＋ドリフト用タイヤ）。
+        /// 「〇〇_full」は、その車をいちばんチューンして、セミスリックのタイヤにしたもの。
+        /// </summary>
+        void UseCatalogCar(string id)
+        {
+            bool full = id.EndsWith("_full");
+            string baseId = id == "oboro_user" ? "oboro" : full ? id.Substring(0, id.Length - 5) : id;
+            UseCar(() => CarCatalog.Create(baseId));
+            if (id == "oboro_user") RebuildCar("drift", "aero2", "brake2", "lsd2", "weight3", "susp2");
+            if (full) RebuildCar("semislick", FullTune);
+        }
+
+        static string CarLabel(string id) => id == "oboro_user" ? "Oboro GT（ユーザーのパーツ）"
+            : id.EndsWith("_full") ? CarCatalog.Find(id.Substring(0, id.Length - 5)).name + "（フルチューン）" : CarCatalog.Find(id).name;
+
+        /// <summary>全部の車の id と、ユーザーの Oboro GT（oboro_user）と、チューンした車 3 台（後輪駆動のターボ・4WD・ミッドシップ）。</summary>
+        static System.Collections.Generic.List<string> AllCarsAndUserOboro()
+        {
+            var ids = new System.Collections.Generic.List<string>();
+            foreach (CarModel m in CarCatalog.Models) ids.Add(m.id);
+            ids.Add("oboro_user");
+            ids.Add("kaze200t_full");
+            ids.Add("ikazuchi_full");
+            ids.Add("hibari_full");
+            return ids;
+        }
+
+        /// <summary>
+        /// 発進の目安（LaunchAdvisor、2026-12-07）の確かめ。走り屋の AI と、ゼロヨンの振り返りが使う。
+        /// 大きく空転するとタイヤの力が落ちる（TireModel.SpinLossFactor）ので、車ごとにいちばん速い発進の回転が違う。
+        /// 全部の車（とユーザーの Oboro GT）で、目安どおりの発進が、いろいろな発進（回転 2000〜5500・回転の上限・TCS）の
+        /// いちばん速いものから 0.1 秒以内か（チューンした車は 0.2 秒以内。パーツの組み合わせは無数にあり、目安はおおまか）。
+        /// 目安が「TCS 切」の車では、TCS を入れると遅いか（振り返りで「切ったほうが速い」と言うため）。
+        /// AI の強さの順（走り屋 = 目安・中級 = 目安 ＋1000rpm・ルーキー = 上限まで TCS なし）で、発進が遅くなっていくか。
+        /// </summary>
+        [Test]
+        public void 発進の目安どおりなら_いちばん速い発進から0点1秒以内()
+        {
+            var sb = new StringBuilder();
+            var variants = new (string name, float rpm, bool tcs)[]
+            {
+                ("2000", 2000f, false), ("2500", 2500f, false), ("3000", 3000f, false), ("3500", 3500f, false), ("4000", 4000f, false),
+                ("4500", 4500f, false), ("5500", 5500f, false), ("上限", 0f, false), ("TCS2000", 2000f, true), ("TCS上限", 0f, true),
+            };
+            var failures = new System.Collections.Generic.List<string>();
+            foreach (string id in AllCarsAndUserOboro())
+            {
+                TearDown(); SetUp(); UseCatalogCar(id);
+                LaunchPlan plan = LaunchAdvisor.Plan(spec);
+                float peak = 0f;
+                for (float rpm = LaunchAdvisor.LowestRpm; rpm <= spec.engine.redlineRpm; rpm += 100f) peak = Mathf.Max(peak, LaunchAdvisor.LaunchForceRatio(spec, rpm));
+                float planEt = DragLaunch(plan.rpm, plan.tcs, 1, 0f).et;
+                // 中級の AI の発進（目安より 1000rpm 高い。目安が上限までなら上限まで）
+                TearDown(); SetUp(); UseCatalogCar(id);
+                float overRpm = plan.rpm > 0f ? plan.rpm + 1000f : 0f;
+                float overEt = DragLaunch(overRpm >= spec.engine.redlineRpm ? 0f : overRpm, plan.tcs, 1, 0f).et;
+                float limiterEt = 0f;
+                float best = float.MaxValue, bestTcs = float.MaxValue;
+                string bestName = "";
+                sb.Append($"\n  {CarLabel(id),-26} 力の比の最大 {peak:0.00} 目安 {DragReviewPlan(plan),-14} → {planEt:0.000}秒 |");
+                foreach (var v in variants)
+                {
+                    TearDown(); SetUp(); UseCatalogCar(id);
+                    float et = DragLaunch(v.rpm, v.tcs, 1, 0f).et;
+                    sb.Append($" {v.name} {et:0.00}");
+                    if (!v.tcs && v.rpm > 0f) sb.Append($"(比{LaunchAdvisor.LaunchForceRatio(spec, v.rpm):0.00})");
+                    if (et > 0f && et < best) { best = et; bestName = v.name; }
+                    if (v.tcs && et > 0f) bestTcs = Mathf.Min(bestTcs, et);
+                    if (v.name == "上限") limiterEt = et;
+                }
+                sb.Append($" | 中級(目安+1000) {overEt:0.00}");
+                if (overEt < planEt - 0.02f || limiterEt < overEt - 0.02f)
+                    failures.Add($"{CarLabel(id)}: AI の強さの順にならない（目安 {planEt:0.000}・目安+1000 {overEt:0.000}・上限 {limiterEt:0.000}）");
+                sb.Append($" | いちばん速い {bestName} {best:0.000}（目安との差 {planEt - best:+0.000;-0.000}）");
+                float tolerance = id.EndsWith("_full") ? 0.2f : 0.1f;
+                if (planEt <= 0f || planEt > best + tolerance) failures.Add($"{CarLabel(id)}: 目安 {planEt:0.000} / いちばん速い {bestName} {best:0.000}");
+                if (!plan.tcs && bestTcs < planEt - 0.02f) failures.Add($"{CarLabel(id)}: 目安は TCS 切だが、TCS のほうが速い（{bestTcs:0.000} < {planEt:0.000}）");
+            }
+            Report("発進の目安（ゼロヨン 400m、MT・ランプが緑で上げる）:" + sb);
+            Assert.IsEmpty(failures, string.Join("\n", failures));
+        }
+
+        static string DragReviewPlan(LaunchPlan p) => Mocer.Race.DragReview.PlanText(p);
+
+
+        /// <summary>
+        /// 大きく空転したときにタイヤの力を落とす変更（2026-12-07）が、ドリフトに効かないことの確かめ。
+        /// ユーザーの走りの記録では、40km/h より遅いドリフトで、スリップ率 1.5 を超える時間が少しあった（スピンもこのあたり）。
+        /// いちばん空転しやすい場面（ユーザーの Oboro GT・ドリフト補助 切・後輪が 80% 減った・遅い速さの 1 速から → と ↑ → 角度を見て ←→）で、
+        /// 落とす（0.35）と落とさない（0）で、角度・スピン・終わりの速さが同じか。
+        /// </summary>
+        [Test]
+        public void 大きな空転で力を落としても_遅い1速のドリフトは変わらない()
+        {
+            var sb = new StringBuilder();
+            foreach (float entry in new[] { 25f, 35f })
+            {
+                var results = new (bool spun, float maxAngle, float endSpeed, float maxKappa)[2];
+                float[] losses = { 0f, 0.35f };
+                for (int k = 0; k < 2; k++)
+                {
+                    TearDown(); SetUp(); UseCatalogCar("oboro_user");
+                    UseRearTires(0.8f, 95f);
+                    SetSpinLoss(losses[k], 1.5f, 4f);
+                    ControlProfile profile = ControlProfile.Keyboard();
+                    profile.driftStart = false;
+                    bool turning = true;
+                    float maxKappa = 0f;
+                    DriftResult r = Drive(profile, entry, 1, 6f, (t, seen) =>
+                    {
+                        maxKappa = Mathf.Max(maxKappa, Mathf.Max(car.Wheels[2].slipRatio, car.Wheels[3].slipRatio));
+                        if (turning && seen >= 20f) turning = false;
+                        if (turning) return new RawInput { steer = 1f, throttle = 1f };
+                        float steer = seen > 35f ? -1f : (seen < 15f ? 1f : 0f);
+                        return new RawInput { steer = steer, throttle = 1f };
+                    });
+                    results[k] = (r.spun, r.maxAngle, car.SpeedKmh, maxKappa);
+                    sb.Append($"\n  {entry:0}km/h 落とし{losses[k]:0.00}: {(r.spun ? "スピン" : "スピンなし")} 最大{r.maxAngle:0.0}° スリップ率の最大{maxKappa:0.00} 終わり{car.SpeedKmh:0.0}km/h");
+                }
+                Assert.AreEqual(results[0].spun, results[1].spun, $"{entry}km/h: スピンするかが変わった");
+                Assert.AreEqual(results[0].maxAngle, results[1].maxAngle, 1f, $"{entry}km/h: いちばん大きい角度が変わった");
+                Assert.AreEqual(results[0].endSpeed, results[1].endSpeed, 1f, $"{entry}km/h: 終わりの速さが変わった");
+            }
+            Report("大きな空転で力を落とす変更と、遅い 1 速のドリフト（ユーザーの Oboro GT・補助 切・後輪 80% 減り）:" + sb);
+        }
+
+        /// <summary>
+        /// 大きな空転で力を落とす変更（2026-12-07）が、スリップ率が 1.5 を超える遅い場面で、どれだけ効くかを測る。
+        /// ユーザーの走りの記録では、40km/h より遅いドリフトの時間の約 8% で 1.5 を超えていた（多くは 60〜90° の、ほとんどスピンしている所）。
+        /// 上の「遅い 1 速のドリフト」は 1.5 に届かないので、ここでは届く場面を選ぶ: Kaze 200T（序章で使う車）で、止まった所と 15km/h から、
+        /// → と ↑ を押しっぱなしで円を描く（序章の「はじめてのドリフト」に近い）。キーボードの補助あり / 切（発進の空転抑制も切）、乾いた / 濡れた路面。
+        /// 落とす（0.35）と落とさない（0）を比べ、数値を残す。
+        /// 確かめること: 落とさないときに、どれかの場面で本当に 1.5 を超えている（この比べ方に意味がある）。
+        /// キーボードの補助あり（初期の設定）では、スピンするか・角度・速さが変わらない。
+        /// 補助を切ると変わる場面がある（2026-12-07: 15km/h から乾いた路面で、落とさないと平均 38° でゆっくり回り続け、落とすとスピン）。
+        /// それは数値を残すだけにする（docs/drag-race.md 5 節）。
+        /// </summary>
+        [Test]
+        public void 大きな空転で力を落とす変更_スリップ率が1点5を超える低速の円でどれだけ変わるか()
+        {
+            var sb = new StringBuilder();
+            bool crossed = false;
+            foreach (bool assistOn in new[] { true, false })
+            foreach (float entry in new[] { 0f, 15f })
+            foreach (float wet in new[] { 0f, 1f })
+            {
+                sb.Append($"\n  補助{(assistOn ? "あり" : "切")} {(entry > 0f ? $"{entry:0}km/h から" : "止まった所から")} {(wet > 0f ? "濡れ" : "乾き")}:");
+                var res = new (bool spun, float maxAngle, float meanSpeed)[2];
+                float[] losses = { 0f, 0.35f };
+                for (int k = 0; k < 2; k++)
+                {
+                    float loss = losses[k];
+                    TearDown(); SetUp(); UseCatalogCar("kaze200t");
+                    car.trackWetness = wet;
+                    SetSpinLoss(loss, 1.5f, 4f);
+                    ControlProfile profile = ControlProfile.Keyboard();
+                    if (!assistOn) { profile.driftStart = false; profile.launchTraction = 0f; }
+                    float maxKappa = 0f, over = 0f;
+                    DriftResult r = Drive(profile, entry, 1, 6f, (t, seen) =>
+                    {
+                        float kappa = Mathf.Max(car.Wheels[2].slipRatio, car.Wheels[3].slipRatio);
+                        maxKappa = Mathf.Max(maxKappa, kappa);
+                        if (kappa > 1.5f) over += Dt;
+                        return new RawInput { steer = 1f, throttle = 1f };
+                    });
+                    if (loss <= 0f && maxKappa > 1.5f) crossed = true;
+                    res[k] = (r.spun, r.maxAngle, r.meanSpeed);
+                    sb.Append($"  [落とし{loss:0.00}: {(r.spun ? "スピン" : "スピンなし")} 最大{r.maxAngle:0}° 後半の平均{r.meanAngle:0}°・{r.meanSpeed:0}km/h" +
+                              $" 回った角度{r.totalYaw:0}° スリップ率の最大{maxKappa:0.0}（1.5 超え {over:0.0}秒）]");
+                }
+                if (assistOn)
+                {
+                    string where = $"補助あり {entry}km/h 濡れ{wet}";
+                    Assert.AreEqual(res[0].spun, res[1].spun, $"{where}: スピンするかが変わった");
+                    Assert.AreEqual(res[0].maxAngle, res[1].maxAngle, 1f, $"{where}: いちばん大きい角度が変わった");
+                    Assert.AreEqual(res[0].meanSpeed, res[1].meanSpeed, 1f, $"{where}: 速さが変わった");
+                }
+            }
+            Report("大きな空転で力を落とす変更と、低速で → と ↑ を押しっぱなしの円（Kaze 200T・6 秒）:" + sb);
+            Assert.IsTrue(crossed, "どの場面でもスリップ率が 1.5 に届かない（比べる意味がない）");
+        }
+
         /// <summary>
         /// 車種ごとの基本の確かめ: 加速・ブレーキ・曲がる力と、キーボード操作でスピンしないか。
         /// 全部のテストを車種の数だけ回すと時間がかかりすぎるので、要点だけ。

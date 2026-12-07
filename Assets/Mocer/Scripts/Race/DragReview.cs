@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Mocer.Vehicle;
 using UnityEngine;
 
 namespace Mocer.Race
@@ -70,9 +71,10 @@ namespace Mocer.Race
     ///
     /// 方針（2026-12-05）:
     ///  ・「直すところ」には、測って確かめたことだけを出す（シフトが早すぎ・遅れ、反応、反則、アクセルを戻した、AT、TCS）。
-    ///  ・空転と発進の回転は、事実（数字）と「前の 1 本との差」だけを出し、「下げなさい」とは言わない。
-    ///    いまの物理では、空転してもタイムがほとんど変わらない車が多く、Hibari MR・Ikazuchi 4WD は回転を下げると遅くなるため
-    ///    （drag-race.md 5 節）。発進の回転を変えて、前の 1 本と比べながら自分で見つけてもらう。
+    ///  ・空転と発進の回転は、事実（数字）と「前の 1 本との差」を出す。
+    ///    2026-12-07 から、大きく空転する（駆動輪のスリップ率が spinLossStart を超える）とタイヤの力が落ちる（TireModel.SpinLossFactor）。
+    ///    大きな空転が長かったときだけ「発進の回転を下げる」「（力の強い車は）TCS を入れる」を、その車の目安（LaunchAdvisor）と一緒に出す。
+    ///    小さな空転は遅くならないので、出さない（drag-race.md 5 節）。
     ///  ・のちのチュートリアルの材料にする。
     /// </summary>
     public class DragReview
@@ -83,6 +85,10 @@ namespace Mocer.Race
         public const float LateShiftSeconds = 0.35f;
         /// <summary>空転とみなす駆動輪の滑り率と、車の速さ [km/h]（画面の「空転中」と同じ）。</summary>
         public const float SpinSlip = 0.3f, SpinMinSpeedKmh = 3f;
+        /// <summary>力が落ちる大きな空転が、これより長ければ直すところに出す [秒]。</summary>
+        public const float BigSpinAdviceSeconds = 0.3f;
+        /// <summary>発進の回転が、目安よりこれ以上高ければ「下げる」と言う [rpm]。</summary>
+        public const float LaunchRpmSlack = 300f;
         /// <summary>アクセルがこれより浅いと「戻していた」とみなす。</summary>
         public const float LiftThrottle = 0.9f;
         /// <summary>60ft のあとで、アクセルを戻していた時間がこれより長ければ、直すところに出す [秒]。</summary>
@@ -100,6 +106,11 @@ namespace Mocer.Race
         public int heatNumber;
         /// <summary>ガレージで決めた発進の回転 [rpm]（0 なら使わない）。</summary>
         public float launchSetting;
+        /// <summary>タイヤの力が落ち始める駆動輪のスリップ率（TireParams.spinLossStartRatio。1.5 = タイヤが路面の 2.5 倍の速さで回る）。</summary>
+        public float spinLossStart = 1.5f;
+        /// <summary>その車の発進の目安（LaunchAdvisor.Plan）。hasPlan が false なら使わない。</summary>
+        public LaunchPlan plan;
+        public bool hasPlan;
 
         // ---- 走りながら記録すること ----
         /// <summary>合図の瞬間まで来たか（相手のフライングで、合図の前に決まることがある）。</summary>
@@ -119,6 +130,8 @@ namespace Mocer.Race
         public bool launchControlUsed;
         /// <summary>動き出してから、駆動輪が空転していた時間 [秒]（そのうち 60ft まで）。</summary>
         public float spinSeconds, spinSecondsTo60;
+        /// <summary>動き出してから、タイヤの力が落ちるほど大きく空転していた時間 [秒]（スリップ率が spinLossStart を超えていた時間）。</summary>
+        public float bigSpinSeconds;
         /// <summary>60ft のあとで、アクセルを戻していた時間 [秒]（変速の途中は数えない）。</summary>
         public float liftSeconds;
         /// <summary>走っている途中のシフトダウンの回数。</summary>
@@ -174,6 +187,7 @@ namespace Mocer.Race
                 return;
             }
 
+            if (s.drivenSlip > spinLossStart) bigSpinSeconds += dt;
             if (IsSpinning(s.drivenSlip, s.speedKmh))
             {
                 spinSeconds += dt;
@@ -310,6 +324,7 @@ namespace Mocer.Race
                 string how = launchControlUsed ? "（ローンチ）" : launchSetting > 0f ? "（ローンチは効いていなかった）" : "（ローンチなし）";
                 string launch = $"発進 {launchRpm:N0}rpm{how}";
                 string spin = spinSeconds > 0.05f ? $"   空転 {spinSeconds:0.00}秒（60ft まで {spinSecondsTo60:0.00}秒）" : "   空転なし";
+                if (bigSpinSeconds > 0.05f) spin += $"   大きな空転 {bigSpinSeconds:0.00}秒"; // タイヤの力が落ちるほどの空転（直すところで説明する）
                 lines.Add(launch + spin);
             }
 
@@ -342,7 +357,8 @@ namespace Mocer.Race
         /// <param name="shiftUpKey">シフトアップのキーの名前（キーボードは E）</param>
         /// <param name="toggleKey">AT と MT を切り替えるキーの名前（キーボードは M）</param>
         /// <param name="releaseKey">合図で離すキーの名前（サイドブレーキ。キーボードは 左Shift など）</param>
-        public List<string> Advice(string shiftUpKey, string toggleKey, string releaseKey)
+        /// <param name="tcsKey">TCS を入れ切りするキーの名前（キーボードは 2）</param>
+        public List<string> Advice(string shiftUpKey, string toggleKey, string releaseKey, string tcsKey = "2")
         {
             var advice = new List<string>();
             if (run == null) return advice;
@@ -371,6 +387,24 @@ namespace Mocer.Race
 
             if (manual && gearAtGo > 1)
                 advice.Add($"{gearAtGo}速で発進した。発進は 1速で（止まっている間にシフトダウンして 1速に）");
+
+            // 大きな空転（2026-12-07）: タイヤが路面の 2.5 倍より速く回ると、タイヤの力が落ちて遅くなる。
+            // 発進の仕方で 0.3〜0.6 秒変わる（シフトの早すぎは 0.04〜0.22 秒）ので、シフトや反応より先に出す（画面は 3 つまで）
+            string target = hasPlan ? PlanText(plan) : null;
+            if (bigSpinSeconds > BigSpinAdviceSeconds)
+            {
+                string head = $"大きく空転した（{bigSpinSeconds:0.0}秒）。タイヤが路面の 2.5 倍より速く回ると、力が落ちる。";
+                if (hasPlan && plan.tcs && !tcsAtGo)
+                    advice.Add(head + $"{tcsKey} で TCS（空転を抑える装置）を入れ、発進の回転を下げる（目安: {target}）");
+                else if (!hasPlan || (plan.rpm > 0f && launchRpm > plan.rpm + LaunchRpmSlack))
+                    // 目安が「回転の上限まで」の車（4WD など）や、もう目安どおりに発進した車には、回転を下げろとは言わない
+                    advice.Add(head + "ガレージの「発進の回転」を下げる" + (hasPlan ? $"（この車の目安: {target}）" : ""));
+            }
+            else if (tcsAtGo && hasPlan && !plan.tcs)
+            {
+                // TCS は、空転が小さくてもアクセルを戻してしまうので、力の強くない車では遅くなる（全部の車で測った）
+                advice.Add($"TCS（空転を抑える装置）が入っていた。この車は {tcsKey} で切ったほうが速い（発進の目安: {target}）");
+            }
 
             if (manual)
             {
@@ -412,13 +446,17 @@ namespace Mocer.Race
             if (liftSeconds > LiftAdviceSeconds)
                 advice.Add($"60ft のあとで、アクセルを戻していた時間が {liftSeconds:0.0}秒。ゼロヨンはゴールまで全開");
 
-            if (tcsAtGo)
-                advice.Add("TCS（空転を抑える装置）が入っていた。ゼロヨンでは、切ったほうが 0.1〜0.3 秒速い");
-
             if (!manual)
-                advice.Add($"AT で走った。{toggleKey} で MT にして、ランプが緑の瞬間に {shiftUpKey} で上げると、AT より少し速い（車によって 0〜0.16 秒）");
+                advice.Add($"AT で走った。{toggleKey} で MT にして、ランプが緑の瞬間に {shiftUpKey} で上げると、AT より少し速い（車によって 0.03〜0.17 秒）");
 
             return advice;
+        }
+
+        /// <summary>発進の目安を文にする（「2,700rpm」「回転の上限まで」「TCS 入・2,000rpm」）。</summary>
+        public static string PlanText(LaunchPlan p)
+        {
+            string rpm = p.rpm > 0f ? $"{p.rpm:N0}rpm" : "回転の上限まで";
+            return p.tcs ? $"TCS 入・{rpm}" : rpm;
         }
 
         /// <summary>差を「＋0.012」「−0.034」の形にする（速くなったら −）。</summary>

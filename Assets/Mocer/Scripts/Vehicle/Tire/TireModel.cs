@@ -65,6 +65,11 @@ namespace Mocer.Vehicle
             // --- 5. Magic Formula で「滑り量 → 力の割合(0〜1)」を求める -----------
             float f = NormalizedForce(rho, SlideRatio(p, c));
 
+            // --- 5b. 大きく空転しているときは、さらに力を落とす（2026-12-07） --------
+            // 前後にも横にも同じだけ落とす（熱くなったゴムは、どの向きにも同じように滑りやすくなると考えた。Claude の推測）。
+            // 前後だけに効かせる形も試したが、ゼロヨンのタイムも、低速で全開のまま円を描いたときのスピンも同じだった（2026-12-07）
+            f *= SpinLossFactor(p, slipRatio);
+
             // --- 6. 力を前後と横に振り分ける（滑っている向きの逆に出る） -----------
             fx = muLong * load * f * (sx / rho);
             fy = -muLat * load * f * (sy / rho);
@@ -77,6 +82,31 @@ namespace Mocer.Vehicle
         public static float CamberGripFactor(TireParams p, float lean)
         {
             return Mathf.Clamp(1f + p.camberGripGain * lean - p.camberGripLoss * lean * lean, 0.7f, 1.05f);
+        }
+
+        /// <summary>
+        /// 駆動で大きく空転しているとき（タイヤが路面の何倍もの速さで回っているとき）の、力の倍率（1 = 落ちない）。
+        ///
+        /// ユーザーの言葉（2026-12-07）: 大きく空転したときのタイヤの力を落とす変更は「作ってください」。
+        /// それまでは、どれだけ空転しても、滑っているときの力（slideGripRatio、いちばん力が出るときの 8 割強）のまま落ちなかったので、
+        /// ゼロヨンで回転を上げすぎて大きく空転しても遅くならず、発進の回転を選ぶ腕の差が出なかった
+        /// （docs/drag-race.md の 5 節の手の「2」）。
+        ///
+        /// 考え方（Claude の推測。本物のデータで確かめたものではない）: 止まった所や遅い速さで空回りすると、タイヤは同じ所の路面を
+        /// 何度もこする。ゴムと路面が熱くなって、すべりやすくなると考えた（バーンアウトで煙が出るとき）。
+        /// 速く走っているドリフトは、いつも新しい路面に乗るので起きにくいと考え、「路面 1m あたりにこする量」に比例する
+        /// スリップ率で決める。
+        /// ドリフト中の後輪のスリップ率は、ほとんどが 1.5 より小さい（ユーザーの走りの記録で 99% 以上、2026-12-07）ので、
+        /// spinLossStartRatio（1.5）から落とし始め、spinLossFullRatio（4）でいちばん大きく落とす（spinGripLoss = 35%）。
+        /// 落とす量は、ゼロヨンで「回転を上げすぎた発進が遅くなる」ように、テストで測って決めた（本物のタイヤのデータから決めた値ではない）。
+        /// ブレーキの向き（スリップ率がマイナス。ロックしても -1 まで）には効かない。
+        /// </summary>
+        public static float SpinLossFactor(TireParams p, float slipRatio)
+        {
+            if (p.spinGripLoss <= 0f || slipRatio <= p.spinLossStartRatio) return 1f;
+            float full = Mathf.Max(p.spinLossFullRatio, p.spinLossStartRatio + 0.01f);
+            float t = Mathf.InverseLerp(p.spinLossStartRatio, full, slipRatio);
+            return 1f - p.spinGripLoss * Mathf.SmoothStep(0f, 1f, t);
         }
 
         /// <summary>

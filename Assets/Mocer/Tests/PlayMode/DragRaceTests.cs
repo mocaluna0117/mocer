@@ -183,7 +183,11 @@ namespace Mocer.Tests
             Assert.GreaterOrEqual(review.ManualUpshifts, 3, "400m までに 3 回以上上げる");
             Assert.AreEqual(0, review.EarlyShifts, "早すぎたシフトは無い");
             Assert.AreEqual(0, review.LateShifts, "遅れたシフトは無い");
-            Assert.AreEqual(6000f, review.launchRpm, 300f, "走り屋の AI は 6000rpm で待つ");
+            // 走り屋の AI は、車ごとの発進の目安（LaunchAdvisor）で待つ（2026-12-07 から）
+            LaunchPlan plan = LaunchAdvisor.Plan(s.player.spec);
+            float planRpm = plan.rpm > 0f ? plan.rpm : s.player.spec.engine.redlineRpm;
+            Assert.AreEqual(planRpm, review.launchRpm, 400f, $"走り屋の AI は、車ごとの目安（{DragReview.PlanText(plan)}）の回転で待つ");
+            Assert.AreEqual(plan.tcs, review.tcsAtGo, "TCS も目安どおり");
             Assert.IsEmpty(review.Advice("E", "M", "左Shift"), "上手い走りには、直すところが無い");
 
             GameProfile.Reload();
@@ -235,12 +239,13 @@ namespace Mocer.Tests
         }
 
         /// <summary>
-        /// 6 台を、走り屋の AI（反応 0.18 秒・回転 6000rpm で発進）で 1 本ずつ走らせたときの ET [秒]（2026-12-05、駆動ロスを入れたあとに測った値）。
+        /// 6 台を、走り屋の AI（反応 0.18 秒・車ごとの発進の目安で発進）で 1 本ずつ走らせたときの ET [秒]
+        /// （2026-12-07、大きく空転するとタイヤの力が落ちるようにしたあとに測った値）。
         /// 物理や車の性能を変えて、ここから大きくずれたら知らせる（変えたのがわざとなら、値を測り直して書きかえる）。
         /// </summary>
         static readonly (string id, float et)[] ExpectedEt =
         {
-            ("kaze200t", 14.21f), ("tsumuji16v", 14.95f), ("kogarashi", 14.71f), ("hibari", 13.67f), ("ikazuchi", 12.94f), ("oboro", 13.57f)
+            ("kaze200t", 14.12f), ("tsumuji16v", 15.06f), ("kogarashi", 14.68f), ("hibari", 14.02f), ("ikazuchi", 13.06f), ("oboro", 13.69f)
         };
 
         [UnityTest]
