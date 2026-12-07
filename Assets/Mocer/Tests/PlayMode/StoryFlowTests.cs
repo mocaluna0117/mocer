@@ -1,0 +1,239 @@
+using System.Collections;
+using System.IO;
+using NUnit.Framework;
+using Mocer.Controls;
+using Mocer.Core;
+using Mocer.Hud;
+using Mocer.Race;
+using Mocer.Save;
+using Mocer.Story;
+using Mocer.Tracks;
+using Mocer.Vehicle;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace Mocer.Tests
+{
+    /// <summary>ストーリーの序章: タイトルから最後まで進む・夜の駐車場の目標・霧坂で後ろの車に抜かれる、を確かめる。</summary>
+    public class StoryFlowTests
+    {
+        [SetUp]
+        public void SetUp()
+        {
+            TestProfileIsolation.ClearSave();
+            DeleteBackups();
+            StoryDirector.AutoSkipTalk = false;
+            StoryDirector.AutoFinishDrive = false;
+            StoryDirector.AutoChooseCar = null;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (StoryDirector.Current != null) Object.Destroy(StoryDirector.Current.gameObject);
+            StoryDirector.AutoSkipTalk = false;
+            StoryDirector.AutoFinishDrive = false;
+            StoryDirector.AutoChooseCar = null;
+            GamePause.Set(false);
+            Time.timeScale = 1f;
+            AudioListener.volume = 0f; // テスト中は音を出さない
+            TestProfileIsolation.ClearSave();
+            DeleteBackups();
+        }
+
+        /// <summary>ストーリーを始めたときに残した、前のセーブのファイル（テスト用の一時フォルダ）を消す。</summary>
+        static void DeleteBackups()
+        {
+            string dir = Path.GetDirectoryName(TestProfileIsolation.TestSavePath);
+            if (!Directory.Exists(dir)) return;
+            foreach (string f in Directory.GetFiles(dir, "save_before_story*.json")) File.Delete(f);
+        }
+
+        static void Capture(Canvas canvas, string path)
+        {
+            RenderMode mode = canvas.renderMode;
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.worldCamera = Camera.main;
+            canvas.planeDistance = 0.5f;
+            Canvas.ForceUpdateCanvases();
+            SkidPadSceneTestsCapture.Save(Camera.main, path, 1280, 720);
+            canvas.renderMode = mode;
+        }
+
+        static IEnumerator WaitUntil(System.Func<bool> done, float seconds, string what)
+        {
+            float t = 0f;
+            while (!done() && t < seconds)
+            {
+                t += Time.unscaledDeltaTime;
+                yield return null;
+            }
+            Assert.IsTrue(done(), what);
+        }
+
+        [UnityTest]
+        public IEnumerator タイトルから序章を始めて最後まで進むと_車を選んでタイトルへ戻る()
+        {
+            // 前のセーブ（お金と車がある）
+            GameProfile.Current.money = 77777;
+            GameProfile.Current.currentCar = "hibari";
+            GameProfile.Save();
+
+            yield return SceneManager.LoadSceneAsync("Title", LoadSceneMode.Single);
+            yield return null;
+            var title = Object.FindAnyObjectByType<TitleMenu>();
+            title.OnStory();
+            Assert.IsTrue(title.ConfirmVisible, "はじめから始めるときは、確かめの枠が出る");
+            title.BeginNewStory();
+            StoryDirector director = StoryDirector.Current;
+            Assert.IsNotNull(director, "ストーリーが始まる");
+            string backup = Path.Combine(Path.GetDirectoryName(TestProfileIsolation.TestSavePath), StoryLogic.BackupFileName);
+            Assert.IsTrue(File.Exists(backup), "前のセーブを残している");
+            Assert.AreEqual(77777, SaveSystem.Load(backup).money);
+
+            // 1 つめの会話（章の名前のあと）を撮る
+            yield return WaitUntil(() => director.Conversation != null, 10f, "会話の画面が出る");
+            yield return new WaitForSecondsRealtime(3.5f);
+            Assert.IsNotNull(director.Conversation.CurrentLine, "台詞を出している");
+            Capture(director.Conversation.GetComponentInChildren<Canvas>(), "Logs/story_talk.png");
+
+            // 会話と走る出来事を飛ばして、車選びまで進める
+            StoryDirector.AutoSkipTalk = true;
+            StoryDirector.AutoFinishDrive = true;
+            yield return WaitUntil(() => director.Choice != null, 30f, "車選びの画面が出る");
+            yield return null;
+            yield return null;
+            Assert.AreEqual(6, StoryLogic.StarterCars().Count);
+            Assert.AreEqual("kazahana", director.Choice.Selected.id, "最初は安い車を選んでいる");
+            Capture(director.Choice.GetComponentInChildren<Canvas>(), "Logs/story_choose.png");
+            Assert.IsFalse(GameProfile.Current.HasCar, "まだ車を持っていない");
+
+            StoryDirector.AutoChooseCar = "murakumo";
+            yield return WaitUntil(() => StoryDirector.Current == null, 30f, "序章が終わる");
+            yield return null;
+            yield return null;
+            Assert.AreEqual("Title", SceneManager.GetActiveScene().name, "終わったらタイトルへ戻る");
+
+            PlayerProfile p = GameProfile.Current;
+            Assert.AreEqual("murakumo", p.currentCar, "選んだ車に乗っている");
+            Assert.AreEqual(CarCatalog.Find("murakumo").price, p.story.debt, "値段を鷲尾に借りている");
+            Assert.AreEqual(0, p.money);
+            Assert.IsTrue(StoryChapters.Finished(p.story), "序章を終えた");
+            GameProfile.Reload();
+            Assert.AreEqual("murakumo", GameProfile.Current.currentCar, "セーブされている");
+        }
+
+        [UnityTest]
+        public IEnumerator 途中でタイトルへ戻ると_次はその出来事の最初から()
+        {
+            StoryLogic.StartNewStory();
+            GameProfile.Current.story.step = 2; // 夜の駐車場
+            GameProfile.Save();
+            yield return SceneManager.LoadSceneAsync("Title", LoadSceneMode.Single);
+            yield return null;
+            StoryDirector director = StoryDirector.Begin();
+            yield return WaitUntil(() => director.Drive != null, 15f, "駐車場で走る出来事が始まる");
+            Assert.AreEqual("SkidPad", SceneManager.GetActiveScene().name);
+            yield return null;
+
+            var pause = Object.FindAnyObjectByType<PauseMenu>();
+            Assert.IsNotNull(pause);
+            pause.Open();
+            Assert.IsFalse(FindButtonActive("ガレージへ"), "ストーリーの途中は、ガレージへのボタンが無い");
+            pause.Resume();
+
+            SceneManager.LoadScene("Title");
+            yield return null;
+            yield return null;
+            Assert.IsNull(StoryDirector.Current, "タイトルへ戻ると、ストーリーは止まる");
+            GameProfile.Reload();
+            Assert.AreEqual(2, GameProfile.Current.story.step, "進みは、その出来事の最初のまま");
+        }
+
+        static bool FindButtonActive(string label)
+        {
+            foreach (UnityEngine.UI.Button b in Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsSortMode.None))
+            {
+                var t = b.GetComponentInChildren<UnityEngine.UI.Text>();
+                if (t != null && t.text == label && b.gameObject.activeInHierarchy) return true;
+            }
+            return false;
+        }
+
+        [UnityTest]
+        public IEnumerator 夜の駐車場_加速して止まるとドリフトの目標に進む()
+        {
+            StoryLogic.StartNewStory();
+            GameProfile.Current.story.step = 2;
+            GameProfile.Save();
+            StoryDirector director = StoryDirector.Begin();
+            yield return WaitUntil(() => director.Drive != null, 15f, "駐車場で走る出来事が始まる");
+            yield return null;
+            yield return null;
+            StoryDrive drive = director.Drive;
+            var input = Object.FindAnyObjectByType<PlayerDriverInput>();
+            VehicleController car = input.GetComponent<VehicleController>();
+            Assert.AreEqual(CarCatalog.StarterId, CarCatalog.Find(GameProfile.Current.currentCar).id, "借りた Kaze 200T で走る");
+            Assert.AreEqual(0, drive.Phase);
+            Capture(drive.GetComponentInChildren<Canvas>(), "Logs/story_parking.png");
+
+            // 60km/h まで（助走を省いて、速さを直接入れる）
+            input.inputLocked = true;
+            for (int i = 0; i < 5 && drive.Phase == 0; i++)
+            {
+                car.Body.linearVelocity = car.transform.forward * (65f / 3.6f);
+                yield return new WaitForFixedUpdate();
+                yield return null;
+            }
+            Assert.AreEqual(1, drive.Phase, "60km/h を超えたら、止まる目標へ");
+
+            // 止まる（操作を止めている間はブレーキがかかる）
+            yield return WaitUntil(() => drive.Phase == 2, 15f, "止まったら、ドリフトの目標へ");
+            input.inputLocked = false;
+        }
+
+        [UnityTest]
+        public IEnumerator 夜の霧坂_終わり近くで後ろから来た車に抜かれ_ゴールで次へ進む()
+        {
+            StoryLogic.StartNewStory();
+            GameProfile.Current.story.step = 3; // 霧坂
+            GameProfile.Save();
+            StoryDirector director = StoryDirector.Begin();
+            yield return WaitUntil(() => director.Drive != null, 20f, "霧坂で走る出来事が始まる");
+            Assert.AreEqual("Touge", SceneManager.GetActiveScene().name);
+            yield return null;
+            yield return null;
+            StoryDrive drive = director.Drive;
+            var session = Object.FindAnyObjectByType<CourseSession>();
+            Assert.IsTrue(session.storyMode, "ストーリーの走りは賞金と記録を付けない");
+
+            // 終わり近く（ゴールまでの 72%）に車を置いて止めておく
+            var input = Object.FindAnyObjectByType<PlayerDriverInput>();
+            VehicleController car = input.GetComponent<VehicleController>();
+            TrackRuntime track = Object.FindAnyObjectByType<TrackRuntime>();
+            float d = track.definition.startDistance + session.RunLength * 0.72f;
+            TrackFrame f = track.Path.Evaluate(d);
+            car.Teleport(f.position + f.up * 0.05f - f.right * 1.6f, f.Rotation); // 左に寄せて止まる
+            input.inputLocked = true;
+            yield return WaitUntil(() => drive.Rival != null, 5f, "後ろから車が来る");
+            yield return WaitUntil(() => drive.Overtaken, 40f, "後ろの車に抜かれる");
+            Assert.Less(Vector3.Angle(drive.Rival.transform.up, Vector3.up), 60f, "抜いた車はひっくり返っていない");
+
+            // ゴールの手前に置いて走らせ、ゴールしたら次の出来事へ
+            long money = GameProfile.Current.money;
+            input.inputLocked = false;
+            float g = track.definition.startDistance + session.RunLength - 30f;
+            TrackFrame gf = track.Path.Evaluate(g);
+            car.Teleport(gf.position + gf.up * 0.05f, gf.Rotation);
+            yield return new WaitForFixedUpdate();
+            StoryDrive.LaunchAt(car, gf.forward, 50f);
+            yield return WaitUntil(() => session.Result != null, 10f, "ゴールする");
+            yield return WaitUntil(() => drive.Phase == 1, 2f, "ゴールで止める");
+            Assert.AreEqual(money, GameProfile.Current.money, "賞金は入らない");
+            Assert.IsNull(GameProfile.Current.FindRecord(session.CurrentEvent.id), "記録は付かない");
+            StoryDirector.AutoSkipTalk = true;
+            yield return WaitUntil(() => GameProfile.Current.story.step >= 4, 30f, "台詞を言い終えたら、次の出来事へ");
+        }
+    }
+}

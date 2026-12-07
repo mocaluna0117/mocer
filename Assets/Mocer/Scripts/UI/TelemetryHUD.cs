@@ -279,7 +279,7 @@ namespace Mocer.Hud
             // いちばん大事な知らせを1つだけ出す
             string status;
             Color color = Color.white;
-            if (session.Result != null) status = "Enter=もう一度   Tab=モード切替";
+            if (session.Result != null) status = session.storyMode ? "ゴール" : "Enter=もう一度   Tab=モード切替";
             else if (session.WrongWay) { status = "逆走しています！"; color = Red; }
             else if (timer.Phase == TimingPhase.WaitingForStart) status = "スタートラインを越えると計測開始";
             else if (!drift && !timer.LapValid) { status = $"{timer.InvalidReason}：この周のタイムは記録されません"; color = Red; }
@@ -290,7 +290,7 @@ namespace Mocer.Hud
                 status = $"{label}  {(delta <= 0f ? "-" : "+")}{Mathf.Abs(delta):0.000}（今日のベスト比）";
                 color = delta <= 0f ? Green : Yellow;
             }
-            else status = "R=コースに戻る  Enter=やり直し  Tab=モード";
+            else status = session.storyMode ? "R=コースに戻る" : "R=コースに戻る  Enter=やり直し  Tab=モード";
             timingStatus.text = status;
             timingStatus.color = color;
 
@@ -334,7 +334,7 @@ namespace Mocer.Hud
 
         void RefreshResult()
         {
-            RunResult r = session.Result;
+            RunResult r = session.storyMode ? null : session.Result; // ストーリーの走りは結果の枠を出さない（台詞で終わる）
             resultPanel.SetActive(r != null);
             tirePanel.SetActive(r == null && !hideTirePanel); // 横幅の狭い画面で結果と重ならないよう、結果の間はタイヤ欄を隠す
             if (r == null) return;

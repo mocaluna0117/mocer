@@ -1,5 +1,7 @@
+using System.IO;
 using Mocer.Garage;
 using Mocer.Save;
+using Mocer.Story;
 using Mocer.Vehicle;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -10,7 +12,10 @@ namespace Mocer.Hud
 {
     /// <summary>
     /// タイトル画面。いま乗っている車を回転台に飾り、メニューを出す。
-    ///   はじめる（ガレージへ） / 設定 / 終了
+    ///   ストーリー（はじめから / つづきから） / フリー走行（ガレージへ） / 設定 / 終了
+    /// ストーリーとフリー走行は 1 つのセーブを使う。ストーリーをはじめから始めると、セーブを新しくする
+    /// （前のセーブは別のファイルに残す。ユーザーが選んだ、2026-12-07）。
+    /// フリー走行は、自分の車を持っているときだけ（ストーリーの序章で車を選ぶまでは借りた車なので、できない）。
     /// </summary>
     public class TitleMenu : MonoBehaviour
     {
@@ -21,9 +26,9 @@ namespace Mocer.Hud
         public float spinSpeed = 12f;
 
         Canvas canvas;
-        RectTransform root, menu;
+        RectTransform root, menu, confirm;
         SettingsPanel settings;
-        Button startButton, settingsButton, quitButton;
+        Button storyButton, startButton, settingsButton, quitButton, confirmYes, confirmNo;
 
         public Canvas Canvas => canvas;
         public SettingsPanel Settings => settings;
@@ -34,7 +39,7 @@ namespace Mocer.Hud
             MenuKit.ApplyVolume();
             ShowPlayerCar();
             Build();
-            MenuKit.Select(startButton);
+            MenuKit.Select(storyButton);
         }
 
         void ShowPlayerCar()
@@ -65,37 +70,109 @@ namespace Mocer.Hud
             sub.color = new Color(1f, 0.55f, 0.45f);
 
             // メニュー（左下）
-            menu = MenuKit.Place(new GameObject("Menu", typeof(RectTransform)), root, 60, 300, 340, 330);
-            menu.gameObject.AddComponent<Image>().color = MenuKit.PanelColor;
-            startButton = MenuKit.Button(menu, 30, 30, 280, 56, "はじめる", StartGame, 22);
-            settingsButton = MenuKit.Button(menu, 30, 100, 280, 48, "設定", OpenSettings, 18);
-            quitButton = MenuKit.Button(menu, 30, 162, 280, 48, "終了", Quit, 18);
-            MenuKit.LinkVertical(startButton, settingsButton, quitButton);
-
             PlayerProfile profile = GameProfile.Current;
-            Text info = MenuKit.Label(menu, 30, 222, 280, 50, 14);
-            info.text = $"所持金 ¥{profile.money:N0}\nいまの車  {CarCatalog.Find(profile.currentCar).name}";
+            StoryState story = profile.story;
+            menu = MenuKit.Place(new GameObject("Menu", typeof(RectTransform)), root, 60, 250, 340, 420);
+            menu.gameObject.AddComponent<Image>().color = MenuKit.PanelColor;
+            string storyLabel = !story.started ? "ストーリー（はじめから）"
+                : StoryChapters.Finished(story) ? "ストーリー（序章をもう一度）"
+                : "ストーリー（つづきから）";
+            storyButton = MenuKit.Button(menu, 30, 30, 280, 56, storyLabel, OnStory, 20);
+            startButton = MenuKit.Button(menu, 30, 100, 280, 48, "フリー走行", StartGame, 18);
+            settingsButton = MenuKit.Button(menu, 30, 162, 280, 48, "設定", OpenSettings, 18);
+            quitButton = MenuKit.Button(menu, 30, 224, 280, 48, "終了", Quit, 18);
+            startButton.interactable = StoryLogic.CanFreePlay(profile);
+            // 押せないボタンには、キーボードの ↑↓ で止まらないようにする
+            if (startButton.interactable) MenuKit.LinkVertical(storyButton, startButton, settingsButton, quitButton);
+            else MenuKit.LinkVertical(storyButton, settingsButton, quitButton);
+
+            Text info = MenuKit.Label(menu, 30, 284, 280, 72, 14);
+            info.alignment = TextAnchor.UpperLeft;
+            string carLine = profile.HasCar
+                ? $"いまの車  {CarCatalog.Find(profile.currentCar).name}"
+                : $"借りている車  {CarCatalog.Find(CarCatalog.StarterId).name}（鷲尾の車）";
+            string debtLine = story.debt > 0 ? $"\n鷲尾への借り ¥{story.debt:N0}" : "";
+            string freeLine = profile.HasCar ? "" : "\nフリー走行は、序章で車を選ぶとできる";
+            info.text = $"所持金 ¥{profile.money:N0}\n{carLine}{debtLine}{freeLine}";
             info.color = MenuKit.Grey;
-            Text hint = MenuKit.Label(menu, 30, 282, 280, 36, 12);
+            Text hint = MenuKit.Label(menu, 30, 372, 280, 36, 12);
             hint.text = "↑↓ / 十字キーで選んで、Enter / A で決定";
             hint.color = MenuKit.Grey;
+
+            BuildConfirm();
 
             settings = SettingsPanel.Create(root);
             settings.Closed = () => { menu.gameObject.SetActive(true); MenuKit.Select(settingsButton); };
         }
 
+        /// <summary>ストーリーをはじめから始めるときの、確かめの枠（いまのセーブを別のファイルに残すことを伝える）。</summary>
+        void BuildConfirm()
+        {
+            confirm = MenuKit.CenterPanel(root, 600f, 300f);
+            confirm.GetComponent<Image>().color = new Color(0.03f, 0.035f, 0.05f, 0.97f);
+            Text head = MenuKit.Label(confirm, 0, 18, 600, 36, 22, FontStyle.Bold, TextAnchor.MiddleCenter);
+            head.text = "ストーリーをはじめから始める";
+            Text body = MenuKit.Label(confirm, 40, 62, 520, 150, 16, FontStyle.Normal, TextAnchor.UpperLeft);
+            body.lineSpacing = 1.2f;
+            string backup = File.Exists(GameProfile.CurrentPath)
+                ? $"いまのセーブ（お金・車・記録）は、同じフォルダの「{Path.GetFileName(StoryLogic.BackupPath(GameProfile.CurrentPath))}」に残します。\n"
+                : "";
+            body.text = "お金と車は最初からになります。序章は、鷲尾に借りた車で走ります。\n" + backup +
+                        "キー配置・ドリフト補助・走行ライン・音量の設定は、そのまま引き継ぎます。";
+            confirmYes = MenuKit.Button(confirm, 60, 226, 230, 50, "はじめる", BeginNewStory, 18);
+            confirmNo = MenuKit.Button(confirm, 310, 226, 230, 50, "やめる", CloseConfirm, 18);
+            confirmYes.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnRight = confirmNo };
+            confirmNo.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnLeft = confirmYes };
+            confirm.gameObject.SetActive(false);
+        }
+
+        /// <summary>確かめの枠を開いているか（テスト用）。</summary>
+        public bool ConfirmVisible => confirm != null && confirm.gameObject.activeSelf;
+
+        /// <summary>「ストーリー」: つづきがあればそこから。無ければ（または終えていれば）、はじめから始めるかを確かめる。</summary>
+        public void OnStory()
+        {
+            StoryState story = GameProfile.Current.story;
+            if (story.started && !StoryChapters.Finished(story))
+            {
+                StoryDirector.Begin();
+                return;
+            }
+            menu.gameObject.SetActive(false);
+            confirm.gameObject.SetActive(true);
+            MenuKit.Select(confirmYes);
+        }
+
+        void CloseConfirm()
+        {
+            confirm.gameObject.SetActive(false);
+            menu.gameObject.SetActive(true);
+            MenuKit.Select(storyButton);
+        }
+
+        /// <summary>ストーリーをはじめから始める（いまのセーブを別のファイルに残して、新しいセーブにする）。</summary>
+        public void BeginNewStory()
+        {
+            confirm.gameObject.SetActive(false);
+            StoryLogic.StartNewStory();
+            StoryDirector.Begin();
+        }
+
         void Update()
         {
             if (turntable != null) turntable.Rotate(0f, spinSpeed * Time.deltaTime, 0f, Space.World);
-            if (settings == null || !settings.Visible) return;
             Keyboard keys = Keyboard.current;
             Gamepad pad = Gamepad.current;
-            if ((keys != null && keys.escapeKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame))
-                settings.Close();
+            bool back = (keys != null && keys.escapeKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame);
+            if (ConfirmVisible && back) CloseConfirm();
+            if (settings == null || !settings.Visible) return;
+            if (back) settings.Close();
         }
 
+        /// <summary>「フリー走行」: ガレージへ（自分の車を持っているときだけ）。</summary>
         public void StartGame()
         {
+            if (!StoryLogic.CanFreePlay(GameProfile.Current)) return;
             if (!Application.CanStreamedLevelBeLoaded("Garage"))
             {
                 GameMessages.Post("ガレージのシーンがありません（メニューの「すべてのシーンを作成」で作れます）", new Color(1f, 0.5f, 0.4f));

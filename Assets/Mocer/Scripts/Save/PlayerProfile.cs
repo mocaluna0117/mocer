@@ -43,6 +43,26 @@ namespace Mocer.Save
     }
 
     /// <summary>
+    /// ストーリーの進み（2026-12-07）。ストーリーとフリー走行は 1 つのセーブを使う（ユーザーが選んだ）。
+    /// ストーリーを始めると、セーブを新しくする（前のセーブは別のファイルに残す。StoryLogic.StartNewStory）。
+    /// </summary>
+    [Serializable]
+    public class StoryState
+    {
+        [Tooltip("ストーリーを始めたか（始めていない古いセーブは false）")]
+        public bool started;
+
+        [Tooltip("いまの章（0 = 序章）")]
+        public int chapter;
+
+        [Tooltip("いまの章の、何番目の出来事か（Mocer.Story.StoryChapters の並び。途中でやめたら、この出来事の最初から）")]
+        public int step;
+
+        [Tooltip("鷲尾に借りているお金（円）。序章で車を選んだときの値段")]
+        public long debt;
+    }
+
+    /// <summary>
     /// プレイヤーのセーブデータ。所持金・自己ベスト・タイヤの状態・設定をまとめて JSON で保存する。
     /// パーツ・タイヤ・セッティング・色は「いま乗っている車」のもの。ほかに持っている車のぶんは storedCars にしまってある。
     /// 項目を増やしても古いセーブが読めるよう、足りない項目は初期値になる。
@@ -122,6 +142,12 @@ namespace Mocer.Save
 
         [Tooltip("持っている車のうち、いま乗っていない車")]
         public List<StoredCar> storedCars = new List<StoredCar>();
+
+        [Tooltip("ストーリーの進み")]
+        public StoryState story = new StoryState();
+
+        /// <summary>自分の車を持っているか（ストーリーの序章で車を選ぶまでは持っていない。いま乗っている車が空）。</summary>
+        public bool HasCar => !string.IsNullOrEmpty(currentCar);
 
         /// <summary>イベントの記録（無ければ作る）。</summary>
         public EventRecord RecordFor(string eventId)

@@ -122,6 +122,12 @@ namespace Mocer.Controls
         /// <summary>ガレージのシーンへ戻る（タイヤの状態などはシーンを抜けるときに保存される）。</summary>
         public void GoToGarage()
         {
+            if (Mocer.Story.StoryDirector.Active)
+            {
+                // ストーリーの途中は、ガレージへ行けない（序章は借りた車で走る）
+                GameMessages.Post("ストーリーの途中は、ガレージへ行けません", 3f);
+                return;
+            }
             if (!Application.CanStreamedLevelBeLoaded("Garage"))
             {
                 GameMessages.Post("ガレージのシーンがありません（メニューの「すべてのシーンを作成」で作れます）", new Color(1f, 0.5f, 0.4f));

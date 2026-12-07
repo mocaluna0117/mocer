@@ -1,0 +1,170 @@
+using System.IO;
+using NUnit.Framework;
+using Mocer.Garage;
+using Mocer.Save;
+using Mocer.Story;
+using Mocer.Vehicle;
+using UnityEngine;
+
+namespace Mocer.Tests
+{
+    /// <summary>ストーリー: 台詞のファイルの読み方・序章の並び・セーブ（新しく始める・前のセーブを残す・車を選ぶ）を確かめる。</summary>
+    public class StoryTests
+    {
+        string folder;
+        string previousOverride;
+
+        [SetUp]
+        public void SetUp()
+        {
+            // このテストだけの一時フォルダにセーブを書く（前のセーブを残すファイルも、ここにできる）
+            previousOverride = GameProfile.PathOverride;
+            folder = Path.Combine(Application.temporaryCachePath, "story_tests");
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            Directory.CreateDirectory(folder);
+            GameProfile.PathOverride = Path.Combine(folder, "save.json");
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            GameProfile.PathOverride = previousOverride;
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+
+        [Test]
+        public void 台詞のファイルを読める_コロンは全角でも半角でもよく_無い行はナレーション()
+        {
+            StoryScript s = StoryScript.Parse(
+                "# メモ\n" +
+                "前の行は使わない\n" +
+                "== 場面A\n" +
+                "@場所 工場\n" +
+                "@目標 止まる\n" +
+                "鷲尾: 走れ。\n" +
+                "透：はい。\n" +
+                "霧が下りてくる。\n" +
+                "ナレーション: 夜。\n" +
+                "== 場面B\r\n" +
+                "鷲尾: 次だ。\r\n");
+            Assert.AreEqual(2, s.Sections.Count);
+            StorySection a = s.Get("場面A");
+            Assert.AreEqual("工場", a.place);
+            Assert.AreEqual("止まる", a.goal);
+            Assert.AreEqual(4, a.lines.Count);
+            Assert.AreEqual("鷲尾", a.lines[0].speaker);
+            Assert.AreEqual("走れ。", a.lines[0].text);
+            Assert.AreEqual("透", a.lines[1].speaker, "全角のコロンでもよい");
+            Assert.IsTrue(a.lines[2].IsNarration, "コロンの無い行はナレーション");
+            Assert.AreEqual("霧が下りてくる。", a.lines[2].text);
+            Assert.IsTrue(a.lines[3].IsNarration);
+            Assert.AreEqual("次だ。", s.Get("場面B").lines[0].text, "Windows の改行でも読める");
+            Assert.IsNull(s.Get("無い場面"));
+        }
+
+        [Test]
+        public void 序章で使う場面が台詞のファイルにすべてある()
+        {
+            StoryScript s = StoryScript.Load(StoryChapters.PrologueScript);
+            foreach (StoryStep step in StoryChapters.Prologue)
+                if (step.kind == StepKind.Talk)
+                    Assert.IsNotNull(s.Get(step.section), $"会話の場面「{step.section}」がある");
+            // 走る出来事（StoryDrive）と車選び（CarChoiceView）が使う場面
+            string[] drive =
+            {
+                "3_駐車場_はじめ", "3_駐車場_止まる", "3_駐車場_ドリフト", "3_駐車場_ドリフトのこつ", "3_駐車場_おわり",
+                "4_霧坂_はじめ", "4_霧坂_ブレーキ", "4_霧坂_ドリフト", "4_霧坂_後ろから", "4_霧坂_抜かれた", "4_霧坂_おわり",
+            };
+            foreach (string name in drive) Assert.IsNotNull(s.Get(name), $"走る場面の台詞「{name}」がある");
+            foreach (CarModel m in StoryLogic.StarterCars())
+                Assert.IsNotNull(s.Get("車選び_" + m.id), $"車選びの鷲尾のひとこと「車選び_{m.id}」がある");
+            Assert.IsNotEmpty(s.Get("3_駐車場_はじめ").goal, "走る場面には目標がある");
+            Assert.IsNotEmpty(s.Get("4_霧坂_はじめ").goal);
+            foreach (StorySection sec in s.Sections.Values)
+                foreach (StoryLine l in sec.lines)
+                    Assert.IsNotEmpty(l.text, $"場面「{sec.name}」に空の台詞が無い");
+        }
+
+        [Test]
+        public void 序章の車選びは区分はじめの6台で_安い順()
+        {
+            var cars = StoryLogic.StarterCars();
+            Assert.AreEqual(6, cars.Count);
+            for (int i = 1; i < cars.Count; i++) Assert.LessOrEqual(cars[i - 1].price, cars[i].price);
+            Assert.IsFalse(cars.Exists(m => m.id == CarCatalog.StarterId), "鷲尾の Kaze 200T は選ぶ車に入らない");
+        }
+
+        [Test]
+        public void ストーリーを新しく始めると_前のセーブを別のファイルに残し_設定だけ引き継ぐ()
+        {
+            PlayerProfile old = GameProfile.Current;
+            old.money = 123456;
+            old.currentCar = "oboro";
+            old.keyboardLayout = "wasd";
+            old.driftAssist = false;
+            old.masterVolume = 0.2f;
+            GameProfile.Save();
+
+            string backup = StoryLogic.StartNewStory();
+            Assert.AreEqual(Path.Combine(folder, StoryLogic.BackupFileName), backup);
+            Assert.IsTrue(File.Exists(backup), "前のセーブが残っている");
+            PlayerProfile kept = SaveSystem.Load(backup);
+            Assert.AreEqual(123456, kept.money, "残したセーブの中身は前のまま");
+            Assert.AreEqual("oboro", kept.currentCar);
+
+            PlayerProfile now = GameProfile.Current;
+            Assert.AreEqual(0, now.money, "お金は 0 から");
+            Assert.IsFalse(now.HasCar, "自分の車は無い（序章は借りた車）");
+            Assert.IsTrue(now.story.started);
+            Assert.AreEqual(0, now.story.chapter);
+            Assert.AreEqual(0, now.story.step);
+            Assert.AreEqual("wasd", now.keyboardLayout, "キー配置は引き継ぐ");
+            Assert.IsFalse(now.driftAssist);
+            Assert.AreEqual(0.2f, now.masterVolume, 1e-5f);
+            Assert.IsFalse(StoryLogic.CanFreePlay(now), "車を選ぶまではフリー走行できない");
+            Assert.AreEqual(0, GarageLogic.OwnedCars(now).Count, "持っている車は無い");
+
+            GameProfile.Reload();
+            Assert.IsTrue(GameProfile.Current.story.started, "新しいセーブはファイルに書かれている");
+
+            // もう一度始めても、前に残したファイルは上書きしない
+            string second = StoryLogic.StartNewStory();
+            Assert.AreNotEqual(backup, second);
+            Assert.AreEqual(123456, SaveSystem.Load(backup).money, "最初に残したセーブはそのまま");
+        }
+
+        [Test]
+        public void セーブが無いときは残すものが無い()
+        {
+            Assert.IsNull(StoryLogic.StartNewStory());
+            Assert.IsTrue(GameProfile.Current.story.started);
+        }
+
+        [Test]
+        public void 序章で車を選ぶと_その車に乗り_値段を鷲尾に借りる()
+        {
+            PlayerProfile p = StoryLogic.NewStoryProfile(null);
+            CarModel m = CarCatalog.Find("kazahana");
+            Assert.IsTrue(StoryLogic.ChooseCar(p, "kazahana"));
+            Assert.AreEqual("kazahana", p.currentCar);
+            Assert.AreEqual(m.price, p.story.debt, "値段を借りる");
+            Assert.AreEqual(0, p.money, "お金は減らない（借りたお金で買う）");
+            Assert.AreEqual(m.defaultPaint, p.paint);
+            Assert.IsTrue(StoryLogic.CanFreePlay(p), "車を選んだらフリー走行できる");
+            CollectionAssert.AreEqual(new[] { "kazahana" }, GarageLogic.OwnedCars(p));
+            Assert.IsFalse(StoryLogic.ChooseCar(p, "murakumo"), "2 台目は選べない");
+            Assert.IsFalse(StoryLogic.ChooseCar(StoryLogic.NewStoryProfile(null), "無い車"));
+        }
+
+        [Test]
+        public void 古いセーブにはストーリーの進みが無く_いままでどおり遊べる()
+        {
+            PlayerProfile p = JsonUtility.FromJson<PlayerProfile>("{\"money\":5000,\"currentCar\":\"hibari\"}");
+            Assert.IsFalse(p.story.started);
+            Assert.IsTrue(StoryLogic.CanFreePlay(p));
+            Assert.IsFalse(StoryChapters.Finished(p.story));
+            p.story = new StoryState { started = true, step = StoryChapters.Prologue.Length };
+            Assert.IsTrue(StoryChapters.Finished(p.story), "序章の出来事をすべて終えた");
+        }
+    }
+}

@@ -145,9 +145,11 @@ namespace Mocer.Garage
         /// <summary>持っている車の一覧（いま乗っている車が先頭）。</summary>
         public static List<string> OwnedCars(PlayerProfile profile)
         {
-            var list = new List<string> { profile.currentCar };
+            // ストーリーの序章で車を選ぶまでは、いま乗っている車が空（借りた車で走る）。空は持っている車に数えない
+            var list = new List<string>();
+            if (profile.HasCar) list.Add(profile.currentCar);
             foreach (StoredCar c in profile.storedCars)
-                if (!list.Contains(c.carId)) list.Add(c.carId);
+                if (!string.IsNullOrEmpty(c.carId) && !list.Contains(c.carId)) list.Add(c.carId);
             return list;
         }
 

@@ -77,7 +77,7 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
-        public IEnumerator タイトルで設定を変えてセーブされ_はじめるでガレージへ進む()
+        public IEnumerator タイトルで設定を変えてセーブされ_フリー走行でガレージへ進む()
         {
             yield return SceneManager.LoadSceneAsync("Title", LoadSceneMode.Single);
             yield return null;
@@ -87,7 +87,8 @@ namespace Mocer.Tests
             Assert.IsTrue(CarFactory.HasVisuals(title.car));
             GameObject selected = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             Assert.IsNotNull(selected, "キーボード・ゲームパッドで選べるよう、最初からボタンが選ばれている");
-            Assert.AreEqual("はじめる", selected.GetComponentInChildren<Text>().text);
+            Assert.AreEqual("ストーリー（はじめから）", selected.GetComponentInChildren<Text>().text, "最初はストーリーのボタンを選んでいる");
+            Assert.IsTrue(FindButton("フリー走行").interactable, "車を持っているセーブなら、フリー走行もできる");
             Capture(title.Canvas, "Logs/title.png");
 
             FindButton("設定").onClick.Invoke();
@@ -114,10 +115,10 @@ namespace Mocer.Tests
             Assert.AreEqual(0.3f, GameProfile.Current.masterVolume, 1e-4f, "閉じたときにセーブされている");
             Assert.IsFalse(GameProfile.Current.driftAssist);
 
-            FindButton("はじめる").onClick.Invoke();
+            FindButton("フリー走行").onClick.Invoke();
             yield return null;
             yield return null;
-            Assert.AreEqual("Garage", SceneManager.GetActiveScene().name, "はじめるでガレージへ");
+            Assert.AreEqual("Garage", SceneManager.GetActiveScene().name, "フリー走行でガレージへ");
         }
 
         [UnityTest]

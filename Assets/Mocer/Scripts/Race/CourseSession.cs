@@ -49,6 +49,12 @@ namespace Mocer.Race
         [Tooltip("コースの外にこの秒数以上いたら「コースアウト」にする")]
         public float offTrackSeconds = 0.4f;
 
+        /// <summary>
+        /// ストーリーの走り（StoryDrive が入れる）。賞金と記録を付けず、Enter（やり直し）と Tab（モード切替）のキーも使わない。
+        /// やり直しは一時停止メニューの「やり直す」で、ストーリーの出来事ごと最初から（StoryDrive.Restart）。
+        /// </summary>
+        [System.NonSerialized] public bool storyMode;
+
         public LapTimer Timer { get; private set; }
         public TrackProgress Progress { get; private set; }
         public DriftScorer Drift { get; private set; }
@@ -124,7 +130,7 @@ namespace Mocer.Race
         {
             Keyboard keys = Keyboard.current;
             Gamepad pad = Gamepad.current;
-            if (Mocer.Core.GamePause.InputBlocked) return; // 一時停止中はキーを受け付けない
+            if (Mocer.Core.GamePause.InputBlocked || storyMode) return; // 一時停止中・ストーリーの走りではキーを受け付けない
             // ゲームパッドでやり直すときは、Start（一時停止メニュー）の「やり直す」を使う
             bool restart = keys != null && (keys.enterKey.wasPressedThisFrame || keys.numpadEnterKey.wasPressedThisFrame);
             bool switchMode = (keys != null && keys.tabKey.wasPressedThisFrame) || (pad != null && pad.rightStickButton.wasPressedThisFrame);
@@ -212,6 +218,15 @@ namespace Mocer.Race
         {
             Drift.Finish();
             var result = new RunResult { courseEvent = CurrentEvent };
+            if (storyMode)
+            {
+                // ストーリーの走りは、記録と賞金を付けない（走り終えたことだけを伝える）
+                result.valid = true;
+                result.time = Timer.Time;
+                result.moneyAfter = GameProfile.Current.money;
+                Result = result;
+                return;
+            }
             foreach (var lap in lapTimes) result.laps.Add(LapTimer.Format(lap.time) + (lap.valid ? "" : "（無効）"));
 
             float value;

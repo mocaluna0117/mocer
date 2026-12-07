@@ -155,6 +155,13 @@ namespace Mocer.Save
             Changed?.Invoke();
         }
 
+        /// <summary>セーブの中身をまるごと入れ替える（ストーリーを新しく始めるとき）。保存はしないので、続けて Save() を呼ぶ。</summary>
+        public static void Replace(PlayerProfile profile)
+        {
+            loadedPath = CurrentPath;
+            current = profile;
+        }
+
         /// <summary>読み込み直す（テスト用）。</summary>
         public static void Reload()
         {

@@ -28,6 +28,9 @@ Assets/Mocer/
   Scripts/UI/           TelemetryHUD、RaceHUD、BattleHUD、DragHUD、DrivingLine（走行ラインの表示）、TitleMenu、PauseMenu、
                         SettingsPanel、MenuKit
   Scripts/Audio/        CarSoundSynth（音の合成）、CarAudio、GameAudio（消音のフラグ）
+  Scripts/Story/        ストーリー（StoryDirector 進め役、StoryScript 台詞のファイル、StoryChapters 出来事の並び、StoryLogic セーブの決まり、
+                        ConversationView 会話、StoryDrive 走る出来事、CarChoiceView 車選び、StoryStyle 色と仮の絵）。docs/story.md の 15 節
+  Resources/Story/      台詞のファイル（prologue.txt など。ユーザーが直す）
   Scripts/Effects/      CarEffects、TireEffects（煙）、SkidMarks（タイヤの跡）
   Scripts/Core/         GamePause、FrameRate（垂直同期）、BuildSelfCheck（アプリの自動確認）
   Scripts/Camera/       ChaseCamera
@@ -195,6 +198,7 @@ docs/                   この資料と README の画像
 - 場所は `~/Library/Application Support/DefaultCompany/MOCER/save.json`（JSON）。中身は `PlayerProfile`（所持金、記録、いま乗っている車とそのパーツ・セッティング・タイヤ、ほかの車 `storedCars`、色とウイングの形 `paint` / `rim` / `wingStyle`、キー配置、ドリフト補助、走行ライン、音量、AI の強さ、ゼロヨンの強さ・勝負の形・合図・変速 `dragLevel` / `dragFormat` / `dragSignal` / `dragShift`）
 - 車を乗り換えると、いま乗っている車の中身と `storedCars` の中身を入れ替える
 - 名前を変える前の `DefaultCompany/RaceGame/save.json` は、新しい場所にセーブが無いときだけ1回コピーする（`SaveSystem.MigrateLegacy`、元のファイルは残す）。テストの一時セーブでは動かない
+- **ストーリーとフリー走行は 1 つのセーブ**（2026-12-07、ユーザーが選んだ）。進みは `story`（`started`・`chapter`・`step`・`debt` = 鷲尾への借り）。ストーリーをはじめから始めると `StoryLogic.StartNewStory` がいまのセーブを同じフォルダの `save_before_story.json`（あれば日時付きの名前）にコピーしてから、新しいセーブ（お金 0・`currentCar` が空。設定だけ引き継ぐ）にする。`currentCar` が空の間は、自分の車なし（シーンに置いた Kaze 200T を借りて走る）。フリー走行は `HasCar` のときだけ
 - テストは `GameProfile.PathOverride` で一時ファイルに書く。本物のセーブには書かない
 
 ## ゲームの細かい決まり

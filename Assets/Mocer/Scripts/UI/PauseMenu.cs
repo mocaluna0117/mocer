@@ -42,6 +42,13 @@ namespace Mocer.Hud
             garageButton = MenuKit.Button(menu, 50, y, 260, 46, "ガレージへ", () => LoadScene("Garage", "ガレージ")); y += 58f;
             titleButton = MenuKit.Button(menu, 50, y, 260, 46, "タイトルへ", () => LoadScene("Title", "タイトル"));
             MenuKit.LinkVertical(resumeButton, restartButton, settingsButton, garageButton, titleButton);
+            if (Mocer.Story.StoryDirector.Active)
+            {
+                // ストーリーの途中はガレージへ行けない（序章は借りた車で走る）。「タイトルへ」を上に詰める
+                ((RectTransform)titleButton.transform).anchoredPosition = ((RectTransform)garageButton.transform).anchoredPosition;
+                garageButton.gameObject.SetActive(false);
+                MenuKit.LinkVertical(resumeButton, restartButton, settingsButton, titleButton);
+            }
             Text hint = MenuKit.Label(menu, 0, 362, 360, 24, 12, FontStyle.Normal, TextAnchor.MiddleCenter);
             hint.text = "Esc / Start で閉じる";
             hint.color = MenuKit.Grey;
@@ -126,13 +133,16 @@ namespace Mocer.Hud
         /// <summary>このコースでやり直せるもの（タイムアタック・バトル・レース）があるか。</summary>
         static bool FindRestartable()
         {
-            return FindAnyObjectByType<TougeBattle>() != null || FindAnyObjectByType<CircuitRace>() != null
+            return Mocer.Story.StoryDrive.Current != null
+                   || FindAnyObjectByType<TougeBattle>() != null || FindAnyObjectByType<CircuitRace>() != null
                    || FindAnyObjectByType<DragRace>() != null || FindAnyObjectByType<CourseSession>() != null;
         }
 
         void Restart()
         {
             Resume();
+            // ストーリーの走る出来事は、出来事ごと最初から（シーンを読み込み直す）
+            if (Mocer.Story.StoryDrive.Current != null) { Mocer.Story.StoryDrive.Current.Restart(); return; }
             TougeBattle battle = FindAnyObjectByType<TougeBattle>();
             if (battle != null) { battle.BeginBattle(); return; }
             CircuitRace race = FindAnyObjectByType<CircuitRace>();
