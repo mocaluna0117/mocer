@@ -895,6 +895,41 @@ def build_trunk_spoiler(name, height, length, mat):
     return obj
 
 
+def build_drawn_spoiler(name, mat):
+    """
+    図に描いてあるトランクのスポイラー（設定の parts.duck.side = 横の図の、スポイラーの輪郭の画素）を、トランクの幅いっぱいに作る
+    （2026-12-07、Yogiri 280R。描いた羽を、物語の進みで替えられる別の部品にするため。書いてあるときだけ効く）。
+    - 横から見た形は、描いた輪郭のまま。左右へは、トランクの面の丸み（deck_z）に沿わせる
+    - 両端（幅の 85% より外）は、スポイラーのいちばん下からの高さを 45% まで下げて、なめらかに消える形にする
+      （はじめは、前後の位置ごとのトランクの高さを基準にしたので、トランクより後ろにはみ出した先が、
+      後ろの面の高さまで下がって、両端が牙のようにテールランプへ垂れた）
+    """
+    side = [view_point("side", px, py) for px, py in P["parts"]["duck"]["side"]]  # (前後, 高さ)
+    ys = [y for y, _ in side]
+    y_mid = (max(ys) + min(ys)) / 2
+    z_low = min(z for _, z in side)
+    half = section_width(y_mid, z_low) * 0.97
+    n = 40
+    bm = bmesh.new()
+    rows = []
+    for i in range(n + 1):
+        x = -half + 2 * half * i / n
+        keep = 0.45 + 0.55 * smoothstep(half, half * 0.85, abs(x))
+        crown = deck_z(y_mid, x) - deck_z(y_mid, 0.0)  # トランクの面の丸み（横へ行くと少し下がる）
+        row = [bm.verts.new((x, y, z_low + (z - z_low) * keep + crown)) for y, z in side]
+        rows.append(row)
+    m = len(rows[0])
+    for a, b in zip(rows[:-1], rows[1:]):
+        for k in range(m):
+            j = (k + 1) % m
+            bm.faces.new((a[k], a[j], b[j], b[k]))
+    bm.faces.new(rows[0][::-1])
+    bm.faces.new(rows[-1])
+    obj = finish(name, bm, [mat], smooth=True, sharp_deg=50)
+    print(f"[CAR] 描いたスポイラー: 幅 {2 * half:.3f} m・前後 {max(ys) - min(ys):.3f} m・いちばん上 {max(z for _, z in side):.3f} m")
+    return obj
+
+
 # ---- ボディの面の上に置く部品（位置は、ボディに光線を当てて、面の場所を調べて決める） ----
 
 BODY = []  # main で作ったボディ（ray_cast に使う）
@@ -968,7 +1003,11 @@ def build_exhausts(chrome, dark):
     fins = ex.get("fins", [0.372 / 0.8725, 0.233 / 0.8725])
     # ひれの後ろの端の上の高さ [m]。設定の parts.exhausts.finTopPx（後ろの図の画素の縦の位置）。無ければ 1 台目の 0.21m
     fin_top = rear_px(0, ex["finTopPx"])[1] if "finTopPx" in ex else 0.21
-    for x in sorted([sx * f * HALF_W for f in fins for sx in (-1, 1)]):
+    fin_xs = [sx * f * HALF_W for f in fins for sx in (-1, 1)]
+    # 左右で数・位置がちがうひれ（設定の parts.exhausts.finsX。幅の半分に対する割合で、マイナスが左。左右に写さない）。
+    # マフラーの出口が片側だけの車（Yogiri 280R）は、出口の側のひれを減らしてあるので（2026-12-07。書いてあるときだけ効く）
+    fin_xs += [f * HALF_W for f in ex.get("finsX", [])]
+    for x in sorted(fin_xs):
         y0, y1 = Y_REAR + 0.40, Y_REAR + 0.01
         b0, b1 = z_bot(y0) - 0.02, z_bot(y1) - 0.02
         corners = [(x - 0.005, y0, b0), (x - 0.005, y1, b1), (x + 0.005, y1, b1), (x + 0.005, y0, b0),
@@ -1108,21 +1147,43 @@ def build_splitter(carbon):
 
 
 def build_canards(carbon):
-    """前のバンパーの角の、小さな羽（カナード）。左右に 1 枚ずつ、後ろが上がる向き。"""
+    """
+    前のバンパーの角の、小さな羽（カナード）。左右に 1 枚ずつ、後ろが上がる向き。
+    設定に parts.canards（羽ごとに、横の図の前の端と後ろの端の画素・外へ出す長さ）があれば、図に描いた位置に、描いた数だけ作る
+    （Yogiri 280R は上と下の 2 枚。2026-12-07。書いてあるときだけ効く）
+    """
+    drawn = P.get("parts", {}).get("canards")
+    if drawn:
+        # 図に描いた羽: (前の端, 後ろの端, 外へ出す長さ)。前の端・後ろの端は (前後, 高さ) [m]
+        blades = [(view_point("side", *c["side"][0]), view_point("side", *c["side"][1]), c.get("out", 0.06)) for c in drawn]
+    else:
+        # 図に無い車: Claude が決めた 1 枚（前の端から 10cm・高さ 0.19m → 36cm・0.29m、外へ 7cm）
+        blades = [((Y_FRONT - 0.10, 0.19), (Y_FRONT - 0.36, 0.29), 0.07)]
     bm = bmesh.new()
-    for sx in (1, -1):
-        pts = []
-        for y, z in ((Y_FRONT - 0.10, 0.19), (Y_FRONT - 0.36, 0.29)):
-            loc, _ = surface((sx * 2.0, y, z), (-sx, 0, 0))
-            pts.append((loc.x if loc else sx * 0.8, y, z))
-        (xa, ya, za), (xb, yb, zb) = pts
-        out = 0.07
-        t = 0.003
-        corners = [(xa - sx * 0.02, ya, za - t), (xb - sx * 0.02, yb, zb - t), (xb + sx * out, yb + 0.04, zb - 0.01 - t), (xa + sx * out * 0.5, ya - 0.02, za - t),
-                   (xa - sx * 0.02, ya, za + t), (xb - sx * 0.02, yb, zb + t), (xb + sx * out, yb + 0.04, zb - 0.01 + t), (xa + sx * out * 0.5, ya - 0.02, za + t)]
-        for f in box_between(bm, corners):
-            f.material_index = 0
+    for (front_pt, rear_pt, out) in blades:
+        for sx in (1, -1):
+            # 図に描いた羽は、ボディの幅（HALF_W）の 5mm 内側までにする（ほかの車の羽と同じく、ボディの外へ出さない）
+            build_canard_blade(bm, sx, front_pt, rear_pt, out, HALF_W - 0.005 if drawn else None)
     return finish("Canards", bm, [carbon], smooth=False)
+
+
+def build_canard_blade(bm, sx, front_pt, rear_pt, out, limit=None):
+    """
+    カナード 1 枚（sx = 1 で右、-1 で左）。前の端と後ろの端の (前後, 高さ) で、ボディの横の面から out [m] 外へ出す。
+    limit [m] があれば、羽の外の端を、真ん中からその距離までにする（図に描いた羽。ボディの外へ出さない）
+    """
+    pts = []
+    for y, z in (front_pt, rear_pt):
+        loc, _ = surface((sx * 2.0, y, z), (-sx, 0, 0))
+        pts.append((loc.x if loc else sx * 0.8, y, z))
+    (xa, ya, za), (xb, yb, zb) = pts
+    if limit is not None:
+        out = max(0.01, min(out, limit - abs(xb)))
+    t = 0.003
+    corners = [(xa - sx * 0.02, ya, za - t), (xb - sx * 0.02, yb, zb - t), (xb + sx * out, yb + 0.04, zb - 0.01 - t), (xa + sx * out * 0.5, ya - 0.02, za - t),
+               (xa - sx * 0.02, ya, za + t), (xb - sx * 0.02, yb, zb + t), (xb + sx * out, yb + 0.04, zb - 0.01 + t), (xa + sx * out * 0.5, ya - 0.02, za + t)]
+    for f in box_between(bm, corners):
+        f.material_index = 0
 
 
 def build_side_skirts(carbon):
@@ -1873,12 +1934,20 @@ def main():
     # ウイングの 3 段階（ゲームのエアロパーツ）: 0 = リップ・1 = ダックテール・2 = GT ウイング（図の羽）。
     # 0 と 1 はボディと同じ色（ゲームで塗装の色を替えると一緒に替わる）
     lip = build_trunk_spoiler("Wing_Lip", 0.018, 0.07, paint)
-    duck = build_trunk_spoiler("Wing_Duck", 0.06, 0.20, paint)
+    if "duck" in parts_cfg:
+        # 図に描いてあるスポイラーを、段階 1（ダックテール）にする（Yogiri 280R。2026-12-07）
+        duck = build_drawn_spoiler("Wing_Duck", paint)
+    else:
+        duck = build_trunk_spoiler("Wing_Duck", 0.06, 0.20, paint)
     build_wing_gt(wing, dark)
     # GT ウイングのいろいろ（図の羽のほかに）。ふつうの画像では隠し、render_wingset で 1 つずつ見せる
     variants = [build_wing(name, wing_variant(spec), carbon, dark) for name, spec in WING_VARIANTS.items()]
     for obj in [lip, duck] + variants:
         obj.hide_render = True  # ふつうの画像は、図と同じ GT ウイングで作る
+    if "duck" in parts_cfg:
+        # 図にスポイラーが描いてある車（GT ウイングは無い）: ふつうの画像は、図と同じスポイラーで作る
+        duck.hide_render = False
+        bpy.data.objects["Wing_GT"].hide_render = True
     build_exhausts(chrome, dark)
     build_projectors(chrome, lens)
     build_intercooler(metal, dark)
