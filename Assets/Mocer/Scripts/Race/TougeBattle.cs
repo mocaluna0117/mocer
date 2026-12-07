@@ -39,6 +39,16 @@ namespace Mocer.Race
         [Tooltip("true にすると FixedUpdate で自動計算しない（テストから手動で Tick を呼ぶ用）")]
         public bool externalStepping;
 
+        // ---- ストーリーの峠バトル（StoryBattle が、シーンを読み込んだときに入れる） ----
+        /// <summary>ストーリーの勝負か。相手の強さを Tab で変えられず、記録（勝った回数）を付けない。</summary>
+        [System.NonSerialized] public bool storyMode;
+        /// <summary>ストーリーの相手の腕（null なら、セーブの battleLevel の強さ）。</summary>
+        [System.NonSerialized] public AISkill storySkill;
+        /// <summary>ストーリーの勝負の賞金の段階（BattleRules.Prize の相手の強さ）。</summary>
+        [System.NonSerialized] public int storyPrizeLevel;
+        /// <summary>バトルを最初から始めたとき（やり直しも）に呼ぶ。ストーリーがタイヤを替えるのに使う。</summary>
+        public event System.Action Began;
+
         public Phase State { get; private set; } = Phase.Countdown;
 
         /// <summary>何本目か（0 = 1本目）。</summary>
@@ -111,6 +121,13 @@ namespace Mocer.Race
 
         void ApplyLevel()
         {
+            if (storyMode && storySkill != null)
+            {
+                Level = Mathf.Clamp(storyPrizeLevel, 0, AISkill.Levels.Length - 1);
+                Skill = storySkill.Clone();
+                if (ai != null) ai.skill = Skill;
+                return;
+            }
             Skill = AISkill.Level(Level);
             if (ai != null) ai.skill = Skill;
         }
@@ -133,7 +150,7 @@ namespace Mocer.Race
             if (Mocer.Core.GamePause.InputBlocked) return; // 一時停止中はキーを受け付けない
             // ゲームパッドでやり直すときは、Start（一時停止メニュー）の「やり直す」を使う
             bool restart = keys != null && (keys.enterKey.wasPressedThisFrame || keys.numpadEnterKey.wasPressedThisFrame);
-            bool nextLevel = (keys != null && keys.tabKey.wasPressedThisFrame) || (pad != null && pad.rightStickButton.wasPressedThisFrame);
+            bool nextLevel = !storyMode && ((keys != null && keys.tabKey.wasPressedThisFrame) || (pad != null && pad.rightStickButton.wasPressedThisFrame));
             if (nextLevel) SetLevel((Level + 1) % AISkill.Levels.Length);
             else if (restart) BeginBattle();
         }
@@ -154,6 +171,7 @@ namespace Mocer.Race
             Total = 0f;
             FirstWin = false;
             Heat = 0;
+            Began?.Invoke();
             BeginHeat();
         }
 
@@ -266,9 +284,10 @@ namespace Mocer.Race
             Prize = BattleRules.Prize(Level, outcome);
 
             PlayerProfile profile = GameProfile.Current;
-            EventRecord record = profile.RecordFor(BattleRules.RecordId(def.id, Level));
+            // ストーリーの勝負は、フリー走行の記録（勝った回数・初勝利ボーナス）に入れない
+            EventRecord record = storyMode ? new EventRecord() : profile.RecordFor(BattleRules.RecordId(def.id, Level));
             record.runs++;
-            if (outcome == BattleOutcome.Win)
+            if (outcome == BattleOutcome.Win && !storyMode)
             {
                 FirstWin = record.bestScore <= 0;
                 record.bestScore = Mathf.Max(0, (int)record.bestScore) + 1; // 勝った回数

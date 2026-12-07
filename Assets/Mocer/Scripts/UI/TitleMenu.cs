@@ -75,7 +75,7 @@ namespace Mocer.Hud
             menu = MenuKit.Place(new GameObject("Menu", typeof(RectTransform)), root, 60, 250, 340, 420);
             menu.gameObject.AddComponent<Image>().color = MenuKit.PanelColor;
             string storyLabel = !story.started ? "ストーリー（はじめから）"
-                : StoryChapters.Finished(story) ? "ストーリー（序章をもう一度）"
+                : StoryChapters.Finished(story) ? "ストーリー（はじめからもう一度）"
                 : "ストーリー（つづきから）";
             storyButton = MenuKit.Button(menu, 30, 30, 280, 56, storyLabel, OnStory, 20);
             startButton = MenuKit.Button(menu, 30, 100, 280, 48, "フリー走行", StartGame, 18);

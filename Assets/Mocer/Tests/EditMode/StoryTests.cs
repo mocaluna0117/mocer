@@ -218,7 +218,38 @@ namespace Mocer.Tests
             Assert.IsTrue(StoryLogic.CanFreePlay(p));
             Assert.IsFalse(StoryChapters.Finished(p.story));
             p.story = new StoryState { started = true, step = StoryChapters.Prologue.Length };
-            Assert.IsTrue(StoryChapters.Finished(p.story), "序章の出来事をすべて終えた");
+            Assert.IsFalse(StoryChapters.Finished(p.story), "序章を終えても、1 章がある");
+            Assert.IsTrue(StoryChapters.AdvanceChapter(p.story), "序章を終えたら 1 章へ進む");
+            Assert.AreEqual(1, p.story.chapter);
+            Assert.AreEqual(0, p.story.step);
+            Assert.IsFalse(StoryChapters.AdvanceChapter(p.story), "章の途中では進まない");
+            p.story.step = StoryChapters.Chapter1.Length;
+            Assert.IsFalse(StoryChapters.AdvanceChapter(p.story), "作ってある最後の章のあとは進まない");
+            Assert.IsTrue(StoryChapters.Finished(p.story), "作ってある章をすべて終えた");
+        }
+
+        [Test]
+        public void 一章で使う場面が台詞のファイルにすべてある()
+        {
+            StoryScript s = StoryScript.Load(StoryChapters.Chapter1Script);
+            int battles = 0;
+            foreach (StoryStep step in StoryChapters.Chapter1)
+            {
+                if (step.kind == StepKind.Talk) Assert.IsNotNull(s.Get(step.section), $"会話の場面「{step.section}」がある");
+                if (step.kind != StepKind.Battle) continue;
+                battles++;
+                foreach (string end in new[] { "_はじめ", "_勝ち", "_負け" })
+                    Assert.IsNotNull(s.Get(step.battle.lines + end), $"峠バトルの台詞「{step.battle.lines + end}」がある");
+                Assert.IsNotNull(CarCatalog.Find(step.battle.carId), $"{step.battle.opponent} の車がある");
+                Assert.AreEqual("TougeBattle", step.Scene);
+            }
+            Assert.AreEqual(5, battles, "御堂 2 回・戸川・大門・仁科");
+            Assert.IsFalse(StoryChapters.Mido1.mustWin, "御堂は話の上で負ける勝負（勝っても負けても進む）");
+            Assert.IsFalse(StoryChapters.Mido2.mustWin);
+            Assert.IsTrue(StoryChapters.Togawa.mustWin && StoryChapters.Daimon.mustWin && StoryChapters.Nishina.mustWin);
+            Assert.Greater(StoryChapters.Mido2.playerWear, 0.5f, "2 回目の御堂は、減ったタイヤで走る");
+            Assert.IsTrue(StoryChapters.Nishina.rain, "仁科は雨の峠");
+            Assert.AreEqual("1 章「走り屋」", StoryChapters.ChapterTitle(1));
         }
     }
 }

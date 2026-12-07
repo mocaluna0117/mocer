@@ -32,11 +32,14 @@ namespace Mocer.Hud
 
         void Update() { Refresh(); }
 
+        /// <summary>ストーリーの勝負の結果の欄に出す、次にすること（StoryBattle が入れる）。</summary>
+        public string StoryResultHint;
+
         /// <summary>表示を更新する（テストから撮影前に呼べる）。</summary>
         public void Refresh()
         {
             if (battle == null || battle.PlayerProgress == null || title == null) return;
-            title.text = $"峠バトル  vs {battle.Skill.name}   （勝ち {battle.Wins}回）";
+            title.text = battle.storyMode ? $"峠バトル  vs {battle.Skill.name}" : $"峠バトル  vs {battle.Skill.name}   （勝ち {battle.Wins}回）";
             role.text = $"{(battle.Heat == 0 ? "1本目" : "2本目")}   あなた: {(battle.PlayerLeads ? "先行（引き離せば勝ち）" : "後追い（付いていけば勝ち）")}";
 
             // 相手との差（m と、だいたいの秒）
@@ -47,7 +50,7 @@ namespace Mocer.Hud
             bool good = battle.PlayerLeads ? meters / speed >= BattleRules.WinGap : meters / speed > -BattleRules.WinGap;
             gap.color = battle.State == TougeBattle.Phase.Running ? (good ? Green : Red) : Color.white;
             timer.text = battle.State == TougeBattle.Phase.Countdown ? "スタート前" : Mocer.Race.LapTimer.Format(battle.HeatTime);
-            hint.text = "Enter=やり直し   Tab=相手の強さを変える   G=ガレージ";
+            hint.text = battle.storyMode ? "Enter=やり直し   Esc=一時停止" : "Enter=やり直し   Tab=相手の強さを変える   G=ガレージ";
 
             // カウントダウン
             bool counting = battle.State == TougeBattle.Phase.Countdown;
@@ -81,7 +84,7 @@ namespace Mocer.Hud
                 body.Append($"（先行は {BattleRules.WinGap:0.0}秒以上の差でゴールすれば、その本の勝ち）");
                 resultBody.text = body.ToString();
                 resultPrize.text = $"賞金 ¥{battle.Prize:N0}" + (battle.Bonus > 0 ? $"  ＋ 初勝利ボーナス ¥{battle.Bonus:N0}" : "");
-                resultHint.text = "Enter=もう一度   Tab=相手の強さを変える   G=ガレージ";
+                resultHint.text = battle.storyMode ? StoryResultHint ?? "" : "Enter=もう一度   Tab=相手の強さを変える   G=ガレージ";
             }
         }
 

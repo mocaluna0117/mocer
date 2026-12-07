@@ -157,7 +157,8 @@ namespace Mocer.Tests
             Assert.IsFalse(GameProfile.Current.HasCar, "まだ車を持っていない");
 
             StoryDirector.AutoChooseCar = "murakumo";
-            yield return WaitUntil(() => StoryDirector.Current == null, 30f, "序章が終わる");
+            // 序章のあとは、そのまま 1 章へ続く（走る出来事・峠バトルは、すぐに終えたことにする）
+            yield return WaitUntil(() => StoryDirector.Current == null, 60f, "序章と 1 章が終わる");
             yield return null;
             yield return null;
             Assert.AreEqual("Title", SceneManager.GetActiveScene().name, "終わったらタイトルへ戻る");
@@ -165,8 +166,9 @@ namespace Mocer.Tests
             PlayerProfile p = GameProfile.Current;
             Assert.AreEqual("murakumo", p.currentCar, "選んだ車に乗っている");
             Assert.AreEqual(CarCatalog.Find("murakumo").price, p.story.debt, "値段を鷲尾に借りている");
-            Assert.AreEqual(0, p.money);
-            Assert.IsTrue(StoryChapters.Finished(p.story), "序章を終えた");
+            Assert.AreEqual(0, p.money, "峠バトルはすぐに終えたことにしたので、賞金は無い");
+            Assert.AreEqual(1, p.story.chapter, "1 章まで進んだ");
+            Assert.IsTrue(StoryChapters.Finished(p.story), "作ってある章（序章と 1 章）を終えた");
             GameProfile.Reload();
             Assert.AreEqual("murakumo", GameProfile.Current.currentCar, "セーブされている");
         }

@@ -11,6 +11,8 @@ namespace Mocer.Story
     /// ストーリーの進め役。章の出来事（StoryChapters）を順に行う。シーンをまたいで残る（DontDestroyOnLoad）。
     ///   会話・車選び: 何も無い「舞台」のシーンをその場で作り、会話の画面（ConversationView）や車選びの画面（CarChoiceView）を出す
     ///   走る: テスト広場や峠のシーンを読み込み、StoryDrive を付ける（目標と、助手席の人の台詞）
+    ///   峠バトル: 峠バトルのシーンを読み込み、StoryBattle を付ける（相手の車・腕・天気・台詞）
+    ///   章を終えたら、次の章があればそのまま続ける（章の名前を出して、次の章の最初から）
     /// 進みは出来事の最初でセーブする。途中でタイトルへ戻ったら、次はその出来事の最初から。
     /// </summary>
     public class StoryDirector : MonoBehaviour
@@ -34,6 +36,7 @@ namespace Mocer.Story
         public ConversationView Conversation { get; private set; }
         public CarChoiceView Choice { get; private set; }
         public StoryDrive Drive { get; private set; }
+        public StoryBattle Battle { get; private set; }
 
         /// <summary>この章の台詞。</summary>
         public StoryScript Script { get; private set; }
@@ -71,6 +74,23 @@ namespace Mocer.Story
         IEnumerator Run()
         {
             StoryState s = GameProfile.Current.story;
+            // 前の章を終えたところでやめていたら（古いセーブ）、次の章へ
+            StoryChapters.AdvanceChapter(s);
+            while (true)
+            {
+                yield return RunChapter(s);
+                if (aborted) yield break;
+                if (!StoryChapters.AdvanceChapter(s)) break; // 次の章がまだ無い
+            }
+
+            // 作ってある章を終えた → タイトルへ
+            GameProfile.Save();
+            ToTitle();
+        }
+
+        /// <summary>いまの章の出来事を、セーブの step から最後まで行う。</summary>
+        IEnumerator RunChapter(StoryState s)
+        {
             StoryStep[] steps = StoryChapters.Steps(s.chapter);
             Script = StoryScript.Load(StoryChapters.ScriptName(s.chapter));
 
@@ -83,16 +103,13 @@ namespace Mocer.Story
                 switch (CurrentStep.kind)
                 {
                     case StepKind.Talk: yield return RunTalk(CurrentStep.section, title); break;
-                    case StepKind.Drive: yield return RunDrive(CurrentStep); break;
+                    case StepKind.Drive:
+                    case StepKind.Battle: yield return RunDrive(CurrentStep); break;
                     case StepKind.ChooseCar: yield return RunChooseCar(); break;
                 }
                 if (aborted) yield break;
                 s.step++;
             }
-
-            // 作ってある章を終えた → タイトルへ
-            GameProfile.Save();
-            ToTitle();
         }
 
         // ---- 会話 ------------------------------------------------------------
@@ -144,9 +161,11 @@ namespace Mocer.Story
             }
             driveDone = false;
             Drive = null;
+            Battle = null;
             SceneManager.LoadScene(step.Scene);
             while (!driveDone && !aborted) yield return null;
             Drive = null;
+            Battle = null;
         }
 
         /// <summary>走る出来事の目標を、すべてこなした（StoryDrive が呼ぶ）。</summary>
@@ -165,6 +184,16 @@ namespace Mocer.Story
                 return;
             }
             // 走るシーン（やり直しで読み込み直したときも）→ 目標と台詞を付ける
+            if (CurrentStep != null && CurrentStep.kind == StepKind.Battle && scene.name == CurrentStep.Scene)
+            {
+                // 峠バトル（やり直しで読み込み直したときも）→ 相手と決まりを入れる（シーンの物の Start より前）
+                var go = new GameObject("StoryBattle");
+                SceneManager.MoveGameObjectToScene(go, scene);
+                Battle = go.AddComponent<StoryBattle>();
+                Battle.Setup(CurrentStep.battle, Script, this);
+                if (AutoFinishDrive) driveDone = true;
+                return;
+            }
             if (CurrentStep != null && CurrentStep.kind == StepKind.Drive && scene.name == CurrentStep.Scene)
             {
                 var go = new GameObject("StoryDrive");

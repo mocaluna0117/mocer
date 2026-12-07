@@ -1,0 +1,214 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.Text;
+using NUnit.Framework;
+using Mocer.AI;
+using Mocer.Controls;
+using Mocer.Core;
+using Mocer.Environment;
+using Mocer.Race;
+using Mocer.Save;
+using Mocer.Story;
+using Mocer.Vehicle;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace Mocer.Tests
+{
+    /// <summary>
+    /// ストーリーの 1 章: 峠バトルの相手（車・腕・天気・タイヤ）が決まりどおりに入るか、
+    /// 相手の速さが「勝つべき勝負は勝てる・話の上で負ける勝負は勝てない」になっているかを確かめる。
+    /// </summary>
+    public class StoryChapterOneTests
+    {
+        const float Dt = 0.01f;
+        SimulationMode previousMode;
+
+        [SetUp]
+        public void SetUp()
+        {
+            previousMode = Physics.simulationMode;
+            TestProfileIsolation.ClearSave();
+            StoryDirector.AutoSkipTalk = false;
+            StoryDirector.AutoFinishDrive = false;
+            StoryDirector.AutoChooseCar = null;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (StoryDirector.Current != null) Object.Destroy(StoryDirector.Current.gameObject);
+            StoryDirector.AutoSkipTalk = false;
+            Physics.simulationMode = previousMode;
+            GamePause.Set(false);
+            Time.timeScale = 1f;
+            AudioListener.volume = 0f; // テスト中は音を出さない
+            TestProfileIsolation.ClearSave();
+        }
+
+        /// <summary>1 章の、その出来事から始める（自分の車は Kazahana 160）。</summary>
+        static IEnumerator BeginAt(StoryBattleSpec spec)
+        {
+            PlayerProfile p = GameProfile.Current;
+            p.story = new StoryState { started = true, chapter = 1, step = System.Array.FindIndex(StoryChapters.Chapter1, s => s.battle == spec) };
+            Assert.GreaterOrEqual(p.story.step, 0, "1 章にその勝負がある");
+            p.currentCar = ""; // テストのセーブには車があるので、いったん空にしてから選ぶ
+            Assert.IsTrue(StoryLogic.ChooseCar(p, "kazahana"));
+            GameProfile.Save();
+            StoryDirector director = StoryDirector.Begin();
+            float t = 0f;
+            while ((director.Battle == null || director.Battle.Battle == null || director.Battle.Battle.State != TougeBattle.Phase.Countdown) && t < 20f)
+            {
+                t += Time.unscaledDeltaTime;
+                yield return null;
+            }
+            Assert.IsNotNull(director.Battle, "峠バトルのシーンに StoryBattle が付く");
+            yield return null;
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator 一章の峠バトル_相手の車と腕_天気_タイヤが決まりどおりに入る()
+        {
+            // 1 回目の御堂: Yogiri 280R・走り屋より上の腕・夜・新品のタイヤ
+            yield return BeginAt(StoryChapters.Mido1);
+            StoryBattle sb = StoryDirector.Current.Battle;
+            TougeBattle b = sb.Battle;
+            Assert.IsTrue(b.storyMode, "ストーリーの勝負（Tab で強さを変えられない・記録を付けない）");
+            Assert.AreEqual("御堂", b.Skill.name);
+            Assert.AreEqual(StoryChapters.Mido1.grip, b.Skill.grip, 1e-4f);
+            Assert.AreEqual(CarCatalog.Find(MidoCar.CarId).name, b.opponent.spec.displayName, "相手の車は Yogiri 280R");
+            Assert.AreEqual(b.Skill.grip, b.opponent.GetComponent<AIDriver>().skill.grip, 1e-4f, "相手の AI に腕が入っている");
+            WeatherSystem weather = Object.FindAnyObjectByType<WeatherSystem>();
+            Assert.Greater(weather.Current.timeOfDay, 19f, "夜");
+            Assert.AreEqual(0f, weather.Current.rain, 1e-3f, "雨ではない");
+            foreach (TireState tire in b.player.tires) Assert.AreEqual(0f, tire.wear, 1e-4f, "鷲尾が新品のタイヤに替えた");
+            Assert.AreEqual("kazahana", GameProfile.Current.currentCar);
+            Object.Destroy(StoryDirector.Current.gameObject);
+            yield return null;
+
+            // 仁科: 夜の雨・Nowaki AWD
+            yield return BeginAt(StoryChapters.Nishina);
+            b = StoryDirector.Current.Battle.Battle;
+            weather = Object.FindAnyObjectByType<WeatherSystem>();
+            Assert.Greater(weather.Current.rain, 0.5f, "雨の峠");
+            Assert.Greater(weather.Current.timeOfDay, 19f, "夜の雨");
+            Assert.AreEqual(CarCatalog.Find("nowaki").name, b.opponent.spec.displayName);
+            Object.Destroy(StoryDirector.Current.gameObject);
+            yield return null;
+
+            // 2 回目の御堂: 減ったタイヤのまま
+            yield return BeginAt(StoryChapters.Mido2);
+            b = StoryDirector.Current.Battle.Battle;
+            foreach (TireState tire in b.player.tires) Assert.AreEqual(StoryChapters.Mido2.playerWear, tire.wear, 1e-4f, "減ったタイヤ");
+            Assert.Greater(StoryChapters.Mido2.grip, StoryChapters.Mido1.grip, "2 回目の御堂は 1 回目より上の腕");
+        }
+
+        // ---- 速さの釣り合い -------------------------------------------------------------
+
+        /// <summary>
+        /// 峠バトルのシーンで、プレイヤーの車だけを AI に 1 本走らせて、ゴールまでの秒数を測る（相手の車は止めておく）。
+        /// </summary>
+        static IEnumerator SoloRun(string carId, AISkill skill, bool rain, float wear, float[] result)
+        {
+            yield return SceneManager.LoadSceneAsync("TougeBattle", LoadSceneMode.Single);
+            yield return null;
+            TougeBattle battle = Object.FindAnyObjectByType<TougeBattle>();
+            VehicleController car = battle.player;
+            car.spec = CarCatalog.Create(carId);
+            car.Setup();
+            WeatherSystem weather = Object.FindAnyObjectByType<WeatherSystem>();
+            if (rain)
+            {
+                weather.presets.Add(StoryBattle.NightRain());
+                weather.SetWeather(weather.presets.Count - 1, true);
+            }
+            else weather.SetWeather(WeatherPresets.Night, true);
+
+            Physics.simulationMode = SimulationMode.Script;
+            car.GetComponent<PlayerDriverInput>().enabled = false;
+            var ai = car.gameObject.AddComponent<AIDriver>();
+            ai.track = battle.track;
+            ai.skill = skill;
+            ai.externalStepping = true;
+            car.externalStepping = battle.opponent.externalStepping = true;
+            battle.opponent.GetComponent<AIDriver>().externalStepping = true;
+            battle.externalStepping = true;
+            typeof(TougeBattle).GetField("initialized", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(battle, false);
+            battle.Initialize();
+            battle.BeginBattle(); // 1 本目はプレイヤーが先行。相手は 10m 後ろで止めたまま
+            car.Powertrain.AutoShift = true;
+            for (int i = 0; i < 4; i++) car.tires[i] = new TireState { wear = wear, temperature = car.startTireTemperature };
+            Physics.SyncTransforms();
+            for (float t = 0f; t < 400f && battle.PlayerFinish < 0f; t += Dt)
+            {
+                // 路面の濡れは、ふだんは天気のしくみが物理の 1 ステップごとに車へ渡す（WeatherSystem.FixedUpdate）。
+                // このテストは 1 フレームの中で走りきるので、ここで渡す（渡さないと、雨でも乾いた路面で走っていた）
+                car.trackWetness = weather.Surface.wetness;
+                car.waterDepthMm = weather.Surface.waterDepthMm;
+                car.ambientTemperature = weather.Current.ambientTemperature;
+                car.command = ai.Drive(Dt);
+                car.Step(Dt);
+                battle.opponent.command = new DriverCommand { brake = 1f };
+                battle.opponent.Step(Dt);
+                Physics.Simulate(Dt);
+                battle.Tick(Dt);
+            }
+            result[0] = battle.PlayerFinish;
+            foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects()) Object.Destroy(root);
+            yield return null;
+        }
+
+        /// <summary>
+        /// 1 章の相手の速さを、序章で選べる 6 台と比べる（霧坂を 1 台ずつ AI に走らせた秒数）。
+        /// プレイヤーの代わりの腕は、走り屋（0.9 / 0.8）と、少し慣れた人（0.82 / 0.7）。
+        /// - 話の上で負ける勝負（御堂）: 走り屋の腕のいちばん速い車より、はっきり速い
+        /// - 勝つべき勝負（戸川・大門・仁科）: 少し慣れた人の腕なら、どの車でも相手より速い
+        /// </summary>
+        [UnityTest]
+        [Timeout(3600000)]
+        public IEnumerator 一章の相手の速さ_御堂には勝てず_戸川大門仁科には少し慣れれば勝てる()
+        {
+            var good = new AISkill { name = "走り屋", grip = 0.9f, brakeG = 0.8f };
+            var learned = new AISkill { name = "少し慣れた人", grip = 0.82f, brakeG = 0.7f };
+            var times = new Dictionary<string, float>();
+            var log = new StringBuilder();
+            float[] r = new float[1];
+
+            IEnumerator Run(string key, string carId, AISkill skill, bool rain, float wear)
+            {
+                yield return SoloRun(carId, skill, rain, wear, r);
+                times[key] = r[0];
+                log.Append($"\n   {key}: {(r[0] < 0f ? "ゴールできず" : $"{r[0]:0.00}秒")}");
+            }
+
+            foreach (CarModel m in StoryLogic.StarterCars())
+            {
+                yield return Run($"{m.name}（走り屋）", m.id, good.Clone(), false, 0f);
+                yield return Run($"{m.name}（少し慣れた人）", m.id, learned.Clone(), false, 0f);
+                yield return Run($"{m.name}（少し慣れた人・雨）", m.id, learned.Clone(), true, 0f);
+            }
+            foreach (StoryBattleSpec s in new[] { StoryChapters.Mido1, StoryChapters.Togawa, StoryChapters.Daimon, StoryChapters.Nishina, StoryChapters.Mido2 })
+                yield return Run($"相手 {s.lines}（{CarCatalog.Find(s.carId).name}{(s.rain ? "・雨" : "")}）", s.carId, s.Skill(), s.rain, 0f);
+            Debug.Log("[SCENARIO] 1 章の相手の速さ（霧坂を 1 台で走った秒数）:" + log);
+            Assert.Greater(times[$"{StoryLogic.StarterCars()[0].name}（少し慣れた人・雨）"], times[$"{StoryLogic.StarterCars()[0].name}（少し慣れた人）"] + 3f,
+                "雨のほうが遅い（路面の濡れが車に渡っている）");
+
+            float bestGood = float.MaxValue, worstLearned = 0f, worstLearnedRain = 0f;
+            foreach (CarModel m in StoryLogic.StarterCars())
+            {
+                Assert.Greater(times[$"{m.name}（走り屋）"], 0f, $"{m.name} がゴールできる");
+                bestGood = Mathf.Min(bestGood, times[$"{m.name}（走り屋）"]);
+                worstLearned = Mathf.Max(worstLearned, times[$"{m.name}（少し慣れた人）"]);
+                worstLearnedRain = Mathf.Max(worstLearnedRain, times[$"{m.name}（少し慣れた人・雨）"]);
+            }
+            float T(StoryBattleSpec s) => times[$"相手 {s.lines}（{CarCatalog.Find(s.carId).name}{(s.rain ? "・雨" : "")}）"];
+            Assert.Less(T(StoryChapters.Mido1), bestGood - 3f, "御堂は、走り屋の腕のいちばん速い車より 3 秒以上速い（話の上で負ける勝負）");
+            Assert.Less(T(StoryChapters.Mido2), T(StoryChapters.Mido1) + 0.01f, "2 回目の御堂は 1 回目と同じかそれより速い");
+            Assert.Greater(T(StoryChapters.Togawa), worstLearned + 2f, "戸川には、少し慣れた人ならどの車でも勝てる");
+            Assert.Greater(T(StoryChapters.Daimon), worstLearned + 1f, "大門には、少し慣れた人ならどの車でも勝てる");
+            Assert.Greater(T(StoryChapters.Nishina), worstLearnedRain + 1f, "仁科（雨）には、少し慣れた人ならどの車でも勝てる");
+        }
+    }
+}
