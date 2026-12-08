@@ -495,6 +495,8 @@ namespace Mocer.Tests
             public float meanAngle, meanSpeed, minAngleLate, maxAngleLate; // 後半の平均など
             public bool spun;
             public string log;
+            /// <summary>アクセル全開でドリフトしている間（角度 15° 以上）に、補助が削ったアクセルの割合の平均（0 = 削っていない）。</summary>
+            public float meanThrottleCut;
         }
 
         /// <summary>
@@ -511,8 +513,8 @@ namespace Mocer.Tests
             if (entryKmh > 1f) LaunchAt(entryKmh, gear, autoShift: true);
             else { Settle(1f); car.Powertrain.AutoShift = true; } // 止まった状態から始める
             var assist = new DriveAssist();
-            float t0 = time, driftTime = 0f, angleSum = 0f;
-            int count = 0;
+            float t0 = time, driftTime = 0f, angleSum = 0f, cutSum = 0f;
+            int count = 0, cutCount = 0;
             var r = new DriftResult { minSpeed = 999f, minAngleLate = 999f, maxAngleLate = -999f };
             var log = new StringBuilder();
             var seenBuffer = new float[15];
@@ -532,6 +534,7 @@ namespace Mocer.Tests
 
                 r.maxAngle = Mathf.Max(r.maxAngle, Mathf.Abs(drift));
                 r.minSpeed = Mathf.Min(r.minSpeed, car.SpeedKmh);
+                if (raw.throttle > 0.9f && Mathf.Abs(drift) > 15f) { cutSum += 1f - cmd.throttle / raw.throttle; cutCount++; }
                 if (drift > 15f && drift < 70f) { driftTime += Dt; r.longest = Mathf.Max(r.longest, driftTime); }
                 else driftTime = 0f;
                 r.totalYaw += Mathf.Abs(car.Body.angularVelocity.y) * Mathf.Rad2Deg * Dt;
@@ -544,6 +547,7 @@ namespace Mocer.Tests
                 if (car.Powertrain.Gear < 0) break;
             }
             if (count > 0) { r.meanAngle = angleSum / count; r.meanSpeed /= count; }
+            if (cutCount > 0) r.meanThrottleCut = cutSum / cutCount;
             r.log = log.ToString();
             return r;
         }
@@ -1495,6 +1499,34 @@ namespace Mocer.Tests
             Check("↓だけ", (t, seen) => new RawInput { brake = 1f });
             Report("雨 ハイドロプレーニング中のキーボード操作(水深3mm・130km/hから):" + log);
             Assert.IsEmpty(spun, "スピンした操作: " + string.Join(", ", spun));
+        }
+
+        /// <summary>
+        /// カウンターを当てながらアクセル全開で続けるドリフト（人がやる操作に近い）。
+        /// 角度が 35° を超えたら逆の向きのキーで戻し、20° より浅ければ曲がる向きのキーで深める。
+        /// </summary>
+        static RawInput CounterDrift(float t, float seen)
+        {
+            if (t < 0.25f) return new RawInput { steer = 1f };
+            if (t < 0.65f) return new RawInput { steer = 1f, handbrake = 1f };
+            float steer = seen > 35f ? -1f : seen < 20f ? 1f : 0f;
+            return new RawInput { steer = steer, throttle = 1f };
+        }
+
+        [Test]
+        public void 雨_アクセル全開でドリフトを続けると_補助がアクセルを削りすぎない()
+        {
+            // 2026-12-08: 1 章の雨の峠バトルで「雨の時にドリフトすると、アクセルを踏んでいても全く加速しない」。
+            // 走りの記録では、スピン抑制が車に渡すアクセルを 54〜99% 削っていた（乾いた道では 10% ほど）
+            DriftResult dry = Drive(ControlProfile.Keyboard(), 60f, 2, 12f, CounterDrift);
+            TearDown(); SetUp(); WetRoad(0f);
+            DriftResult wet = Drive(ControlProfile.Keyboard(), 60f, 2, 12f, CounterDrift);
+            Report($"雨 カウンターでアクセル全開のドリフト: 乾燥 {Summary(dry)} 削った割合{dry.meanThrottleCut:0.00} / 濡れ {Summary(wet)} 削った割合{wet.meanThrottleCut:0.00}" + wet.log);
+            Assert.IsFalse(wet.spun, "雨でもスピンしない");
+            Assert.Greater(wet.longest, 3f, "雨でもドリフトが続く");
+            // 直す前は 0.57 削り、速さが 20km/h まで落ちた。直したあとは 34° の深い角度で 0.39・43km/h を保つ（2026-12-08）
+            Assert.Less(wet.meanThrottleCut, 0.45f, "雨でも、カウンターを当てたドリフト中に補助がアクセルを削りすぎない");
+            Assert.Greater(wet.meanSpeed, 35f, "雨でも、アクセル全開のドリフトで速さを保てる（直す前は 20km/h まで落ちた）");
         }
 
         [Test]

@@ -177,6 +177,23 @@ namespace Mocer.EditorTools
                 chase.target = car;
             }
 
+            // ---- 街灯（夜の駐車場が真っ暗だったので足した。2026-12-08）----
+            // 練習する場所（スタート・スラローム・定常円・8 の字）のまわりに立てる。腕は練習する場所の方へ伸ばす
+            Material poleMetal = GetOrCreateMaterial("RailMetal", new Color(0.55f, 0.57f, 0.6f), 0.6f, "Universal Render Pipeline/Lit");
+            Material lampMat = TrackLandmarkBuilder.EmissiveMaterial("TunnelLamp", new Color(1f, 0.55f, 0.12f), 1.25f);
+            var lamps = new GameObject("StreetLights").transform;
+            foreach ((Vector3 foot, Vector3 toward) in new[]
+            {
+                (new Vector3(-12f, 0f, -125f), Vector3.right), (new Vector3(12f, 0f, -125f), Vector3.left),   // スタート
+                (new Vector3(-12f, 0f, -70f), Vector3.right), (new Vector3(12f, 0f, -20f), Vector3.left),     // スラローム
+                (new Vector3(-12f, 0f, 30f), Vector3.right), (new Vector3(12f, 0f, 80f), Vector3.left),
+                (new Vector3(90f, 0f, -42f), Vector3.forward), (new Vector3(90f, 0f, 42f), Vector3.back),     // 定常円
+                (new Vector3(132f, 0f, 0f), Vector3.left), (new Vector3(48f, 0f, 0f), Vector3.right),
+                (new Vector3(-90f, 0f, -42f), Vector3.forward), (new Vector3(-90f, 0f, 42f), Vector3.back),   // 8 の字
+                (new Vector3(-112f, 0f, 0f), Vector3.right), (new Vector3(-68f, 0f, 0f), Vector3.left),
+            })
+                TrackLandmarkBuilder.LampPost(lamps, foot, toward, poleMetal, lampMat);
+
             // ---- ライト ----
             // 太陽は「平行光源（Directional）」のライト。車のヘッドライトと取り違えないよう、種類で探す
             Light sun = null;

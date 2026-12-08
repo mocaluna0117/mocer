@@ -254,12 +254,27 @@ namespace Mocer.Controls
             foreach (WheelState w in vehicle.Wheels)
                 if (w.driven) rearSlip = Mathf.Max(rearSlip, w.slipRatio);
 
-            float start = profile.spinGuardStartDeg - 12f * LowGrip;
-            float rateScale = Mathf.Lerp(150f, 70f, LowGrip);
+            // 雨（グリップが落ちている）ときの強さは、遊ぶ人がドリフトを操っているかで変える（2026-12-08）:
+            //  ・曲がる向きのキーを押したまま滑っている（雑な操作。回りやすい）: 前のまま強く効かせる。
+            //    効き始めを 12° 早め、最大でアクセルを全部戻し、後輪の空転でも戻す
+            //  ・カウンター（逆向きのキー）を当てている・キーを離している（ドリフトを操っている）: 乾いた道より少し強いくらいにする。
+            //    前は操っていても同じく強く効き、雨のドリフトでアクセル全開にしても車に 1〜5 割しか渡らず、まったく加速しなかった
+            //    （ユーザーの試走「雨の時にドリフトすると、アクセルを踏んでいても全く加速しない」）
+            bool intoSlide = raw.steer * vehicle.RearAxleSlipAngleDeg < -0.1f; // 曲がる向き（滑っている側）のキーを押している
+            float careless = intoSlide ? LowGrip : 0f;   // 前の強さで効かせる割合
+            float controlled = intoSlide ? 0f : LowGrip; // 操っているときの、少しだけ強める割合
+            float start = profile.spinGuardStartDeg - 12f * careless - 6f * controlled;
+            float rateScale = Mathf.Lerp(150f, 70f, careless) - 40f * controlled;
             float over = (drift - start) / Mathf.Max(profile.spinGuardRangeDeg, 1f) + Mathf.Max(0f, driftRate) / rateScale;
-            float strength = profile.spinGuard > 0f ? Mathf.Lerp(profile.spinGuard, 1f, LowGrip) : 0f;
-            // 滑りやすい路面では、後輪の空転そのものも抑える（空転すると横に踏ん張れなくなるため）
-            float wheelspin = profile.spinGuard > 0f ? LowGrip * Mathf.Clamp01((rearSlip - 0.35f) / 0.4f) : 0f;
+            float strength = 0f, wheelspin = 0f;
+            if (profile.spinGuard > 0f)
+            {
+                strength = Mathf.Lerp(profile.spinGuard, 1f, careless);
+                strength = Mathf.Lerp(strength, Mathf.Min(1f, profile.spinGuard + 0.15f), controlled);
+                // 滑りやすい路面では、後輪の空転そのものも抑える（空転すると横に踏ん張れなくなるため）。操っているときは 3 割まで
+                wheelspin = careless * Mathf.Clamp01((rearSlip - 0.35f) / 0.4f)
+                          + 0.3f * controlled * Mathf.Clamp01((rearSlip - 0.5f) / 0.5f);
+            }
             SpinGuardCut = Mathf.Max(strength * Mathf.Clamp01(over), wheelspin);
 
             // ---- 発進・低速の空転抑制 ----

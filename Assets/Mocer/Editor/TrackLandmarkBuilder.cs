@@ -528,12 +528,32 @@ namespace Mocer.EditorTools
         public static void StreetLight(Transform parent, TrackFrame f, float lateral, float side, Palette palette)
         {
             Vector3 right = Flat(f.right);
-            Vector3 foot = f.position + right * lateral;
-            Deco(parent, "LightPole", foot + Vector3.up * 3.2f, Quaternion.identity, new Vector3(0.16f, 7.6f, 0.16f), palette.metal); // 下の0.6mは地面に埋まる
-            Vector3 arm = foot + Vector3.up * 6.9f - right * side * 1.0f;
-            Deco(parent, "LightArm", arm, Quaternion.LookRotation(right, Vector3.up), new Vector3(0.1f, 0.1f, 2.0f), palette.metal);
-            Deco(parent, "LightHead", arm - right * side * 1.0f - Vector3.up * 0.1f, Quaternion.LookRotation(right, Vector3.up),
-                 new Vector3(0.35f, 0.12f, 0.6f), palette.lamp);
+            LampPost(parent, f.position + right * lateral, -right * side, palette.metal, palette.lamp);
+        }
+
+        /// <summary>
+        /// 街灯 1 本（柱・腕・灯り・下を照らす光）。armDirection は腕の伸びる向き（水平）。
+        /// 光は 2026-12-08 に足した（前は灯りの箱が光って見えるだけで、まわりを照らしていなかった。「夜が暗すぎる」）。
+        /// </summary>
+        public static void LampPost(Transform parent, Vector3 foot, Vector3 armDirection, Material metal, Material lamp)
+        {
+            Vector3 dir = Flat(armDirection);
+            Deco(parent, "LightPole", foot + Vector3.up * 3.2f, Quaternion.identity, new Vector3(0.16f, 7.6f, 0.16f), metal); // 下の0.6mは地面に埋まる
+            Vector3 arm = foot + Vector3.up * 6.9f + dir * 1.0f;
+            Deco(parent, "LightArm", arm, Quaternion.LookRotation(dir, Vector3.up), new Vector3(0.1f, 0.1f, 2.0f), metal);
+            Vector3 head = arm + dir * 1.0f - Vector3.up * 0.1f;
+            Deco(parent, "LightHead", head, Quaternion.LookRotation(dir, Vector3.up), new Vector3(0.35f, 0.12f, 0.6f), lamp);
+            var go = new GameObject("LampLight");
+            go.transform.SetParent(parent, false);
+            go.transform.SetPositionAndRotation(head - Vector3.up * 0.2f, Quaternion.LookRotation(Vector3.down, dir));
+            Light light = go.AddComponent<Light>();
+            light.type = LightType.Spot;
+            light.spotAngle = 130f;
+            light.innerSpotAngle = 60f;
+            light.range = 30f;
+            light.intensity = 90f;
+            light.color = new Color(1f, 0.78f, 0.5f); // ナトリウム灯の暖かい色（差し色の橙と合う）
+            light.shadows = LightShadows.None;   // 影を出すと重いので出さない
         }
 
         // =====================================================================================
@@ -605,6 +625,9 @@ namespace Mocer.EditorTools
         }
 
         /// <summary>自分で光る材料（照明・自動販売機の正面）。</summary>
+        /// <summary>光る材料（ほかの場所を作るスクリプトからも使う。テスト広場の街灯）。</summary>
+        public static Material EmissiveMaterial(string name, Color color, float intensity) => Emissive(name, color, intensity);
+
         static Material Emissive(string name, Color color, float intensity)
         {
             string path = $"{SkidPadBuilder.MaterialDir}/{name}.mat";

@@ -554,13 +554,15 @@ namespace Mocer.Vehicle
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             go.transform.localPosition = localPosition;
-            go.transform.localRotation = Quaternion.Euler(5f, 0f, 0f);
+            // 2026-12-08: 5° 下向き・強さ 25 では、照らすのが車のすぐ前（約 10m）だけで、後ろから追うカメラでは車に隠れて
+            // 道がほとんど見えなかった（「全体的に夜が暗すぎる」）。2° 下向きにして、遠く（30〜40m）まで届く強さにした
+            go.transform.localRotation = Quaternion.Euler(2f, 0f, 0f);
             var light = go.AddComponent<Light>();
             light.type = LightType.Spot;
-            light.range = 70f;
-            light.spotAngle = 70f;
-            light.innerSpotAngle = 35f;
-            light.intensity = 25f; // 光は距離の2乗で弱まるので、20m先を照らすにはこのくらい必要
+            light.range = 150f;
+            light.spotAngle = 60f;
+            light.innerSpotAngle = 25f;
+            light.intensity = 300f; // 光は距離の2乗で弱まるので、30m 先を照らすにはこのくらい必要
             light.color = new Color(1f, 0.96f, 0.86f);
             light.shadows = LightShadows.None; // 影を出すと重いので出さない
             light.enabled = false;

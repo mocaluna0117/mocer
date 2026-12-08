@@ -282,7 +282,8 @@ namespace Mocer.Environment
                 sunColor = Color.Lerp(sunColor, new Color(0.85f, 0.88f, 0.92f), cloud * 0.7f);
                 Color moonColor = new Color(0.55f, 0.65f, 0.9f);
                 float sunIntensity = 1.3f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-2f, 12f, elevation)) * (1f - 0.75f * cloud);
-                float moonIntensity = 0.12f * (1f - 0.8f * cloud);
+                // 月の光: 2026-12-08 に 0.12 → 0.45（「全体的に夜が暗すぎる。特に駐車場での練習ではほぼ何も見えない」）
+                float moonIntensity = 0.45f * (1f - 0.8f * cloud);
                 sun.color = Color.Lerp(moonColor, sunColor, day);
                 sun.intensity = Mathf.Lerp(moonIntensity, sunIntensity, day);
                 // 影の濃さ: 曇りや夜は薄い（空の光で影の中も明るいため）。ただしトンネルの中では、外の光は届かないので濃くする
@@ -291,7 +292,7 @@ namespace Mocer.Environment
             }
 
             // 周りからの光（空・地平線・地面の3色）。曇りは灰色に、夜は暗い紺色に
-            Color skyClear = new Color(0.52f, 0.6f, 0.74f), skyOvercast = new Color(0.43f, 0.45f, 0.48f), skyNight = new Color(0.035f, 0.04f, 0.065f);
+            Color skyClear = new Color(0.52f, 0.6f, 0.74f), skyOvercast = new Color(0.43f, 0.45f, 0.48f), skyNight = new Color(0.11f, 0.125f, 0.19f); // 夜の空の光（2026-12-08 に約 3 倍。暗すぎたので）
             Color sky = Color.Lerp(skyNight, Color.Lerp(skyClear, skyOvercast, cloud), day) * (1f - 0.25f * w.rain);
             Color equator = sky * 0.82f;
             Color ground = sky * 0.45f;
@@ -318,7 +319,7 @@ namespace Mocer.Environment
             // 空の見た目（Unity標準の空のシェーダーの設定を変える）
             if (skyMaterial != null)
             {
-                SetIfExists(skyMaterial, "_Exposure", Mathf.Lerp(0.04f, 1.25f, day) * (1f - 0.5f * cloud));
+                SetIfExists(skyMaterial, "_Exposure", Mathf.Lerp(0.08f, 1.25f, day) * (1f - 0.5f * cloud));
                 SetColorIfExists(skyMaterial, "_SkyTint", Color.Lerp(new Color(0.5f, 0.5f, 0.5f), new Color(0.32f, 0.33f, 0.35f), cloud));
                 SetIfExists(skyMaterial, "_AtmosphereThickness", 1f); // 厚くすると夕焼けのように赤くなるので変えない
                 SetIfExists(skyMaterial, "_SunSize", Mathf.Lerp(0.04f, 0f, cloud));
