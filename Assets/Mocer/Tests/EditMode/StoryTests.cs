@@ -319,8 +319,9 @@ namespace Mocer.Tests
             Assert.IsFalse(StoryChapters.Mido2.mustWin);
             Assert.IsFalse(StoryChapters.Daimon1.mustWin, "大門の 1 回目は、力の差で負ける勝負");
             Assert.IsTrue(StoryChapters.Togawa.mustWin && StoryChapters.Daimon2.mustWin && StoryChapters.Nishina.mustWin);
-            Assert.AreEqual(StoryChapters.Daimon1.grip, StoryChapters.Daimon2.grip, "大門の 2 回目は 1 回目と同じ速さ（相手を遅くして勝たせない）");
-            Assert.AreEqual(StoryChapters.Daimon1.brakeG, StoryChapters.Daimon2.brakeG);
+            Assert.AreEqual(StoryChapters.Daimon1.tier, StoryChapters.Daimon2.tier, "大門の 2 回目は 1 回目と同じ速さ（相手を遅くして勝たせない）");
+            Assert.AreEqual("SS", StoryChapters.Mido1.tier, "御堂はトップクラス（ユーザー）");
+            Assert.AreEqual("SS", StoryChapters.Mido2.tier);
             Assert.AreEqual(StoryChapters.Daimon1.carId, StoryChapters.Daimon2.carId);
             // 話の上で負ける勝負のあとの会話は、勝ったときの場面に分かれる
             int daimon1 = System.Array.FindIndex(StoryChapters.Chapter1, x => x.battle == StoryChapters.Daimon1);

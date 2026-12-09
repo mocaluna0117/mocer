@@ -76,8 +76,8 @@ namespace Mocer.Tests
             StoryBattle sb = StoryDirector.Current.Battle;
             TougeBattle b = sb.Battle;
             Assert.IsTrue(b.storyMode, "ストーリーの勝負（Tab で強さを変えられない・記録を付けない）");
-            Assert.AreEqual("御堂", b.Skill.name);
-            Assert.AreEqual(StoryChapters.Mido1.grip, b.Skill.grip, 1e-4f);
+            Assert.AreEqual("御堂（SS）", b.Skill.name, "画面に腕前の段階も出す");
+            Assert.AreEqual(AISkill.Tier("SS").grip, b.Skill.grip, 1e-4f, "御堂はトップクラス（SS）");
             Assert.AreEqual(CarCatalog.Find(MidoCar.CarId).name, b.opponent.spec.displayName, "相手の車は Yogiri 280R");
             Assert.AreEqual(b.Skill.grip, b.opponent.GetComponent<AIDriver>().skill.grip, 1e-4f, "相手の AI に腕が入っている");
             WeatherSystem weather = Object.FindAnyObjectByType<WeatherSystem>();
@@ -102,7 +102,7 @@ namespace Mocer.Tests
             yield return BeginAt(StoryChapters.Mido2);
             b = StoryDirector.Current.Battle.Battle;
             foreach (TireState tire in b.player.tires) Assert.AreEqual(StoryChapters.Mido2.playerWear, tire.wear, 1e-4f, "減ったタイヤ");
-            Assert.GreaterOrEqual(StoryChapters.Mido2.grip, StoryChapters.Mido1.grip, "2 回目の御堂は 1 回目と同じか、それより上の腕");
+            Assert.AreEqual(StoryChapters.Mido1.tier, StoryChapters.Mido2.tier, "2 回目の御堂は 1 回目と同じか、それより上の腕");
         }
 
         [UnityTest]

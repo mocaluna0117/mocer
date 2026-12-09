@@ -198,6 +198,47 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        public IEnumerator 前でスピンして横を向いた車にふさがれても_AIはバックして抜いていく()
+        {
+            // 2026-12-10、ユーザー: 「相手の前でスピンしてしまった時に、私の車が邪魔で進めなくなっていることがありました。
+            // そういう場合にはきちんとバックをして、追い抜いていくようにすることはできない？」
+            var s = new Setup();
+            yield return Prepare(1, 2, s);
+            var path = s.battle.track.Path;
+            float d0 = 700f;
+            TrackFrame f = path.Evaluate(d0);
+            // プレイヤーの車: 道の真ん中で、横を向いて止まっている（スピンしたあと）
+            s.player.Teleport(f.position + f.up * 0.05f, Quaternion.LookRotation(f.right, f.up));
+            // AI: その 6m 後ろ（車の中心どうし。すき間は約 2m）で、同じ横の位置に止まっている
+            TrackFrame b = path.Evaluate(d0 - 6f);
+            s.rival.Teleport(b.position + b.up * 0.05f, b.Rotation);
+            s.rivalAi.ResetProgress(d0 - 6f);
+            s.rivalAi.hold = false;
+            s.playerAi.hold = true;
+            Physics.SyncTransforms();
+            bool passed = false;
+            float passedAt = -1f;
+            for (float t = 0f; t < 25f && !passed; t += Dt)
+            {
+                s.player.command = DriverCommand.Stop(s.player.ForwardSpeed);
+                s.rival.command = s.rivalAi.Drive(Dt);
+                s.player.Step(Dt);
+                s.rival.Step(Dt);
+                Physics.Simulate(Dt);
+                var rp = path.Project(s.rival.Body.position, d0, 40f);
+                float ahead = path.DeltaDistance(d0, rp.distance);
+                if (ahead > 8f) { passed = true; passedAt = t; }
+                if (Mathf.Repeat(t, 0.5f) < Dt)
+                    contactLog.Append($"\n   {t:0.0}s 前後{ahead:+0.0;-0.0}m 横{rp.lateral:+0.0;-0.0} 向き{Vector3.SignedAngle(path.Evaluate(rp.distance).forward, s.rival.transform.forward, Vector3.up):0}° {s.rival.ForwardSpeed * 3.6f:0}km/h ギア{s.rival.Powertrain.Gear} 目標{s.rivalAi.TargetSpeedKmh:0} 舵{s.rival.command.steer:+0.0;-0.0} ア{s.rival.command.throttle:0.0} ブ{s.rival.command.brake:0.0}{(s.rivalAi.Reversing ? " バック中" : "")}{(s.rivalAi.Following ? " 追従" : "")}");
+            }
+            Debug.Log($"[SCENARIO] バトル ふさがれた AI: 抜けた{(passed ? $"{passedAt:0.0}秒" : "抜けない")} バックした{s.rivalAi.Reversals}回 置き直し{s.rivalAi.Recoveries}回 接触{s.player.CarContactCount + s.rival.CarContactCount}回{contactLog}");
+            yield return Unload();
+            Assert.IsTrue(passed, "AI は、ふさいでいる車を抜けて先へ進む");
+            Assert.GreaterOrEqual(s.rivalAi.Reversals, 1, "バックして向きを変える");
+            Assert.AreEqual(0, s.rivalAi.Recoveries, "コースに置き直さずに、自分で抜ける");
+        }
+
+        [UnityTest]
         [Timeout(900000)] // 峠（約3.5km）を2台で走るので、ふつうの上限（3分）では足りないことがある
         public IEnumerator 先行が急ブレーキやサイドブレーキを使っても_後追いのAIは追突しない()
         {
@@ -269,10 +310,17 @@ namespace Mocer.Tests
             TougeBattle.Phase afterCountdown = b.State;
             float rivalStart = b.OpponentProgress.Progress;
             // プレイヤーが何もしないので、先行のプレイヤーの車はスタートに止まったまま。後追いのAIは、それをかわして先へ進む
-            yield return new WaitForSeconds(12f);
+            var trace = new StringBuilder();
+            AIDriver rivalAi = b.opponent.GetComponent<AIDriver>();
+            for (float w = 0f; w < 12f; w += 0.5f)
+            {
+                yield return new WaitForSeconds(0.5f);
+                var rp = b.track.Path.Project(b.opponent.Body.position, b.OpponentProgress.Distance, 30f);
+                trace.Append($"\n   {w + 0.5f:0.0}s 差{b.GapMeters:+0.0;-0.0}m 横{rp.lateral:+0.0;-0.0} {b.opponent.ForwardSpeed * 3.6f:0}km/h ギア{b.opponent.Powertrain.Gear} 目標{rivalAi.TargetSpeedKmh:0} ア{b.opponent.command.throttle:0.0} ブ{b.opponent.command.brake:0.0} 舵{b.opponent.command.steer:+0.0;-0.0}{(rivalAi.Reversing ? " バック中" : "")}{(rivalAi.Following ? " 追従" : "")} バック{rivalAi.Reversals}回");
+            }
             float rivalMoved = b.OpponentProgress.Progress - rivalStart;
             int contacts = b.player.CarContactCount + b.opponent.CarContactCount;
-            Debug.Log($"[SCENARIO] バトル 実時間: カウントダウン中の動き{maxMove:0.00}m 終了後の状態{afterCountdown} 相手がGOから12秒で進んだ距離{rivalMoved:0}m 接触{contacts}回 相手が自分で戻った{b.opponent.GetComponent<AIDriver>().Recoveries}回");
+            Debug.Log($"[SCENARIO] バトル 実時間: カウントダウン中の動き{maxMove:0.00}m 終了後の状態{afterCountdown} 相手がGOから12秒で進んだ距離{rivalMoved:0}m 接触{contacts}回 相手が自分で戻った{b.opponent.GetComponent<AIDriver>().Recoveries}回{trace}");
             yield return Unload();
 
             Assert.IsTrue(sawCountdown, "カウントダウンがある");

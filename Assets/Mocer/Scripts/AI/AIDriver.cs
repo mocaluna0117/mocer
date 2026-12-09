@@ -21,7 +21,49 @@ namespace Mocer.AI
         [Tooltip("きついヘアピンでサイドブレーキを使ってドリフトで向きを変えるか")]
         public bool driftHairpins;
 
+        [Tooltip("峠で、前の車がこの割合（出したい速さに対して）より遅ければ抜きにいく。大きいほど、少しの隙でも抜きにいく")]
+        [Range(0.5f, 1f)] public float passWhenSlowerThan = 0.9f;
+
+        [Tooltip("腕前の段階（E〜SS。ストーリーの相手。空ならふつうの強さ）")]
+        public string tier = "";
+
+        [Tooltip("峠で、目標の速さより遅ければアクセル全開にするか（上手な人の踏み方。切なら、目標に近づくほど控えめに踏む）")]
+        public bool fullThrottle;
+
+        [Tooltip("空転防止（TCS）を使うか。上手な人は切って、立ち上がりで少し滑らせながら加速する")]
+        public bool tcs = true;
+
+        [Tooltip("峠で、ブレーキを思いきり踏める強さの何割で見込むか（大きいほど、ぎりぎりまでブレーキを遅らせる）")]
+        [Range(0.6f, 1f)] public float brakePlan = 0.85f;
+
         public AISkill Clone() => (AISkill)MemberwiseClone();
+
+        /// <summary>
+        /// 腕前の段階（Tier。2026-12-10、ユーザー: 「相手によって腕前が変わるようにしたい。Tierみたいなのを細かく設ける感じとか？
+        /// 御堂はトップクラスみたいな感じで」）。
+        /// 峠では、grip と brakeG は「その車のタイヤが出せる限界（摩擦係数）の何割まで使うか」（AIDriver.TireMu を掛ける）。
+        /// サーキット（走行ラインを使わない）では、いままでどおり、そのままの値で走る。
+        ///   E  はじめたばかり / D  走り始めて少し / C  そこそこ走れる / B  峠の常連 / A  チームの主力 / S  名の知れた走り屋 / SS  トップクラス
+        /// </summary>
+        public static readonly AISkill[] Tiers =
+        {
+            new AISkill { tier = "E", name = "E（はじめたばかり）", grip = 0.66f, brakeG = 0.55f, passWhenSlowerThan = 0.8f },
+            new AISkill { tier = "D", name = "D（走り始めて少し）", grip = 0.72f, brakeG = 0.62f, passWhenSlowerThan = 0.82f },
+            new AISkill { tier = "C", name = "C（そこそこ走れる）", grip = 0.78f, brakeG = 0.7f, passWhenSlowerThan = 0.85f },
+            new AISkill { tier = "B", name = "B（峠の常連）", grip = 0.84f, brakeG = 0.8f, passWhenSlowerThan = 0.88f },
+            new AISkill { tier = "A", name = "A（チームの主力）", grip = 0.89f, brakeG = 0.88f, passWhenSlowerThan = 0.91f },
+            // S と SS は、立ち上がりでアクセル全開・ブレーキをぎりぎりまで遅らせる（上手な人の走り方）。TCS を切ると、霧坂の 2.6km あたりで立ち上がりに回った
+            new AISkill { tier = "S", name = "S（名の知れた走り屋）", grip = 0.91f, brakeG = 0.95f, passWhenSlowerThan = 0.94f, fullThrottle = true, brakePlan = 0.9f },
+            // SS は限界の 93%（95% では、霧坂の 1.8km と 2.6km の速い S 字でラインから外れて回ることがあった。2026-12-10）
+            new AISkill { tier = "SS", name = "SS（トップクラス）", grip = 0.93f, brakeG = 1.0f, passWhenSlowerThan = 0.97f, fullThrottle = true, brakePlan = 0.95f },
+        };
+
+        /// <summary>その段階の腕前（知らない段階なら C）。</summary>
+        public static AISkill Tier(string id)
+        {
+            foreach (AISkill t in Tiers) if (t.tier == id) return t.Clone();
+            return Tiers[2].Clone();
+        }
 
         /// <summary>
         /// 3段階の強さ。峠「霧坂」（約3.5kmに延ばしたあと）を1台で走ったときのタイムの目安（ノーマルの車）:
@@ -89,6 +131,22 @@ namespace Mocer.AI
         TrackDefinition def;
         float distanceHint;
         float stuckTimer;
+
+        // ---- 前の車にふさがれて動けないとき（2026-12-10、ユーザー: 「相手の前でスピンしてしまった時に、私の車が邪魔で進めなくなっている
+        //      ことがありました。そういう場合にはきちんとバックをして、追い抜いていくようにすることはできない？」） ----
+        float blockedClose;   // すぐ前（5m 以内）の車にふさがれて、ほとんど動けていない時間
+        float reverseLeft;    // バックしている残りの時間
+        float escapeLeft;     // バックのあと、空いている側へ出て抜けていく残りの時間
+        float escapeLane;     // 抜けていく横の位置
+        bool closeBlocker;    // このステップで、すぐ前に車がいたか
+        float blockerLateral; // その車の横の位置
+        float reverseFrom;    // バックを始めたコース上の位置
+
+        /// <summary>前の車にふさがれてバックした回数（テスト用）。</summary>
+        public int Reversals { get; private set; }
+
+        /// <summary>いまバックしているか（テスト用）。</summary>
+        public bool Reversing => reverseLeft > 0f;
         float laneOffset; // 中心線から右へずらして走る量 [m]（止まっている車をよけるとき）
         readonly System.Collections.Generic.Dictionary<VehicleController, float> slowTime = new System.Collections.Generic.Dictionary<VehicleController, float>();
         float blockedTotal; // 止まっている車の後ろで、抜けられずに止まっている時間
@@ -136,12 +194,14 @@ namespace Mocer.AI
         static readonly System.Collections.Generic.Dictionary<TrackPath, RacingLine> lines = new System.Collections.Generic.Dictionary<TrackPath, RacingLine>();
 
         /// <summary>
-        /// 前の車より、どれだけ速く走れそうなら抜きにいくか（峠。出したい速さに対する、前の車の速さの割合。これより遅ければ抜く）。
-        /// 0.9 = 前の車が、出したい速さの 9 割より遅いとき（2026-12-09、ユーザー: 「もう少し隙をついて抜いてくるようにして欲しい」）。
-        /// 序章の霧坂で後ろから来る御堂は 0.99（少しでも速ければ抜く）
+        /// その車のタイヤが出せる横の摩擦係数（前と後ろの小さいほう。タイヤの種類も入っている）。峠では、腕前（grip・brakeG）にこれを掛ける。
+        /// 2026-12-10 までは掛けていなかったので、AI はどのタイヤでも摩擦係数 1 のつもりで走り、セミスリック（約 1.25）の御堂でも
+        /// ヘアピン以外のコーナーが遅かった（ユーザー: 「まだまだヘアピン以外のコーナリングが遅い」）。サーキットは 1（前のまま）
         /// </summary>
-        [Tooltip("峠で、前の車がこの割合（出したい速さに対して）より遅ければ抜きにいく")]
-        [Range(0.5f, 1f)] public float passWhenSlowerThan = 0.9f;
+        float TireMu => line != null && Car != null ? Mathf.Min(Car.spec.front.tire.peakFrictionLat, Car.spec.rear.tire.peakFrictionLat) : 1f;
+
+        /// <summary>ブレーキで落とせる見込み [G]（峠ではタイヤの摩擦係数を掛ける）。</summary>
+        float BrakeG => skill.brakeG * TireMu;
 
         /// <summary>道の端から、AI の走行ラインを離す距離 [m]（車の幅の半分＋ゆとり）。</summary>
         public const float LineEdgeMargin = 2.0f;
@@ -206,6 +266,7 @@ namespace Mocer.AI
             laneOffset = 0f;
             laneSpecial = false;
             traffic = false;
+            blockedClose = reverseLeft = escapeLeft = 0f;
             trafficHold = 0f;
             passTarget = null;
             slowTime.Clear();
@@ -272,7 +333,7 @@ namespace Mocer.AI
             // ---- 速さ ----
             // 雨・タイヤの摩耗や熱でグリップが落ちていれば、そのぶん曲がれる見込みを下げる
             // 先の道の速さを決めるグリップ。雨の日は、乾いたトンネルの中でも「コース全体のぬれ具合と水の深さ」で考える
-            float grip = skill.grip * Mathf.Clamp(DriveAssist.RearGripRatio(Car, true), 0.3f, 1.1f);
+            float grip = skill.grip * TireMu * Mathf.Clamp(DriveAssist.RearGripRatio(Car, true), 0.3f, 1.1f);
             float target = PlanSpeed(p.distance, v, grip, laneSpecial || line == null ? laneOffset : p.lateral, laneSpecial || line == null);
 
             // ---- まわりの車 ----
@@ -287,10 +348,11 @@ namespace Mocer.AI
             TrackProjection self = path.Project(Car.Body.position, p.distance, 20f); // 自分の車の中心
             float length = Car.spec.body.size.z;
             float planned = target;                         // まわりの車がいなければ出したい速さ
-            float decel = skill.brakeG * 9.81f * 0.85f;
+            float decel = BrakeG * 9.81f * 0.85f;
             float lookFor = Mathf.Max(60f, v * v / (2f * decel) + 30f); // 速いほど遠くの車まで見る（止まるのに要る距離＋ゆとり）
             float laneLimit = def.HalfWidth - 1.2f;         // 追い抜きで、車の中心を道の真ん中からずらせる限界
             nearby.Clear();
+            closeBlocker = false;
             mirrors.Clear();
             foreach (VehicleController other in VehicleController.All)
             {
@@ -310,6 +372,7 @@ namespace Mocer.AI
                     continue;
                 }
                 float latSep = Mathf.Abs(op.lateral - self.lateral);              // 横のずれ（車の中心どうし）
+                if (centerDelta > 0f && gap < 3f && latSep < 1.9f) { closeBlocker = true; blockerLateral = op.lateral; } // すぐ前をふさいでいる（重なっている）
                 if (Mathf.Abs(centerDelta) < length + 3f) nearTraffic = true;       // 横に並んでいる（重なっている）
                 if (Mathf.Abs(centerDelta) < length + 3f) nearby.Add((centerDelta, op.lateral));
                 float otherSpeed = Mathf.Max(0f, Vector3.Dot(other.Body.linearVelocity, path.Evaluate(op.distance).forward));
@@ -339,9 +402,12 @@ namespace Mocer.AI
                     laneFromParked = true;
                     target = Mathf.Min(target, 30f / 3.6f);
                     if (latSep > 2.4f) { blockedTotal = 0f; continue; } // もう横にずれていれば当たらない（車幅1.7m＋ゆとり）
+                    // 2m 以上ずれていれば、横をゆっくり通れる（2.4m に届くまで止まっていたので、あと少しの所で動けなくなった。2026-12-10）
+                    if (latSep > 2.0f) { blockedTotal = 0f; if (8f / 3.6f < target) { target = 8f / 3.6f; Following = true; } continue; }
                     // まだ横にずれきっていない: すき間が2.5mあるうちは這うように進み（進まないと横へ動けない）、
                     // それより近ければ止まる。近すぎて動けないまま4秒たったら、プレイヤーの R と同じく先へ置き直す
-                    float creep = gap > 2.5f ? 10f / 3.6f : 0f;
+                    // バックしたあと空いている側へ抜けるときは、1m 空いていれば進む（2.5m では、向きを変えても少し進んでは止まり、抜けられなかった）
+                    float creep = gap > (escapeLeft > 0f ? 1.0f : 2.5f) ? 10f / 3.6f : 0f;
                     if (creep < target) { target = creep; Following = true; }
                     blockedTotal = creep <= 0f && v < 0.5f ? blockedTotal + dt : 0f;
                     if (blockedTotal > 4f)
@@ -371,7 +437,7 @@ namespace Mocer.AI
                 // 峠（走行ラインを走る）では、前の車がはっきり遅いとき（出したい速さの passWhenSlowerThan より遅い）に抜きにいく
                 // （ユーザー: 「こちらがミスをして、スピンをして、少しの間、かなり減速していても追い抜いてこない」。
                 //   同じくらいの速さの車を峠で抜こうとすると、横からぶつかった。2026-12-08）
-                bool worthPassing = line == null ? planned > otherSpeed + 1f : otherSpeed < planned * passWhenSlowerThan;
+                bool worthPassing = line == null ? planned > otherSpeed + 1f : otherSpeed < planned * skill.passWhenSlowerThan;
                 // 峠では、横へ動き終わるまでの間（0.8 秒）がある所からだけ始める（近すぎる所から抜きにいき、横へ動ききれずにぶつかった）
                 bool passRange = line == null ? gap < 30f : gap < Mathf.Max(30f, v * 2.5f) && gap > (v - otherSpeed) * 0.8f + 4f;
                 if (passTarget == null && passCooldown <= 0f && passRange && latSep < 2.4f && worthPassing && laneLimit >= 3.5f)
@@ -460,6 +526,13 @@ namespace Mocer.AI
                     }
                 if (blocked) wantedLane = laneOffset; // いまのレーンのまま待つ
             }
+            // ふさがれてバックしたあとは、空いている側へ出て抜けていく
+            if (escapeLeft > 0f)
+            {
+                if (reverseLeft <= 0f) escapeLeft -= dt; // バックが終わってから数える
+                if (!laneFromSide) wantedLane = escapeLane;
+                laneFromParked = true; // ライン以外を走る（横へ動く速さも、よけるときと同じ）
+            }
             // 近くに車がいるかは、少し長く覚えておく（離れた瞬間にラインへ戻ろうとして、横へ大きく動かないように）
             trafficHold = nearTraffic ? 2f : Mathf.Max(0f, trafficHold - dt);
             traffic = trafficHold > 0f;
@@ -467,9 +540,15 @@ namespace Mocer.AI
             // 横へ動く速さ: ラインに沿うときは 6m/s（ラインの動きに付いていける速さ）。それ以外（サーキットも）は前のとおり 1.5m/s
             // 峠で抜くときは 3m/s（1.5m/s では、大きく遅れた車の横へ出るのが間に合わなかった）
             float laneRate = line == null ? 1.5f : passTarget != null ? 3f : special ? 1.5f : 6f;
-            laneOffset = Mathf.MoveTowards(laneOffset, wantedLane, laneRate * dt);
+            // 走行ラインに乗って走っているときは、ねらう横の位置をラインにぴったり合わせる。
+            // 6m/s で追いかけると、ラインが左右に速く動く所（峠の 2.6km 付近の S 字）で遅れて「ラインから外れた」扱いになり、
+            // 遅れた位置をねらって外の壁へ寄り、次のヘアピンで回った（2026-12-10）
+            if (line != null && !special && !laneSpecial) laneOffset = wantedLane;
+            else laneOffset = Mathf.MoveTowards(laneOffset, wantedLane, laneRate * dt);
             // ライン以外を走るとき（抜く・よける・並ぶ）か。ラインから 0.8m 以上離れている間も、ラインに戻るまでは同じ扱い
-            laneSpecial = special || Mathf.Abs(laneOffset - LineLateral(self.distance)) > 0.8f;
+            // 比べる相手は「ラインに乗っていればねらう位置」（少し先のライン）。いまの位置のラインと比べると、ラインが左右に速く動く所では
+            // ラインに乗っていても 0.8m 以上ずれて「外れた」扱いになり、コーナーの途中で急ブレーキを踏んで外へはらんだ（2026-12-10）
+            laneSpecial = special || Mathf.Abs(laneOffset - LineLateral(self.distance + v * 0.2f)) > 0.8f;
             // ゴールしたあと: 0.35G くらいでゆっくり速さを落とす（急に止まると、すぐ後ろの車が追突するため）
             if (coolDown)
             {
@@ -487,8 +566,11 @@ namespace Mocer.AI
                 steerDeg = (desiredHeading - relHeading) * 1.5f;
             }
             var cmd = new DriverCommand { steer = Mathf.Clamp(steerDeg / Car.spec.steering.maxAngleDeg, -1f, 1f) };
-            if (v < target) cmd.throttle = Mathf.Clamp01((target - v) * 0.35f + 0.15f);
+            if (v < target) cmd.throttle = line != null && skill.fullThrottle && target - v > 0.5f ? 1f : Mathf.Clamp01((target - v) * 0.35f + 0.15f);
             else cmd.brake = Mathf.Clamp01((v - target) * 0.25f);
+            // 腕前によって TCS を使うか。ただし 30km/h より遅いときは使う（切ったまま全開にすると、滑って遅くなったあと、
+            // その場で回り続けた。2026-12-10）
+            Car.aids.tcs = skill.tcs || v < 30f / 3.6f;
             // 大きく切っているときは、ブレーキを弱める（タイヤは、強く止まるのと強く曲がるのを同時にはできない）
             // ただし、前の車に追いついて速さを合わせているときは、ぶつからないことが先なので弱めない（弱めたら追突した）
             if (v > 8f && !Following && line != null) cmd.brake *= Mathf.Clamp01(1.3f - Mathf.Abs(cmd.steer) * 1.2f);
@@ -537,7 +619,7 @@ namespace Mocer.AI
 
             // お尻が流れ始めたら、アクセルを戻して立て直す（人がやるのと同じ）。ヘアピンでドリフトしている間は除く
             float slide = Mathf.Abs(Car.BodySlipAngleDeg);
-            if (!drifting && v > 5f && slide > 5f)
+            if (!drifting && v > 2f && slide > 5f) // 遅いときも（5m/s 未満を除いていたので、滑って遅くなったあと全開のまま回った）
             {
                 cmd.throttle *= Mathf.Clamp01(1f - (slide - 5f) / 12f);
                 // ただし、アクセルを全部離すと後ろが軽くなって、かえって回る（後輪駆動の車。2026-12-08、御堂の車が中速のコーナーで回った）。
@@ -551,6 +633,38 @@ namespace Mocer.AI
             bool recovering = sinceFlick < driftHoldSeconds + 1.2f;
             bool hairpinAhead = skill.driftHairpins && MaxCurvature(path, p.distance + v * 1.5f) > 1f / 22f;
             if (!recovering && !hairpinAhead && goodGrip && v > 5f && slide > 4f) cmd.brake *= Mathf.Clamp01(1f - (slide - 4f) / 6f);
+
+            // ---- すぐ前の車にふさがれて動けない: バックして、空いている側から抜ける ----
+            blockedClose = closeBlocker && v < 1f && !coolDown && !hold && reverseLeft <= 0f ? blockedClose + dt : 0f;
+            if (blockedClose > 1.5f)
+            {
+                blockedClose = 0f;
+                reverseLeft = 3f; // バックに入るまでに約 1 秒かかるので、長めに（5m 下がったら、そこで終える）
+                reverseFrom = self.distance;
+                escapeLeft = 6f; // バックが終わってから数える（下）
+                float laneLimitHere = def.HalfWidth - 1.2f;
+                float away = Mathf.Sign(self.lateral - blockerLateral);
+                if (away == 0f) away = -Mathf.Sign(blockerLateral);
+                if (away == 0f) away = 1f;
+                // 横を向いた車は、車の長さぶん道をふさぐので、3.6m 離れた所を通る
+                float lane = blockerLateral + away * 3.6f;
+                if (Mathf.Abs(lane) > laneLimitHere) lane = blockerLateral - away * 3.6f; // そちらは道の外: 反対側から
+                escapeLane = Mathf.Clamp(lane, -laneLimitHere, laneLimitHere);
+                Reversals++;
+            }
+            if (reverseLeft > 0f)
+            {
+                // AT は、止まってブレーキを踏み続けるとバックに入り、バック中はブレーキがアクセルになる（人と同じ操作）。
+                // 前を空いている側へ向けたいので、バック中はハンドルを逆へ切る（バックすると、切った向きと逆へ前が向く）
+                reverseLeft -= dt;
+                stuckTimer = 0f;
+                // 5m 下がったら終える（下がりすぎると、道の端まで行って、また真ん中へ戻ってきた）
+                if (path.DeltaDistance(self.distance, reverseFrom) > 5f) reverseLeft = 0f;
+                float toward = Mathf.Sign(escapeLane - self.lateral);
+                // バックの速さは 9km/h くらいまで（それより速ければ、アクセル役のブレーキを離す）
+                float gas = Car.ForwardSpeed < -2.5f ? 0f : 0.8f;
+                return new DriverCommand { brake = gas, steer = -toward };
+            }
 
             // ---- 止まってしまったら、自分でコースに戻る ----
             Vector3 local = Car.transform.InverseTransformDirection(velocity);
@@ -575,8 +689,9 @@ namespace Mocer.AI
         float PlanSpeed(float distance, float v, float grip, float lane, bool offLine)
         {
             float target = 70f;
-            float horizon = Mathf.Max(180f, v * v / (2f * skill.brakeG * 9.81f) + 40f); // 速いほど先まで見る
-            for (float s = 0f; s <= horizon; s += 3f)
+            float horizon = Mathf.Max(180f, v * v / (2f * BrakeG * 9.81f) + 40f); // 速いほど先まで見る
+            int samples = 0;
+            for (float s = 0f; s <= horizon && samples < planCurvature.Length; s += 3f)
             {
                 // 道の真ん中からずれて走るとき、カーブの内側なら半径が小さくなる（真ん中の線の曲がり具合を、横のずれで直したもの）
                 float k = MaxCurvature(path, distance + s);
@@ -599,18 +714,44 @@ namespace Mocer.AI
                     // たびに目標の速さが下がり、ブレーキを小刻みに踏んで遅かった。ユーザー: S 字を直線的に抜ける人に追いつかれる。2026-12-09）
                     float off = Mathf.Clamp01((Mathf.Abs(lane - LineLateral(distance)) - 0.5f) / 2f);
                     // 雨（グリップが 15% 以上落ちている）では、いつも用心する（ラインから外れて、大雨で壁に当たった）
-                    if (grip < skill.grip * 0.85f) off = 1f;
+                    if (grip < skill.grip * TireMu * 0.85f) off = 1f;
                     k = Mathf.Lerp(LineCurvature(distance + s), k, off * (1f - Mathf.Clamp01(s / 40f)));
                 }
                 float corner = Mathf.Sqrt(grip * 9.81f / Mathf.Max(k, 1e-4f));
-                // ブレーキは、思いきり踏める強さの 85% で見込む（走行ラインに沿って横へ動きながら止まるので、まっすぐ止まるより弱くなる。
-                // 100% で見込むと、コーナーの手前で止まりきれず、ブレーキと切りながらでお尻が出て回った。2026-12-08）
-                float brakeFactor = line != null ? 0.85f : 1f; // サーキット（ラインなし）は前のとおり
-                float allowed = Mathf.Sqrt(corner * corner + 2f * skill.brakeG * brakeFactor * 9.81f * Mathf.Max(0f, s - v * 0.3f));
+                if (line != null) { planCurvature[samples++] = k; continue; } // 峠は下でまとめて計算する
+                // サーキット（ラインなし）は前のとおり: まっすぐ止まるつもりで、先のコーナーから逆算する
+                float allowed = Mathf.Sqrt(corner * corner + 2f * BrakeG * 9.81f * Mathf.Max(0f, s - v * 0.3f));
                 target = Mathf.Min(target, allowed);
+            }
+            if (line == null) return target;
+
+            // ---- 峠: 曲がりながらのブレーキを考えて、先から手前へ速さを逆算する ----
+            // タイヤが出せる力には限りがあり（摩擦円）、曲がるのに使っている分だけ、ブレーキに使える力が減る。
+            // 前は「まっすぐ止まるつもり」で見込んだので、ラインが左右に大きく振れる所（峠の 2.6km 付近）で、
+            // 曲がりながら強くブレーキを踏んでお尻が出て、外の壁へはらんだ（2026-12-10）
+            // ブレーキは、思いきり踏める強さの brakePlan 割で見込む（100% だとコーナーの手前で止まりきれなかった。2026-12-08）
+            float brakeDecel = BrakeG * skill.brakePlan * 9.81f;
+            float reaction = v * 0.3f;  // 踏みかえるまでに進む距離
+            float vAhead = 70f;
+            for (int i = samples - 1; i >= 0; i--)
+            {
+                float k = planCurvature[i];
+                if (i < samples - 1)
+                {
+                    // この区間で、曲がるのに使う力の割合（0〜1）。残りがブレーキに使える（少なくとも 3 割は使える見込み）
+                    float lateralShare = Mathf.Clamp01(vAhead * vAhead * k / (grip * 9.81f));
+                    float brakeShare = Mathf.Sqrt(Mathf.Max(0.09f, 1f - lateralShare * lateralShare));
+                    vAhead = Mathf.Sqrt(vAhead * vAhead + 2f * brakeDecel * brakeShare * 3f);
+                }
+                vAhead = Mathf.Min(vAhead, Mathf.Sqrt(grip * 9.81f / Mathf.Max(k, 1e-4f)));
+                // 踏みかえるまでの距離の中は、ブレーキが間に合わないので、そこのコーナーの速さそのもの
+                if (i * 3f <= reaction) target = Mathf.Min(target, vAhead);
             }
             return target;
         }
+
+        /// <summary>峠の速さの計算で使う、先の道の曲がり具合（毎回作らないように取っておく）。</summary>
+        readonly float[] planCurvature = new float[256];
 
         /// <summary>
         /// コース上の位置 distance の近く（8m先〜40m手前）にほかの車がいれば、いなくなるまで10mずつ先へずらす。

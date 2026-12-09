@@ -20,8 +20,7 @@ namespace Mocer.Story
         public string carId;        // 相手の車（CarCatalog の id）
         public string[] parts;      // 相手の車に付いている部品（PartCatalog の id。無ければ null）
         public string tire;         // 相手の車のタイヤ（PartCatalog のタイヤの id。null ならはじめのタイヤ）
-        public float grip;          // 相手の腕: 曲がるときに使うグリップの割合（AISkill.grip）
-        public float brakeG;        // 相手の腕: ブレーキの強さ（AISkill.brakeG）
+        public string tier;         // 相手の腕前の段階（AISkill.Tiers の E〜SS）
         public bool rain;           // 雨の峠（夜の雨）
         public bool mustWin;        // 勝つまで先へ進めない（負けたら Enter でもう一度）。false なら勝っても負けても進む（話の上で負ける勝負）
         public float playerWear;    // 0 なら、はじめに鷲尾が新品のタイヤに替える。0 より大きければ、自分の車のタイヤをこの減り方にする（減ったタイヤで負ける場面）
@@ -42,7 +41,12 @@ namespace Mocer.Story
         }
 
         /// <summary>相手の腕（AI の上手さ）。</summary>
-        public Mocer.AI.AISkill Skill() => new Mocer.AI.AISkill { name = opponent, grip = grip, brakeG = brakeG };
+        public Mocer.AI.AISkill Skill()
+        {
+            Mocer.AI.AISkill s = Mocer.AI.AISkill.Tier(tier);
+            s.name = string.IsNullOrEmpty(tier) ? opponent : $"{opponent}（{tier}）"; // 画面に「御堂（SS）」のように出す
+            return s;
+        }
     }
 
     /// <summary>走る出来事の種類（StoryDrive が、種類ごとに目標と台詞を出す）。</summary>
@@ -117,7 +121,7 @@ namespace Mocer.Story
         };
 
         // ---- 1 章の相手（速さは、相手の車と腕で決める。透の車は約 120 馬力の FR） ----
-        // 腕の目安（AISkill.Levels）: ルーキー 0.66 / 0.5、中級 0.78 / 0.65、走り屋 0.9 / 0.8
+        // 腕前は段階（Tier。AISkill.Tiers）で決める: 戸川 D・仁科 E（雨）・大門 A・御堂 SS（2026-12-10、ユーザー: 「御堂はトップクラス」）
         // 2026-12-08 に作り直した（ユーザーの試走: 御堂に普通に勝てた・相手が弱い）。AI を走行ラインで走らせ、峠を 12m に広げ、
         // 最初の車を約 120 馬力にそろえたあとで、霧坂を AI 1 台で走った秒数（StoryChapterOneTests）:
         //   最初の車  走り屋 約 153 秒・少し慣れた人（0.82 / 0.7）約 159 秒（雨 約 187 秒）
@@ -137,11 +141,11 @@ namespace Mocer.Story
         public static readonly StoryBattleSpec Mido1 = new StoryBattleSpec
         {
             opponent = "御堂", carId = MidoCar.CarId, parts = MidoParts, tire = "semislick",
-            grip = 1.0f, brakeG = 1.1f, lines = "御堂1", prizeLevel = 2
+            tier = "SS", lines = "御堂1", prizeLevel = 2
         };
         /// <summary>戸川 健太。最初の相手。透と同じくらいの車（Kazakiri 16M、そのまま）で、腕は中級より下（勝てる相手）。</summary>
         public static readonly StoryBattleSpec Togawa = new StoryBattleSpec
-            { opponent = "戸川", carId = "kazakiri", grip = 0.72f, brakeG = 0.58f, mustWin = true, lines = "戸川", prizeLevel = 0 };
+            { opponent = "戸川", carId = "kazakiri", tier = "D", mustWin = true, lines = "戸川", prizeLevel = 0 };
         /// <summary>
         /// 大門 鉄平 1 回目。透と同じ Murakumo 250 を大きく仕上げた車（エンジン 3・軽量化 2・車高調 2・セミスリック）と、AI の上のほうの腕。
         /// 力の差で負ける勝負（約 138 秒。御堂（約 129 秒）より遅いが、勝てないくらい。2026-12-09、ユーザー: 「全然速くない
@@ -151,17 +155,17 @@ namespace Mocer.Story
         public static readonly StoryBattleSpec Daimon1 = new StoryBattleSpec
         {
             opponent = "大門", carId = "murakumo", parts = DaimonParts, tire = "semislick",
-            grip = 1.0f, brakeG = 1.05f, lines = "大門1", prizeLevel = 1
+            tier = "A", lines = "大門1", prizeLevel = 1
         };
         /// <summary>大門 鉄平 2 回目（1 回目と同じ速さ。勝たないと進めない）。</summary>
         public static readonly StoryBattleSpec Daimon2 = new StoryBattleSpec
         {
             opponent = "大門", carId = "murakumo", parts = DaimonParts, tire = "semislick",
-            grip = 1.0f, brakeG = 1.05f, mustWin = true, lines = "大門2", prizeLevel = 1
+            tier = "A", mustWin = true, lines = "大門2", prizeLevel = 1
         };
-        /// <summary>仁科 隼。雨の峠。4 輪駆動の Ikazuchi 4WD は雨でも前へ出る。腕は中級より下（雨で約 188 秒。最初の車の少し慣れた人とほぼ同じ）。</summary>
+        /// <summary>仁科 隼。雨の峠。4 輪駆動の Ikazuchi 4WD は雨でも前へ出る。腕は E（はじめたばかり。雨では、最初の車の少し慣れた人より少し遅い）。</summary>
         public static readonly StoryBattleSpec Nishina = new StoryBattleSpec
-            { opponent = "仁科", carId = "ikazuchi", grip = 0.68f, brakeG = 0.56f, rain = true, mustWin = true, lines = "仁科", prizeLevel = 1 };
+            { opponent = "仁科", carId = "ikazuchi", tier = "E", rain = true, mustWin = true, lines = "仁科", prizeLevel = 1 };
         /// <summary>
         /// 2 回目の御堂。何本も走ったあとの減ったタイヤのまま挑む。御堂は 1 回目と同じ車・同じ腕
         /// （腕を上げると、中速のコーナーで滑って回り、かえって遅くなった。1.03 / 1.15 でも夜は回った。2026-12-09）。話の上で負ける勝負。
@@ -169,7 +173,7 @@ namespace Mocer.Story
         public static readonly StoryBattleSpec Mido2 = new StoryBattleSpec
         {
             opponent = "御堂", carId = MidoCar.CarId, parts = MidoParts, tire = "semislick",
-            grip = 1.0f, brakeG = 1.1f, playerWear = 0.85f, lines = "御堂2", prizeLevel = 2
+            tier = "SS", playerWear = 0.85f, lines = "御堂2", prizeLevel = 2
         };
 
         /// <summary>

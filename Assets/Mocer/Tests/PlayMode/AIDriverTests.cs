@@ -183,7 +183,7 @@ namespace Mocer.Tests
             {
                 yield return Load("Touge");
                 results[i] = SoloRun(AISkill.Level(i));
-                log.Append($"\n  {AISkill.Levels[i].name}: {Describe(results[i])}");
+                log.Append($"\n  {AISkill.Levels[i].name}: {Describe(results[i])}{results[i].slides}");
                 yield return Unload();
             }
             // 参考: 走り屋がヘアピンでドリフトしたら（いまは使っていない。記録だけ）

@@ -240,7 +240,7 @@ namespace Mocer.Story
             var ai = Rival.gameObject.AddComponent<AIDriver>();
             ai.track = track;
             ai.skill = StoryChapters.Mido1.Skill();
-            ai.passWhenSlowerThan = 0.99f; // 少しでも速ければ抜いていく（2026-12-09 まで、ユーザーの試走で「全く抜かれる気配がない」） // 1 章と同じ腕（とても速い。2026-12-08 までは走り屋で、ユーザーの試走では抜いていかなかった）
+            ai.skill.passWhenSlowerThan = 0.99f; // 少しでも速ければ抜いていく（2026-12-09 まで、ユーザーの試走で「全く抜かれる気配がない」） // 1 章と同じ腕（とても速い。2026-12-08 までは走り屋で、ユーザーの試走では抜いていかなかった）
             ai.Initialize();
             ai.ResetProgress(d);
             rivalDistance = d;
