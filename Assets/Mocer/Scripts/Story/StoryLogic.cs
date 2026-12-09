@@ -92,6 +92,49 @@ namespace Mocer.Story
             return true;
         }
 
+        // ---- 開発用: ストーリーを途中から（2026-12-09、ユーザー: 「開発中として、ストーリーを途中からやれる機能が欲しいです」） ----
+
+        /// <summary>途中から始めるとき、1 章の大門 1 回目より後なら持たせるお金（それまでの賞金くらい。中古部品が 2〜3 個買える）。</summary>
+        public const long DevChapter1Money = 36000;
+
+        /// <summary>
+        /// 開発用: ストーリーを、その章のその出来事から始められるセーブにする（保存もする）。
+        ///  ・いまのセーブがストーリーのセーブでなければ（フリー走行のセーブ）、「はじめから」と同じく別のファイルに残してから新しくする。
+        ///    ストーリーのセーブなら、残さずに上書きする（試すたびに残すファイルが増えないように）
+        ///  ・序章の車選びより後から始めるときは、carId の車を選んだことにする（鷲尾への借りも付く）
+        ///  ・1 章の大門 1 回目より後から始めるときは、DevChapter1Money を持たせる
+        /// 戻り値は、前のセーブを残したファイル（残さなければ null）。
+        /// </summary>
+        public static string StartAt(int chapter, int step, string carId)
+        {
+            string backup = null;
+            PlayerProfile old = GameProfile.Current;
+            if (old == null || !old.story.started) backup = StartNewStory();
+            else
+            {
+                GameProfile.Replace(NewStoryProfile(old));
+            }
+            PlayerProfile p = GameProfile.Current;
+            chapter = Mathf.Clamp(chapter, 0, StoryChapters.LastChapter);
+            step = Mathf.Clamp(step, 0, Mathf.Max(0, StoryChapters.Steps(chapter).Length - 1));
+            p.story.chapter = chapter;
+            p.story.step = step;
+            p.story.lastWon = false;
+            if (AfterCarChoice(chapter, step)) ChooseCar(p, string.IsNullOrEmpty(carId) ? StarterCars()[0].id : carId);
+            if (chapter == 1 && step > System.Array.FindIndex(StoryChapters.Chapter1, s => s.battle == StoryChapters.Daimon1))
+                p.money = DevChapter1Money;
+            GameProfile.Save();
+            return backup;
+        }
+
+        /// <summary>その出来事は、序章の車選びより後か（自分の車が要るか）。</summary>
+        public static bool AfterCarChoice(int chapter, int step)
+        {
+            if (chapter > 0) return true;
+            int choose = System.Array.FindIndex(StoryChapters.Prologue, s => s.kind == StepKind.ChooseCar);
+            return step > choose;
+        }
+
         /// <summary>序章で選べる車（区分「はじめ」の車。値段の安い順）。</summary>
         public static List<CarModel> StarterCars()
         {

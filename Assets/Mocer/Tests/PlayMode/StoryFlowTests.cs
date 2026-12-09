@@ -120,6 +120,27 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        public IEnumerator 開発用の途中からで_一章の大門の勝負から始められる()
+        {
+            yield return SceneManager.LoadSceneAsync("Title", LoadSceneMode.Single);
+            yield return null;
+            var title = Object.FindAnyObjectByType<TitleMenu>();
+            Assert.IsNotNull(title.Jump, "エディタでは「開発: 途中から」がある");
+            title.OpenJump();
+            yield return null;
+            Assert.IsTrue(title.Jump.Visible);
+            Assert.AreEqual(1, title.Jump.Chapter, "はじめは 1 章の一覧");
+            title.Jump.NextCar();
+            Assert.AreEqual(StoryLogic.StarterCars()[1].id, title.Jump.Car.id, "押すと車が替わる");
+            Capture(title.Canvas, "Logs/story_jump.png");
+            int daimon1 = System.Array.FindIndex(StoryChapters.Chapter1, x => x.battle == StoryChapters.Daimon1);
+            title.Jump.StartFrom(daimon1);
+            yield return WaitUntil(() => StoryDirector.Current != null && StoryDirector.Current.Battle != null, 20f, "大門の峠バトルが始まる");
+            Assert.AreEqual("大門", StoryDirector.Current.Battle.Spec.opponent);
+            Assert.AreEqual(StoryLogic.StarterCars()[1].id, GameProfile.Current.currentCar, "選んだ車に乗っている");
+        }
+
+        [UnityTest]
         public IEnumerator タイトルから序章を始めて最後まで進むと_車を選んでタイトルへ戻る()
         {
             // 前のセーブ（お金と車がある）

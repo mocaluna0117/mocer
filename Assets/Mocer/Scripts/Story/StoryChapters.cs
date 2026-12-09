@@ -65,6 +65,25 @@ namespace Mocer.Story
         public static StoryStep Talk(string section, string ifWon) => new StoryStep { kind = StepKind.Talk, section = section, sectionIfWon = ifWon };
         public static StoryStep Tune() => new StoryStep { kind = StepKind.Tune };
 
+        /// <summary>出来事の短い説明（開発用の「途中から」の一覧に出す）。</summary>
+        public string Label
+        {
+            get
+            {
+                switch (kind)
+                {
+                    case StepKind.Talk: return "会話  " + section;
+                    case StepKind.Drive: return drive == DriveKind.ParkingLot ? "走る  夜の駐車場（練習）" : "走る  夜の霧坂（御堂に抜かれる）";
+                    case StepKind.ChooseCar: return "車選び";
+                    case StepKind.Battle:
+                        return $"峠バトル  {battle.opponent}（{battle.lines}）" + (battle.rain ? "・雨" : "") + (battle.playerWear > 0f ? "・減ったタイヤ" : "")
+                               + (battle.mustWin ? "" : "・負ける勝負");
+                    case StepKind.Tune: return "部品を付ける（鷲尾の中古部品）";
+                    default: return kind.ToString();
+                }
+            }
+        }
+
         /// <summary>会話で出す場面（すぐ前の峠バトルに勝っていて、勝ったときの場面があれば、そちら）。</summary>
         public string SectionFor(bool lastWon) => lastWon && !string.IsNullOrEmpty(sectionIfWon) ? sectionIfWon : section;
         public static StoryStep Drive(DriveKind drive) => new StoryStep { kind = StepKind.Drive, drive = drive };

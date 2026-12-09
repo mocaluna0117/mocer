@@ -256,6 +256,37 @@ namespace Mocer.Tests
         }
 
         [Test]
+        public void 開発用の途中から_その出来事からのセーブを作り_車選びより後なら車を持ち_ストーリーのセーブは残さず上書き()
+        {
+            // フリー走行のセーブ（ストーリーを始めていない）から → 前のセーブを別のファイルに残す
+            GameProfile.Current.money = 12345;
+            GameProfile.Current.currentCar = "hibari";
+            GameProfile.Save();
+            int daimon1 = System.Array.FindIndex(StoryChapters.Chapter1, x => x.battle == StoryChapters.Daimon1);
+            string backup = StoryLogic.StartAt(1, daimon1 + 1, "kogarashi");
+            Assert.IsNotNull(backup, "フリー走行のセーブは残す");
+            Assert.AreEqual(12345, SaveSystem.Load(backup).money);
+            PlayerProfile p = GameProfile.Current;
+            Assert.IsTrue(p.story.started);
+            Assert.AreEqual(1, p.story.chapter);
+            Assert.AreEqual(daimon1 + 1, p.story.step);
+            Assert.AreEqual("kogarashi", p.currentCar, "車選びより後なので、選んだ車を持っている");
+            Assert.AreEqual(CarCatalog.Find("kogarashi").price, p.story.debt, "鷲尾への借りも付く");
+            Assert.AreEqual(StoryLogic.DevChapter1Money, p.money, "大門 1 回目より後なので、それまでの賞金くらいを持つ");
+
+            // ストーリーのセーブから → 残さずに上書き。序章の車選びより前なら車は無い
+            Assert.IsNull(StoryLogic.StartAt(0, 2, "kogarashi"), "ストーリーのセーブは残さない（試すたびにファイルが増えないように）");
+            p = GameProfile.Current;
+            Assert.AreEqual(0, p.story.chapter);
+            Assert.AreEqual(2, p.story.step);
+            Assert.IsFalse(p.HasCar, "車選びより前なので、自分の車は無い（鷲尾の車を借りる）");
+            Assert.AreEqual(0, p.money);
+            GameProfile.Reload();
+            Assert.AreEqual(2, GameProfile.Current.story.step, "保存されている");
+            foreach (StoryStep step in StoryChapters.Chapter1) Assert.IsNotEmpty(step.Label, "一覧に出す説明がある");
+        }
+
+        [Test]
         public void 話の上で負ける勝負に勝ったら_次の会話は勝ったときの場面()
         {
             StoryStep talk = StoryStep.Talk("負けた", "勝った");

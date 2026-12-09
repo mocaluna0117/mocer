@@ -28,7 +28,11 @@ namespace Mocer.Hud
         Canvas canvas;
         RectTransform root, menu, confirm;
         SettingsPanel settings;
-        Button storyButton, startButton, settingsButton, quitButton, confirmYes, confirmNo;
+        Button storyButton, startButton, settingsButton, quitButton, confirmYes, confirmNo, devButton;
+        StoryJumpPanel jump;
+
+        /// <summary>開発用の「途中から」の画面（エディタと開発用のアプリだけ。無ければ null）。</summary>
+        public StoryJumpPanel Jump => jump;
 
         public Canvas Canvas => canvas;
         public SettingsPanel Settings => settings;
@@ -101,6 +105,17 @@ namespace Mocer.Hud
 
             BuildConfirm();
 
+            // 開発用: ストーリーを途中から（エディタと開発用のアプリだけ。2026-12-09）
+            if (StoryJumpPanel.Available)
+            {
+                devButton = MenuKit.Button(root, 60, 678, 340, 30, "開発: ストーリーを途中から", OpenJump, 14);
+                jump = StoryJumpPanel.Create(root);
+                jump.Closed = () => { menu.gameObject.SetActive(true); devButton.gameObject.SetActive(true); MenuKit.Select(devButton); };
+                // キーボードの ↑↓ でも選べるよう、メニューのいちばん下につなぐ
+                if (startButton.interactable) MenuKit.LinkVertical(storyButton, startButton, settingsButton, quitButton, devButton);
+                else MenuKit.LinkVertical(storyButton, settingsButton, quitButton, devButton);
+            }
+
             settings = SettingsPanel.Create(root);
             settings.Closed = () => { menu.gameObject.SetActive(true); MenuKit.Select(settingsButton); };
         }
@@ -150,6 +165,15 @@ namespace Mocer.Hud
             MenuKit.Select(storyButton);
         }
 
+        /// <summary>開発用の「途中から」の画面を開く。</summary>
+        public void OpenJump()
+        {
+            if (jump == null) return;
+            menu.gameObject.SetActive(false);
+            devButton.gameObject.SetActive(false);
+            jump.Show();
+        }
+
         /// <summary>ストーリーをはじめから始める（いまのセーブを別のファイルに残して、新しいセーブにする）。</summary>
         public void BeginNewStory()
         {
@@ -165,6 +189,7 @@ namespace Mocer.Hud
             Gamepad pad = Gamepad.current;
             bool back = (keys != null && keys.escapeKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame);
             if (ConfirmVisible && back) CloseConfirm();
+            if (jump != null && jump.Visible && back) jump.Close();
             if (settings == null || !settings.Visible) return;
             if (back) settings.Close();
         }
