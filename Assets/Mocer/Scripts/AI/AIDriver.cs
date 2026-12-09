@@ -135,6 +135,14 @@ namespace Mocer.AI
         RacingLine line;
         static readonly System.Collections.Generic.Dictionary<TrackPath, RacingLine> lines = new System.Collections.Generic.Dictionary<TrackPath, RacingLine>();
 
+        /// <summary>
+        /// 前の車より、どれだけ速く走れそうなら抜きにいくか（峠。出したい速さに対する、前の車の速さの割合。これより遅ければ抜く）。
+        /// 0.9 = 前の車が、出したい速さの 9 割より遅いとき（2026-12-09、ユーザー: 「もう少し隙をついて抜いてくるようにして欲しい」）。
+        /// 序章の霧坂で後ろから来る御堂は 0.99（少しでも速ければ抜く）
+        /// </summary>
+        [Tooltip("峠で、前の車がこの割合（出したい速さに対して）より遅ければ抜きにいく")]
+        [Range(0.5f, 1f)] public float passWhenSlowerThan = 0.9f;
+
         /// <summary>道の端から、AI の走行ラインを離す距離 [m]（車の幅の半分＋ゆとり）。</summary>
         public const float LineEdgeMargin = 2.0f;
 
@@ -360,10 +368,10 @@ namespace Mocer.AI
 
                 // 遅い車に追いついた: 空いている側（次のコーナーの内側を優先）へ出て、並びかける
                 // （2台が横に並べる広い道だけ。峠のような狭い道では抜きにいかず、後ろに付いていく）
-                // 峠（走行ラインを走る）では、前の車が大きく遅れたとき（スピン・ミス。出したい速さの 7 割より遅い）だけ抜きにいく
+                // 峠（走行ラインを走る）では、前の車がはっきり遅いとき（出したい速さの passWhenSlowerThan より遅い）に抜きにいく
                 // （ユーザー: 「こちらがミスをして、スピンをして、少しの間、かなり減速していても追い抜いてこない」。
                 //   同じくらいの速さの車を峠で抜こうとすると、横からぶつかった。2026-12-08）
-                bool worthPassing = line == null ? planned > otherSpeed + 1f : otherSpeed < planned * 0.7f;
+                bool worthPassing = line == null ? planned > otherSpeed + 1f : otherSpeed < planned * passWhenSlowerThan;
                 // 峠では、横へ動き終わるまでの間（0.8 秒）がある所からだけ始める（近すぎる所から抜きにいき、横へ動ききれずにぶつかった）
                 bool passRange = line == null ? gap < 30f : gap < Mathf.Max(30f, v * 2.5f) && gap > (v - otherSpeed) * 0.8f + 4f;
                 if (passTarget == null && passCooldown <= 0f && passRange && latSep < 2.4f && worthPassing && laneLimit >= 3.5f)
@@ -587,7 +595,12 @@ namespace Mocer.AI
                     // 走行ラインを走っている: 近くは「いまの車の位置」、40m 先にかけてラインの曲がり具合へなめらかに移す。
                     // ラインから少し外れただけで、急に真ん中の線の計算へ切り替えると、目標の速さがコーナーの直前で急に下がり、
                     // 止まりきれずに回った（2026-12-08）
-                    k = Mathf.Lerp(k, LineCurvature(distance + s), Mathf.Clamp01(s / 40f));
+                    // ただし、ラインに乗っている（0.5m 以内）ときはラインの曲がり具合だけで見る（いまの位置で計算すると、ゆるい S 字の
+                    // たびに目標の速さが下がり、ブレーキを小刻みに踏んで遅かった。ユーザー: S 字を直線的に抜ける人に追いつかれる。2026-12-09）
+                    float off = Mathf.Clamp01((Mathf.Abs(lane - LineLateral(distance)) - 0.5f) / 2f);
+                    // 雨（グリップが 15% 以上落ちている）では、いつも用心する（ラインから外れて、大雨で壁に当たった）
+                    if (grip < skill.grip * 0.85f) off = 1f;
+                    k = Mathf.Lerp(LineCurvature(distance + s), k, off * (1f - Mathf.Clamp01(s / 40f)));
                 }
                 float corner = Mathf.Sqrt(grip * 9.81f / Mathf.Max(k, 1e-4f));
                 // ブレーキは、思いきり踏める強さの 85% で見込む（走行ラインに沿って横へ動きながら止まるので、まっすぐ止まるより弱くなる。

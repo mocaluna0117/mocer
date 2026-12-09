@@ -550,8 +550,8 @@ namespace Mocer.EditorTools
             light.type = LightType.Spot;
             light.spotAngle = 130f;
             light.innerSpotAngle = 60f;
-            light.range = 30f;
-            light.intensity = 90f;
+            light.range = 36f;
+            light.intensity = 130f; // 2026-12-09 に 90 → 130（ユーザー: 夜の駐車場を「もう少しだけ明るくしたい」）
             light.color = new Color(1f, 0.78f, 0.5f); // ナトリウム灯の暖かい色（差し色の橙と合う）
             light.shadows = LightShadows.None;   // 影を出すと重いので出さない
         }

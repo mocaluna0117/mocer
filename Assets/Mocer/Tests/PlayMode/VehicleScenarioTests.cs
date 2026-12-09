@@ -1518,15 +1518,25 @@ namespace Mocer.Tests
         {
             // 2026-12-08: 1 章の雨の峠バトルで「雨の時にドリフトすると、アクセルを踏んでいても全く加速しない」。
             // 走りの記録では、スピン抑制が車に渡すアクセルを 54〜99% 削っていた（乾いた道では 10% ほど）
-            DriftResult dry = Drive(ControlProfile.Keyboard(), 60f, 2, 12f, CounterDrift);
+            // ユーザーと同じく、ドリフト補助を切って遊ぶ（補助が入のときは、雨では前の強さで効かせる）
+            ControlProfile NoAssist() { ControlProfile k = ControlProfile.Keyboard(); k.driftStart = false; return k; }
+            DriftResult dry = Drive(NoAssist(), 60f, 2, 12f, CounterDrift);
             TearDown(); SetUp(); WetRoad(0f);
-            DriftResult wet = Drive(ControlProfile.Keyboard(), 60f, 2, 12f, CounterDrift);
+            DriftResult wet = Drive(NoAssist(), 60f, 2, 12f, CounterDrift);
             Report($"雨 カウンターでアクセル全開のドリフト: 乾燥 {Summary(dry)} 削った割合{dry.meanThrottleCut:0.00} / 濡れ {Summary(wet)} 削った割合{wet.meanThrottleCut:0.00}" + wet.log);
             Assert.IsFalse(wet.spun, "雨でもスピンしない");
             Assert.Greater(wet.longest, 3f, "雨でもドリフトが続く");
             // 直す前は 0.57 削り、速さが 20km/h まで落ちた。直したあとは 34° の深い角度で 0.39・43km/h を保つ（2026-12-08）
             Assert.Less(wet.meanThrottleCut, 0.45f, "雨でも、カウンターを当てたドリフト中に補助がアクセルを削りすぎない");
             Assert.Greater(wet.meanSpeed, 35f, "雨でも、アクセル全開のドリフトで速さを保てる（直す前は 20km/h まで落ちた）");
+
+            // キーボードのふつうの遊び方: 曲がる向きのキーとアクセルを押したまま、カウンターは補助が当てる（2026-12-09。
+            // 前の直しでは、これを「雑な操作」とみなしてアクセルを 8〜9 割削っていた）
+            TearDown(); SetUp(); WetRoad(0f);
+            DriftResult held = Drive(NoAssist(), 60f, 2, 12f, (t, seen) => HeldDriftRight(t));
+            Report($"雨 曲がる向きのキーを押したままのドリフト: {Summary(held)} 削った割合{held.meanThrottleCut:0.00}" + held.log);
+            Assert.IsFalse(held.spun, "雨でもスピンしない");
+            Assert.Less(held.meanThrottleCut, 0.45f, "キーを押したままのドリフトでも、補助がアクセルを削りすぎない");
         }
 
         [Test]

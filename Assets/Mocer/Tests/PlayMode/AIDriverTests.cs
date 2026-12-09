@@ -214,7 +214,9 @@ namespace Mocer.Tests
             }
             Assert.Greater(results[0].time, results[1].time + 2f, "ルーキーは中級より遅い");
             Assert.Greater(results[1].time, results[2].time + 2f, "中級は走り屋より遅い");
-            Assert.That(results[2].time, Is.InRange(138f, 150f), "走り屋はタイムアタックのSランクの基準（2分21秒）より少し遅いくらい");
+            // 2026-12-09 に峠を 12m に広げ、AI が走行ラインを走るようになってから、走り屋は約 138 秒（S ランクの基準 2 分 21 秒より少し速い）。
+            // ユーザーの峠の記録は 135.5 秒（9m の道）で、人のほうが速いので、AI はまだ強くしたい（ユーザー: 「正直全然AI強くないです」）
+            Assert.That(results[2].time, Is.InRange(128f, 150f), "走り屋は、タイムアタックの S ランクの基準（2 分 21 秒）くらい");
             Assert.Greater(drifting.flicks, 0, "（参考）ドリフトを使う設定にすれば、ヘアピンでサイドブレーキを使う");
             Assert.IsTrue(rain.finished && !rain.spun, "大雨でもスピンせずに走りきる");
             Assert.Greater(rain.time, results[2].time + 3f, "大雨では自分で速さを落とす");

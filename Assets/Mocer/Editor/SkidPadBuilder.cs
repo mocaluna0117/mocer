@@ -194,6 +194,61 @@ namespace Mocer.EditorTools
             })
                 TrackLandmarkBuilder.LampPost(lamps, foot, toward, poleMetal, lampMat);
 
+            // ---- 駐車場らしく（2026-12-09、ユーザー: 「エリアはじで落下するから、ちゃんと駐車場っぽくして欲しい」）----
+            // まわりをコンクリートの壁（高さ 1m・当たり判定あり）で囲み、端に駐車のますの白線を引き、まわりにも街灯を立てる
+            const float edge = 296f; // 壁の内側の面（地面は ±300m）
+            Material concrete = GetOrCreateMaterial("BarrierConcrete", new Color(0.62f, 0.62f, 0.6f), 0.15f, "Universal Render Pipeline/Lit");
+            var walls = new GameObject("PerimeterWalls").transform;
+            foreach ((Vector3 center, Vector3 size) in new[]
+            {
+                (new Vector3(0f, 0.5f, edge + 0.4f), new Vector3(2f * edge + 1.6f, 1f, 0.8f)),
+                (new Vector3(0f, 0.5f, -edge - 0.4f), new Vector3(2f * edge + 1.6f, 1f, 0.8f)),
+                (new Vector3(edge + 0.4f, 0.5f, 0f), new Vector3(0.8f, 1f, 2f * edge + 1.6f)),
+                (new Vector3(-edge - 0.4f, 0.5f, 0f), new Vector3(0.8f, 1f, 2f * edge + 1.6f)),
+            })
+            {
+                GameObject wall = GameObject.CreatePrimitive(PrimitiveType.Cube); // 当たり判定（BoxCollider）付き
+                wall.name = "Wall";
+                wall.transform.SetParent(walls, false);
+                wall.transform.position = center;
+                wall.transform.localScale = size;
+                wall.GetComponent<Renderer>().sharedMaterial = concrete;
+                wall.isStatic = true;
+            }
+            // 駐車のます（北と南の壁ぞいに 1 列ずつ。幅 2.5m・奥行き 5m）
+            var stalls = new GameObject("ParkingStalls").transform;
+            foreach (float side in new[] { 1f, -1f })
+            {
+                float z = side * (edge - 2.5f);
+                for (float x = -250f; x <= 250f + 0.01f; x += 2.5f)
+                {
+                    GameObject l = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    Object.DestroyImmediate(l.GetComponent<Collider>()); // 白線は飾り（当たらない）
+                    l.name = "StallLine";
+                    l.transform.SetParent(stalls, false);
+                    l.transform.position = new Vector3(x, 0.006f, z);
+                    l.transform.localScale = new Vector3(0.12f, 0.01f, 5f);
+                    l.GetComponent<Renderer>().sharedMaterial = white;
+                    l.isStatic = true;
+                }
+                GameObject front = GameObject.CreatePrimitive(PrimitiveType.Cube); // ますの手前の横線
+                Object.DestroyImmediate(front.GetComponent<Collider>());
+                front.name = "StallFrontLine";
+                front.transform.SetParent(stalls, false);
+                front.transform.position = new Vector3(0f, 0.006f, side * (edge - 5f));
+                front.transform.localScale = new Vector3(500f, 0.01f, 0.12f);
+                front.GetComponent<Renderer>().sharedMaterial = white;
+                front.isStatic = true;
+            }
+            // まわりの街灯（壁の内側に 75m ごと。腕は内側へ）
+            for (float a = -225f; a <= 225f + 0.01f; a += 75f)
+            {
+                TrackLandmarkBuilder.LampPost(lamps, new Vector3(a, 0f, edge - 1.5f), Vector3.back, poleMetal, lampMat);
+                TrackLandmarkBuilder.LampPost(lamps, new Vector3(a, 0f, -edge + 1.5f), Vector3.forward, poleMetal, lampMat);
+                TrackLandmarkBuilder.LampPost(lamps, new Vector3(edge - 1.5f, 0f, a), Vector3.left, poleMetal, lampMat);
+                TrackLandmarkBuilder.LampPost(lamps, new Vector3(-edge + 1.5f, 0f, a), Vector3.right, poleMetal, lampMat);
+            }
+
             // ---- ライト ----
             // 太陽は「平行光源（Directional）」のライト。車のヘッドライトと取り違えないよう、種類で探す
             Light sun = null;

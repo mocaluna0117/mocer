@@ -13,7 +13,8 @@ namespace Mocer.Story
     ///   - 相手の車（StoryBattleSpec.carId）と腕を入れる。速さは車と腕だけで出す（物理は変えない）
     ///   - 天気は夜（雨の勝負は夜の雨）
     ///   - タイヤ: ふつうは、はじめに鷲尾が新品に替える。「減ったタイヤで負ける場面」は、決めた減り方にする
-    ///   - 画面の下に、相手の短い台詞（台詞のファイルの &lt;頭&gt;_はじめ・_勝ち・_負け）
+    ///   - 画面の下に、相手の短い台詞（台詞のファイルの &lt;頭&gt;_はじめ・_2本目・_勝ち・_負け）。
+    ///     1 本目は透が先行、2 本目は相手が先行（TougeBattle の決まり）なので、_はじめ は透が前を走る前提で書く
     ///   - 終わったら: 勝ったら次へ。負けたら、勝たないと進めない勝負は Enter でもう一度、話の上で負ける勝負はそのまま次へ
     /// </summary>
     public class StoryBattle : MonoBehaviour
@@ -40,6 +41,7 @@ namespace Mocer.Story
         public bool Leaving { get; private set; }
 
         BattleOutcome? shownOutcome;
+        int shownHeat;
         float afterResult;
         bool finished;
 
@@ -146,6 +148,7 @@ namespace Mocer.Story
             }
             else player.FitNewTires(); // 鷲尾が新品に替えてくれた
             shownOutcome = null;
+            shownHeat = 0;
             afterResult = 0f;
             Leaving = false;
             if (hud != null) hud.StoryResultHint = "";
@@ -155,6 +158,13 @@ namespace Mocer.Story
         {
             UpdateLines(Time.deltaTime);
             if (battle == null || finished) return;
+
+            // 2 本目（相手が先行）が始まったら、2 本目の台詞（<頭>_2本目。無ければ出さない）
+            if (battle.Heat != shownHeat)
+            {
+                shownHeat = battle.Heat;
+                if (shownHeat == 1 && script.Get(spec.lines + "_2本目") != null) Say(spec.lines + "_2本目");
+            }
 
             if (battle.Outcome.HasValue && shownOutcome == null)
             {

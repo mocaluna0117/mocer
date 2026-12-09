@@ -127,7 +127,7 @@ namespace Mocer.Story
         /// <summary>御堂の車に付いている部品（1 章）。</summary>
         public static readonly string[] MidoParts = { "engine3", "turbo2", "weight2", "susp2" };
         /// <summary>大門の車に付いている部品。</summary>
-        public static readonly string[] DaimonParts = { "engine2", "weight1" };
+        public static readonly string[] DaimonParts = { "engine3", "weight2", "susp2" };
 
         /// <summary>
         /// 1 回目の御堂。Yogiri 280R をさらに仕上げた車（エンジン・タービン・軽量化・車高調・セミスリック）と、AI でいちばん上の腕。
@@ -137,37 +137,39 @@ namespace Mocer.Story
         public static readonly StoryBattleSpec Mido1 = new StoryBattleSpec
         {
             opponent = "御堂", carId = MidoCar.CarId, parts = MidoParts, tire = "semislick",
-            grip = 1.03f, brakeG = 1.15f, lines = "御堂1", prizeLevel = 2
+            grip = 1.0f, brakeG = 1.1f, lines = "御堂1", prizeLevel = 2
         };
-        /// <summary>戸川 健太。最初の相手。透と同じくらいの車（Kazakiri 16M、そのまま）で、腕は中級より下。約 163 秒。</summary>
+        /// <summary>戸川 健太。最初の相手。透と同じくらいの車（Kazakiri 16M、そのまま）で、腕は中級より下（勝てる相手）。</summary>
         public static readonly StoryBattleSpec Togawa = new StoryBattleSpec
-            { opponent = "戸川", carId = "kazakiri", grip = 0.76f, brakeG = 0.62f, mustWin = true, lines = "戸川", prizeLevel = 0 };
+            { opponent = "戸川", carId = "kazakiri", grip = 0.72f, brakeG = 0.58f, mustWin = true, lines = "戸川", prizeLevel = 0 };
         /// <summary>
-        /// 大門 鉄平 1 回目。透と同じ Murakumo 250 を仕上げた車（エンジン・軽量化・ハイグリップ）。力の差で負ける勝負（約 157 秒）。
+        /// 大門 鉄平 1 回目。透と同じ Murakumo 250 を大きく仕上げた車（エンジン 3・軽量化 2・車高調 2・セミスリック）と、AI の上のほうの腕。
+        /// 力の差で負ける勝負（約 138 秒。御堂（約 129 秒）より遅いが、勝てないくらい。2026-12-09、ユーザー: 「全然速くない
+        /// 御堂より速くする必要はないけど、勝てないくらいの感じにして欲しい」）。
         /// 2 回目は同じ相手・同じ速さで、透が鷲尾の工場で車を仕上げてから勝つ（相手を遅くして勝たせない）
         /// </summary>
         public static readonly StoryBattleSpec Daimon1 = new StoryBattleSpec
         {
-            opponent = "大門", carId = "murakumo", parts = DaimonParts, tire = "highgrip",
-            grip = 0.82f, brakeG = 0.7f, lines = "大門1", prizeLevel = 1
+            opponent = "大門", carId = "murakumo", parts = DaimonParts, tire = "semislick",
+            grip = 1.0f, brakeG = 1.05f, lines = "大門1", prizeLevel = 1
         };
         /// <summary>大門 鉄平 2 回目（1 回目と同じ速さ。勝たないと進めない）。</summary>
         public static readonly StoryBattleSpec Daimon2 = new StoryBattleSpec
         {
-            opponent = "大門", carId = "murakumo", parts = DaimonParts, tire = "highgrip",
-            grip = 0.82f, brakeG = 0.7f, mustWin = true, lines = "大門2", prizeLevel = 1
+            opponent = "大門", carId = "murakumo", parts = DaimonParts, tire = "semislick",
+            grip = 1.0f, brakeG = 1.05f, mustWin = true, lines = "大門2", prizeLevel = 1
         };
         /// <summary>仁科 隼。雨の峠。4 輪駆動の Ikazuchi 4WD は雨でも前へ出る。腕は中級より下（雨で約 188 秒。最初の車の少し慣れた人とほぼ同じ）。</summary>
         public static readonly StoryBattleSpec Nishina = new StoryBattleSpec
             { opponent = "仁科", carId = "ikazuchi", grip = 0.68f, brakeG = 0.56f, rain = true, mustWin = true, lines = "仁科", prizeLevel = 1 };
         /// <summary>
         /// 2 回目の御堂。何本も走ったあとの減ったタイヤのまま挑む。御堂は 1 回目と同じ車・同じ腕
-        /// （1.04 / 1.2 に上げたら、ブレーキで滑って 1 回目より 6 秒遅くなった。2026-12-09）。話の上で負ける勝負。
+        /// （腕を上げると、中速のコーナーで滑って回り、かえって遅くなった。1.03 / 1.15 でも夜は回った。2026-12-09）。話の上で負ける勝負。
         /// </summary>
         public static readonly StoryBattleSpec Mido2 = new StoryBattleSpec
         {
             opponent = "御堂", carId = MidoCar.CarId, parts = MidoParts, tire = "semislick",
-            grip = 1.03f, brakeG = 1.15f, playerWear = 0.85f, lines = "御堂2", prizeLevel = 2
+            grip = 1.0f, brakeG = 1.1f, playerWear = 0.85f, lines = "御堂2", prizeLevel = 2
         };
 
         /// <summary>

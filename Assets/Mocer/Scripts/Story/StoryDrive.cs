@@ -35,7 +35,7 @@ namespace Mocer.Story
         // ---- 霧坂の台詞を出す場所（ゴールまでの割合） ----
         public const float BrakeLineAt = 0.2f;
         public const float DriftLineAt = 0.45f;
-        public const float RivalAt = 0.70f;
+        public const float RivalAt = 0.60f; // 2026-12-09 に 0.70 → 0.60（ユーザーが速いと、最後まで追いつかなかった）
 
         /// <summary>後ろから来る車（御堂の車 Yogiri 280R。ユーザーの四面図 M1 から作った。2026-12-07 までは Oboro GT の暗い色で代わりにしていた）。</summary>
         public const string RivalCarId = MidoCar.CarId;
@@ -224,7 +224,8 @@ namespace Mocer.Story
             if (track == null || track.Path == null) return;
             TrackPath path = track.Path;
             float playerDistance = session.Progress.Distance;
-            float d = Mathf.Max(0f, playerDistance - 55f);
+            // 30m 後ろ（55m では、ユーザーが速く走ると最後まで追いつかなかった。2026-12-09）
+            float d = Mathf.Max(0f, playerDistance - 30f);
             TrackFrame f = path.Evaluate(d);
 
             CarSpec spec = StoryChapters.Mido1.BuildCar(); // 1 章と同じ、仕上げた Yogiri 280R
@@ -233,12 +234,13 @@ namespace Mocer.Story
             Rival.gameObject.name = "Rival_御堂（Yogiri 280R）";
             SceneManager.MoveGameObjectToScene(Rival.gameObject, gameObject.scene);
             Rival.Teleport(f.position + f.up * 0.05f, f.Rotation);
-            float speed = Mathf.Clamp(Mathf.Abs(car.SpeedKmh) + 20f, 60f, 100f);
+            float speed = Mathf.Clamp(Mathf.Abs(car.SpeedKmh) + 30f, 70f, 140f);
             LaunchAt(Rival, f.forward, speed);
 
             var ai = Rival.gameObject.AddComponent<AIDriver>();
             ai.track = track;
-            ai.skill = StoryChapters.Mido1.Skill(); // 1 章と同じ腕（とても速い。2026-12-08 までは走り屋で、ユーザーの試走では抜いていかなかった）
+            ai.skill = StoryChapters.Mido1.Skill();
+            ai.passWhenSlowerThan = 0.99f; // 少しでも速ければ抜いていく（2026-12-09 まで、ユーザーの試走で「全く抜かれる気配がない」） // 1 章と同じ腕（とても速い。2026-12-08 までは走り屋で、ユーザーの試走では抜いていかなかった）
             ai.Initialize();
             ai.ResetProgress(d);
             rivalDistance = d;
