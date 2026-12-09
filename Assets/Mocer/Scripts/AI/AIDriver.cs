@@ -127,11 +127,60 @@ namespace Mocer.AI
 
         void Start() { Initialize(); }
 
+        /// <summary>
+        /// AI が走る走行ライン（アウト・イン・アウト。画面の走行ラインと同じ作り方）。コースごとに 1 回だけ作る。
+        /// 2026-12-08 までは道の真ん中の線を走り、そこで曲がれる速さを計算していたので、道幅いっぱいに走る人よりずっと遅かった
+        /// （ユーザーの試走「強そうにしている割に弱い」）。
+        /// </summary>
+        RacingLine line;
+        static readonly System.Collections.Generic.Dictionary<TrackPath, RacingLine> lines = new System.Collections.Generic.Dictionary<TrackPath, RacingLine>();
+
+        /// <summary>道の端から、AI の走行ラインを離す距離 [m]（車の幅の半分＋ゆとり）。</summary>
+        public const float LineEdgeMargin = 2.0f;
+
+        /// <summary>そのコースの、AI が走る走行ライン。</summary>
+        public static RacingLine LineFor(TrackPath path, float halfWidth)
+        {
+            if (path == null) return null;
+            if (!lines.TryGetValue(path, out RacingLine l))
+            {
+                l = new RacingLine(path, halfWidth, LineEdgeMargin);
+                lines[path] = l;
+            }
+            return l;
+        }
+
+        /// <summary>走行ラインの横の位置 [m]（道の真ん中から右が+）。</summary>
+        float LineLateral(float distance) => line != null ? line.LateralAt(distance) : 0f;
+
+        /// <summary>いま、走行ライン以外を走っているか（抜く・よける・並ぶ・近くに車がいる。前のステップで決めたもの）。</summary>
+        bool laneSpecial;
+
+        /// <summary>
+        /// 横に車が並んでいるか（前のステップで決めたもの）。並んでいるときは、走行ラインではなく、
+        /// 前と同じ「道の真ん中を基準に、抜く・よける」走り方にする（ラインへ寄ると、横の車にぶつかる）。
+        /// 真後ろを追うときはラインのまま（道の真ん中を走らせたら、前の車に離されすぎた。2026-12-08）
+        /// </summary>
+        bool traffic;
+        float trafficHold;
+
+        /// <summary>走行ラインのいちばんきつい曲がり具合（前後 4m の中で）[1/m]。</summary>
+        float LineCurvature(float distance)
+        {
+            if (line == null) return MaxCurvature(path, distance);
+            float r = float.MaxValue;
+            for (float w = -4f; w <= 4f; w += 2f) r = Mathf.Min(r, line.RadiusAt(distance + w));
+            return 1f / Mathf.Max(r, 1f);
+        }
+
         public void Initialize()
         {
             if (path != null || track == null) return;
             path = track.Path;
             def = track.definition;
+            // 走行ラインを走るのは峠だけ（2026-12-08）。サーキットは前の走り方（道の真ん中を基準に、抜く・よける）のまま
+            // （ユーザーの試走で「走りやすい」、相手の強さに不満は無かった。ラインで走らせると、速いコーナーの手前で止まりきれず回った）
+            line = def.kind == TrackKind.Touge ? LineFor(path, def.HalfWidth) : null;
             // AIも、車に付いている ABS と TCS（空転防止）を使う（プレイヤーもボタンで入れられる装備）
             if (Car != null)
             {
@@ -147,6 +196,9 @@ namespace Mocer.AI
             distanceHint = trackDistance;
             stuckTimer = 0f;
             laneOffset = 0f;
+            laneSpecial = false;
+            traffic = false;
+            trafficHold = 0f;
             passTarget = null;
             slowTime.Clear();
             lastSpeed.Clear();
@@ -181,25 +233,48 @@ namespace Mocer.AI
 
 
             // ---- ハンドル ----
-            float lookAhead = Mathf.Clamp(v * 0.25f, 0f, 8f);
-            TrackFrame ahead = path.Evaluate(p.distance + lookAhead);
-            float headingError = Vector3.SignedAngle(Flat(Car.transform.forward), Flat(ahead.forward), Vector3.up);
-            float crossTrack = Mathf.Atan2(-1.2f * (p.lateral - laneOffset), v + 2f) * Mathf.Rad2Deg;
-            float feedForward = Mathf.Atan(wheelbase * ahead.curvature) * Mathf.Rad2Deg;
-            float steerDeg = headingError + crossTrack + feedForward;
+            // 少し先の「走りたい所」をねらって切る（ピュアパーシュート: 後ろの車軸から、ねらう点へ円弧で向かう切れ角）。
+            // 2026-12-08 までは道の真ん中の向きに合わせ、横のずれをゆっくり直していたので、左右に動く走行ラインに付いていけず、
+            // ラインから 3m ずれてヘアピンで回ることがあった
+            float pursuit = Mathf.Clamp(v * 0.35f, 4f, 16f);  // ねらう点までの距離（速いほど遠く。遠すぎると内側を大きく切って、ラインから外れた）
+            float aimLateral = !laneSpecial ? LineLateral(p.distance + pursuit) : laneOffset;
+            TrackFrame aimFrame = path.Evaluate(p.distance + pursuit);
+            Vector3 aim = aimFrame.position + aimFrame.right * aimLateral;
+            Vector3 rear = Car.transform.position - Car.transform.forward * (wheelbase * 0.5f);
+            Vector3 toAim = Flat(aim - rear);
+            float alpha = Vector3.SignedAngle(Flat(Car.transform.forward), toAim, Vector3.up) * Mathf.Deg2Rad;
+            float aimDistance = Mathf.Max(new Vector2(aim.x - rear.x, aim.z - rear.z).magnitude, 1f);
+            float steerDeg = Mathf.Atan(2f * wheelbase * Mathf.Sin(alpha) / aimDistance) * Mathf.Rad2Deg;
+            if (line == null)
+            {
+                // 走行ラインを使わないコース（サーキット）は、前のハンドルの決め方のまま（道の真ん中の向き＋横のずれ＋曲がり具合）
+                float lookAhead = Mathf.Clamp(v * 0.25f, 0f, 8f);
+                TrackFrame ahead = path.Evaluate(p.distance + lookAhead);
+                float headingError = Vector3.SignedAngle(Flat(Car.transform.forward), Flat(ahead.forward), Vector3.up);
+                float crossTrack = Mathf.Atan2(-1.2f * (p.lateral - laneOffset), v + 2f) * Mathf.Rad2Deg;
+                steerDeg = headingError + crossTrack + Mathf.Atan(wheelbase * ahead.curvature) * Mathf.Rad2Deg;
+            }
+            // 滑っているときは、進んでいる向きの分だけ前輪を戻す（カウンター）。後ろが流れて向きが変わりすぎるのを抑える
+            if (v > 3f && line != null)
+            {
+                float travel = Vector3.SignedAngle(Flat(Car.transform.forward), Flat(velocity), Vector3.up); // 進む向き（右が+）
+                steerDeg += Mathf.Clamp(travel, -30f, 30f) * 0.9f;
+            }
 
             // ---- 速さ ----
             // 雨・タイヤの摩耗や熱でグリップが落ちていれば、そのぶん曲がれる見込みを下げる
             // 先の道の速さを決めるグリップ。雨の日は、乾いたトンネルの中でも「コース全体のぬれ具合と水の深さ」で考える
             float grip = skill.grip * Mathf.Clamp(DriveAssist.RearGripRatio(Car, true), 0.3f, 1.1f);
-            float target = PlanSpeed(p.distance, v, grip, laneOffset);
+            float target = PlanSpeed(p.distance, v, grip, laneSpecial || line == null ? laneOffset : p.lateral, laneSpecial || line == null);
 
             // ---- まわりの車 ----
             //  ・前の車: 追突しないよう、相手の速さまで止まれる距離を保つ。遅い車には横から並びかけて抜く
             //  ・止まっている車: 横をゆっくり抜ける（抜けなければ、プレイヤーの R と同じく先へ置き直す）
             //  ・横に並んでいる車: そちらへ寄らない（離れる）
             Following = false;
-            float wantedLane = 0f;
+            // ふだんは走行ラインを走る（少し先のラインの位置へ。抜く・よける・並ぶときは下で変える）。近くに車がいれば道の真ん中を基準に
+            float wantedLane = traffic ? 0f : LineLateral(p.distance + v * 0.2f);
+            bool nearTraffic = false;
             bool laneFromParked = false, laneFromSide = false;
             TrackProjection self = path.Project(Car.Body.position, p.distance, 20f); // 自分の車の中心
             float length = Car.spec.body.size.z;
@@ -227,6 +302,7 @@ namespace Mocer.AI
                     continue;
                 }
                 float latSep = Mathf.Abs(op.lateral - self.lateral);              // 横のずれ（車の中心どうし）
+                if (Mathf.Abs(centerDelta) < length + 3f) nearTraffic = true;       // 横に並んでいる（重なっている）
                 if (Mathf.Abs(centerDelta) < length + 3f) nearby.Add((centerDelta, op.lateral));
                 float otherSpeed = Mathf.Max(0f, Vector3.Dot(other.Body.linearVelocity, path.Evaluate(op.distance).forward));
                 // 相手がどれだけ強くブレーキをかけているか（速さの変わり方から）
@@ -246,7 +322,8 @@ namespace Mocer.AI
                 {
                     // 止まっている車: 横を通れる側（いまいる側を優先）へ寄せながら、ゆっくり近づいて抜ける
                     float limit = Mathf.Min(def.WallDistance - 1.3f, def.HalfWidth + 0.5f); // 車の中心が寄れる限界
-                    float right = op.lateral + 2.4f, left = op.lateral - 2.4f;
+                    float side = line != null ? 2.8f : 2.4f; // 峠は少し広めに空けて横を通る（2026-12-08）
+                    float right = op.lateral + side, left = op.lateral - side;
                     bool rightOk = right <= limit, leftOk = left >= -limit;
                     float lane = rightOk && leftOk ? (Mathf.Abs(right - self.lateral) < Mathf.Abs(left - self.lateral) ? right : left)
                                : rightOk ? right : left;
@@ -283,7 +360,13 @@ namespace Mocer.AI
 
                 // 遅い車に追いついた: 空いている側（次のコーナーの内側を優先）へ出て、並びかける
                 // （2台が横に並べる広い道だけ。峠のような狭い道では抜きにいかず、後ろに付いていく）
-                if (passTarget == null && passCooldown <= 0f && gap < 30f && latSep < 2.4f && planned > otherSpeed + 1f && laneLimit >= 3.5f)
+                // 峠（走行ラインを走る）では、前の車が大きく遅れたとき（スピン・ミス。出したい速さの 7 割より遅い）だけ抜きにいく
+                // （ユーザー: 「こちらがミスをして、スピンをして、少しの間、かなり減速していても追い抜いてこない」。
+                //   同じくらいの速さの車を峠で抜こうとすると、横からぶつかった。2026-12-08）
+                bool worthPassing = line == null ? planned > otherSpeed + 1f : otherSpeed < planned * 0.7f;
+                // 峠では、横へ動き終わるまでの間（0.8 秒）がある所からだけ始める（近すぎる所から抜きにいき、横へ動ききれずにぶつかった）
+                bool passRange = line == null ? gap < 30f : gap < Mathf.Max(30f, v * 2.5f) && gap > (v - otherSpeed) * 0.8f + 4f;
+                if (passTarget == null && passCooldown <= 0f && passRange && latSep < 2.4f && worthPassing && laneLimit >= 3.5f)
                 {
                     float inside = Mathf.Sign(path.Evaluate(self.distance + 80f).curvature);
                     float best = float.NaN;
@@ -303,7 +386,11 @@ namespace Mocer.AI
                     }
                 }
 
-                if (latSep > 2.4f && gap > 0f) continue; // 横にずれていれば当たらない
+                // 横にずれていれば当たらない。ただし峠（走行ラインを走る）では、相手の所まで行ったときの自分の横の位置
+                // （ラインの位置か、抜く・よけるときの横の位置）でも確かめる。いまだけずれていても、ラインが相手の所へ寄っていくと、
+                // 相手が急に遅くなっても気づかず、全開のまま追突した（2026-12-08）
+                float latLater = line != null ? Mathf.Abs((laneSpecial ? laneOffset : LineLateral(op.distance)) - op.lateral) : latSep;
+                if (latSep > 2.4f && latLater > 2.4f && gap > 0f) continue;
                 // 相手がいまのブレーキで止まるまでに進む距離＋すき間のうちに、こちらも止まれる速さを保つ
                 // （相手がブレーキをかけていなければ、相手の速さまで落とせればよい。急ブレーキならそのぶん早めに落とす）。
                 // 実際のブレーキはもっと強くかけられるので、余裕がある。
@@ -332,7 +419,15 @@ namespace Mocer.AI
                     passTarget = null;
                     if (giveUp) passCooldown = 4f; // あきらめたら、しばらくは抜きにいかない（レーンを行ったり来たりしない）
                 }
-                else if (!laneFromParked && !laneFromSide) wantedLane = passLane;
+                else if (!laneFromParked && !laneFromSide && line == null) wantedLane = passLane; // サーキットは前のとおり
+                else if (!laneFromParked && !laneFromSide)
+                {
+                    // 抜く相手も走行ラインに沿って横へ動くので、相手のいまの横の位置から、決めた側へ 3m の所を走る
+                    // （決めた位置のままだと、相手がこちらへ寄ってきて横からぶつかった。2026-12-08）
+                    float side = Mathf.Sign(passLane - tp.lateral);
+                    if (side == 0f) side = 1f;
+                    wantedLane = Mathf.Clamp(tp.lateral + side * 3.0f, -laneLimit, laneLimit);
+                }
             }
             passCooldown = Mathf.Max(0f, passCooldown - dt);
 
@@ -357,7 +452,16 @@ namespace Mocer.AI
                     }
                 if (blocked) wantedLane = laneOffset; // いまのレーンのまま待つ
             }
-            laneOffset = Mathf.MoveTowards(laneOffset, wantedLane, 1.5f * dt);
+            // 近くに車がいるかは、少し長く覚えておく（離れた瞬間にラインへ戻ろうとして、横へ大きく動かないように）
+            trafficHold = nearTraffic ? 2f : Mathf.Max(0f, trafficHold - dt);
+            traffic = trafficHold > 0f;
+            bool special = laneFromParked || laneFromSide || passTarget != null || traffic;
+            // 横へ動く速さ: ラインに沿うときは 6m/s（ラインの動きに付いていける速さ）。それ以外（サーキットも）は前のとおり 1.5m/s
+            // 峠で抜くときは 3m/s（1.5m/s では、大きく遅れた車の横へ出るのが間に合わなかった）
+            float laneRate = line == null ? 1.5f : passTarget != null ? 3f : special ? 1.5f : 6f;
+            laneOffset = Mathf.MoveTowards(laneOffset, wantedLane, laneRate * dt);
+            // ライン以外を走るとき（抜く・よける・並ぶ）か。ラインから 0.8m 以上離れている間も、ラインに戻るまでは同じ扱い
+            laneSpecial = special || Mathf.Abs(laneOffset - LineLateral(self.distance)) > 0.8f;
             // ゴールしたあと: 0.35G くらいでゆっくり速さを落とす（急に止まると、すぐ後ろの車が追突するため）
             if (coolDown)
             {
@@ -377,6 +481,9 @@ namespace Mocer.AI
             var cmd = new DriverCommand { steer = Mathf.Clamp(steerDeg / Car.spec.steering.maxAngleDeg, -1f, 1f) };
             if (v < target) cmd.throttle = Mathf.Clamp01((target - v) * 0.35f + 0.15f);
             else cmd.brake = Mathf.Clamp01((v - target) * 0.25f);
+            // 大きく切っているときは、ブレーキを弱める（タイヤは、強く止まるのと強く曲がるのを同時にはできない）
+            // ただし、前の車に追いついて速さを合わせているときは、ぶつからないことが先なので弱めない（弱めたら追突した）
+            if (v > 8f && !Following && line != null) cmd.brake *= Mathf.Clamp01(1.3f - Mathf.Abs(cmd.steer) * 1.2f);
             // ほぼ止まったら、ブレーキではなくサイドブレーキで止めておく（ブレーキを踏み続けるとATがバックに入るため）
             if (target < 0.5f && Mathf.Abs(Car.ForwardSpeed) < 1.5f) cmd = DriverCommand.Stop(Car.ForwardSpeed);
 
@@ -422,7 +529,13 @@ namespace Mocer.AI
 
             // お尻が流れ始めたら、アクセルを戻して立て直す（人がやるのと同じ）。ヘアピンでドリフトしている間は除く
             float slide = Mathf.Abs(Car.BodySlipAngleDeg);
-            if (!drifting && v > 5f && slide > 5f) cmd.throttle *= Mathf.Clamp01(1f - (slide - 5f) / 12f);
+            if (!drifting && v > 5f && slide > 5f)
+            {
+                cmd.throttle *= Mathf.Clamp01(1f - (slide - 5f) / 12f);
+                // ただし、アクセルを全部離すと後ろが軽くなって、かえって回る（後輪駆動の車。2026-12-08、御堂の車が中速のコーナーで回った）。
+                // 滑っている間は少しだけ踏んでおく（人も、カウンターを当てながら軽く踏んで車を落ち着かせる）
+                if (line != null && slide < 40f && v > 8f && cmd.brake < 0.05f) cmd.throttle = Mathf.Max(cmd.throttle, 0.25f); // ブレーキ中は踏まない
+            }
             // 曲がりながらのブレーキでお尻が出始めたら、ブレーキをゆるめる（踏んだままだと回ってしまう）
             // （ヘアピンのドリフトから立ち直る間は、ブレーキで速さを落とす必要があるので除く）
             // 雨やすり減ったタイヤのときも除く（グリップが低いと、ブレーキで速さを落とさないとはみ出すため）
@@ -449,21 +562,38 @@ namespace Mocer.AI
         /// 出してよい速さ [m/s]。先のカーブ（180m先まで）それぞれについて、
         /// 「そのカーブを曲がれる速さ」と「そこまでのブレーキで落とせる速さ」の小さいほうを取る。
         /// </summary>
-        float PlanSpeed(float distance, float v, float grip, float lane)
+        /// <param name="lane">いまの横の位置 [m]（ライン以外を走るときは、走りたい横の位置）</param>
+        /// <param name="offLine">抜く・よける・並ぶために、走行ライン以外を走っているか</param>
+        float PlanSpeed(float distance, float v, float grip, float lane, bool offLine)
         {
             float target = 70f;
             float horizon = Mathf.Max(180f, v * v / (2f * skill.brakeG * 9.81f) + 40f); // 速いほど先まで見る
             for (float s = 0f; s <= horizon; s += 3f)
             {
+                // 道の真ん中からずれて走るとき、カーブの内側なら半径が小さくなる（真ん中の線の曲がり具合を、横のずれで直したもの）
                 float k = MaxCurvature(path, distance + s);
-                // 道の真ん中からずれて走っているとき（追い抜き中など）、カーブの内側なら半径が小さくなる
-                if (Mathf.Abs(lane) > 0.1f && s < 80f)
+                if (Mathf.Abs(lane) > 0.1f && (line != null || s < 80f)) // サーキット（ラインなし）は前のとおり 80m 先まで
                 {
                     float c = path.Evaluate(distance + s).curvature;
                     k /= Mathf.Max(0.3f, 1f - c * lane);
                 }
+                if (offLine)
+                {
+                    // ライン以外を走っている: 80m 先まではいまの横の位置で、その先はラインに戻る見込みで
+                    if (s >= 80f) k = LineCurvature(distance + s);
+                }
+                else
+                {
+                    // 走行ラインを走っている: 近くは「いまの車の位置」、40m 先にかけてラインの曲がり具合へなめらかに移す。
+                    // ラインから少し外れただけで、急に真ん中の線の計算へ切り替えると、目標の速さがコーナーの直前で急に下がり、
+                    // 止まりきれずに回った（2026-12-08）
+                    k = Mathf.Lerp(k, LineCurvature(distance + s), Mathf.Clamp01(s / 40f));
+                }
                 float corner = Mathf.Sqrt(grip * 9.81f / Mathf.Max(k, 1e-4f));
-                float allowed = Mathf.Sqrt(corner * corner + 2f * skill.brakeG * 9.81f * Mathf.Max(0f, s - v * 0.3f));
+                // ブレーキは、思いきり踏める強さの 85% で見込む（走行ラインに沿って横へ動きながら止まるので、まっすぐ止まるより弱くなる。
+                // 100% で見込むと、コーナーの手前で止まりきれず、ブレーキと切りながらでお尻が出て回った。2026-12-08）
+                float brakeFactor = line != null ? 0.85f : 1f; // サーキット（ラインなし）は前のとおり
+                float allowed = Mathf.Sqrt(corner * corner + 2f * skill.brakeG * brakeFactor * 9.81f * Mathf.Max(0f, s - v * 0.3f));
                 target = Mathf.Min(target, allowed);
             }
             return target;

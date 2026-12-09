@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Mocer.Garage;
 using Mocer.Hud;
 using Mocer.Save;
+using Mocer.Vehicle;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -21,8 +22,16 @@ namespace Mocer.Story
         /// <summary>「これで走る」を押したか。</summary>
         public bool Done { get; private set; }
 
+        /// <summary>中古の品 1 つ（部品か、タイヤ）。</summary>
+        class Item
+        {
+            public string id, name, description;
+            public long price;
+            public bool tire;
+        }
+
         StoryScript script;
-        readonly List<PartDefinition> parts = new List<PartDefinition>();
+        readonly List<Item> parts = new List<Item>();
         readonly List<Button> buttons = new List<Button>();
         Text moneyText, descText, commentText;
         int selected;
@@ -36,20 +45,39 @@ namespace Mocer.Story
             return view;
         }
 
-        /// <summary>中古の部品の値段（半値。100 円単位に切り上げ）。</summary>
-        public static long UsedPrice(PartDefinition part) => (long)Mathf.Ceil(part.price * PriceRate / 100f) * 100;
+        /// <summary>中古の値段（半値。100 円単位に切り上げ）。</summary>
+        public static long UsedPrice(long newPrice) => (long)Mathf.Ceil(newPrice * PriceRate / 100f) * 100;
+
+        /// <summary>中古の部品の値段。</summary>
+        public static long UsedPrice(PartDefinition part) => UsedPrice(part.price);
+
+        /// <summary>id がタイヤ（PartCatalog.Tires）か。</summary>
+        static TireCompound TireFor(string id) => PartCatalog.Tires.Find(t => t.id == id);
+
+        /// <summary>もう付けているか（部品は持っているか、タイヤはいまそのタイヤか）。</summary>
+        public static bool Owned(PlayerProfile profile, string id) =>
+            TireFor(id) != null ? profile.tireCompound == id : profile.ownedParts.Contains(id);
 
         /// <summary>
-        /// 中古の部品を買って付ける（お金が足りない・もう持っている・知らない部品なら false）。
-        /// 同じ種類の部品は 1 つだけ付く（GarageLogic.Install と同じ）。
+        /// 中古の部品（またはタイヤ）を買って付ける（お金が足りない・もう付けている・知らない品なら false）。
+        /// 同じ種類の部品は 1 つだけ付く（GarageLogic.Install と同じ）。タイヤは 4 本とも新しくなる（中古だが溝の残ったもの）。
         /// </summary>
-        public static bool BuyUsed(PlayerProfile profile, string partId)
+        public static bool BuyUsed(PlayerProfile profile, string id)
         {
-            PartDefinition part = PartCatalog.Find(partId);
-            if (part == null || profile.ownedParts.Contains(partId)) return false;
+            TireCompound tire = TireFor(id);
+            if (tire != null)
+            {
+                if (profile.tireCompound == id || !profile.TrySpend(UsedPrice(tire.price))) return false;
+                profile.tireCompound = tire.id;
+                profile.tires.Clear();
+                for (int i = 0; i < 4; i++) profile.tires.Add(new TireState { wear = 0f, temperature = 0f });
+                return true;
+            }
+            PartDefinition part = PartCatalog.Find(id);
+            if (part == null || profile.ownedParts.Contains(id)) return false;
             if (!profile.TrySpend(UsedPrice(part))) return false;
-            profile.ownedParts.Add(partId);
-            GarageLogic.Install(profile, partId);
+            profile.ownedParts.Add(id);
+            GarageLogic.Install(profile, id);
             return true;
         }
 
@@ -57,8 +85,10 @@ namespace Mocer.Story
         {
             foreach (string id in StoryChapters.TuneParts)
             {
+                TireCompound t = TireFor(id);
+                if (t != null) { parts.Add(new Item { id = t.id, name = "タイヤ（" + t.name + "）", description = t.description, price = t.price, tire = true }); continue; }
                 PartDefinition p = PartCatalog.Find(id);
-                if (p != null) parts.Add(p);
+                if (p != null) parts.Add(new Item { id = p.id, name = p.name, description = p.description, price = p.price });
             }
             MenuKit.EnsureEventSystem();
             RectTransform root = MenuKit.CreateCanvas(transform, "StoryTuneCanvas", 200, out _);
@@ -122,8 +152,8 @@ namespace Mocer.Story
         {
             if (index < 0 || index >= parts.Count) return;
             selected = index;
-            PartDefinition p = parts[index];
-            descText.text = $"{p.name}\n\n{p.description}\n\n新品 ¥{p.price:N0} → 中古 ¥{UsedPrice(p):N0}";
+            Item p = parts[index];
+            descText.text = $"{p.name}\n\n{p.description}\n\n新品 ¥{p.price:N0} → 中古 ¥{UsedPrice(p.price):N0}";
             StorySection s = script.Get("部品_" + p.id);
             commentText.text = s != null && s.lines.Count > 0 ? s.lines[0].text : "";
         }
@@ -131,9 +161,9 @@ namespace Mocer.Story
         void OnBuy(int index)
         {
             Show(index);
-            PartDefinition p = parts[index];
+            Item p = parts[index];
             PlayerProfile profile = GameProfile.Current;
-            if (profile.ownedParts.Contains(p.id)) { commentText.text = "それは、もう付けた。"; return; }
+            if (Owned(profile, p.id)) { commentText.text = "それは、もう付けた。"; return; }
             if (!BuyUsed(profile, p.id)) { commentText.text = "金が足りんな。"; return; }
             GameProfile.Save();
             commentText.text = "付けておいた。";
@@ -146,9 +176,9 @@ namespace Mocer.Story
             moneyText.text = $"所持金 ¥{profile.money:N0}";
             for (int i = 0; i < parts.Count; i++)
             {
-                PartDefinition p = parts[i];
-                bool owned = profile.ownedParts.Contains(p.id);
-                buttons[i].GetComponentInChildren<Text>().text = owned ? $"{p.name}    付けた" : $"{p.name}    ¥{UsedPrice(p):N0}";
+                Item p = parts[i];
+                bool owned = Owned(profile, p.id);
+                buttons[i].GetComponentInChildren<Text>().text = owned ? $"{p.name}    付けた" : $"{p.name}    ¥{UsedPrice(p.price):N0}";
             }
         }
     }

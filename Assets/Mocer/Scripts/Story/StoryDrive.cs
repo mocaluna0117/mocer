@@ -227,7 +227,7 @@ namespace Mocer.Story
             float d = Mathf.Max(0f, playerDistance - 55f);
             TrackFrame f = path.Evaluate(d);
 
-            CarSpec spec = CarCatalog.Create(RivalCarId);
+            CarSpec spec = StoryChapters.Mido1.BuildCar(); // 1 章と同じ、仕上げた Yogiri 280R
             CarLook look = MidoCar.Look(Mocer.Save.GameProfile.Current.story.chapter);
             Rival = CarFactory.Create(spec, true, null, look);
             Rival.gameObject.name = "Rival_御堂（Yogiri 280R）";
@@ -238,8 +238,7 @@ namespace Mocer.Story
 
             var ai = Rival.gameObject.AddComponent<AIDriver>();
             ai.track = track;
-            ai.skill = AISkill.Level(2);
-            ai.skill.name = "御堂";
+            ai.skill = StoryChapters.Mido1.Skill(); // 1 章と同じ腕（とても速い。2026-12-08 までは走り屋で、ユーザーの試走では抜いていかなかった）
             ai.Initialize();
             ai.ResetProgress(d);
             rivalDistance = d;

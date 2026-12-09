@@ -151,7 +151,11 @@ namespace Mocer.Vehicle
         }
 
         /// <summary>FFのホットハッチ「Tsumuji 16V」。1.6L・高回転型・約167馬力・1060kg。安定していて扱いやすい。</summary>
-        public static CarSpec CreateFFHatch()
+        /// <summary>最初の 6 台の 1 台（FR・約 120 馬力・1040kg にそろえる。MakeStarter）。</summary>
+        public static CarSpec CreateFFHatch() => MakeStarter(RawFFHatch(), 1040f, 0.55f);
+
+        /// <summary>CreateFFHatch の、最初の 6 台にそろえる前の形（いまは MakeStarter の材料。2026-12-08 までの性能）。</summary>
+        static CarSpec RawFFHatch()
         {
             var spec = ScriptableObject.CreateInstance<CarSpec>();
             spec.name = "Tsumuji16V";
@@ -188,7 +192,11 @@ namespace Mocer.Vehicle
         }
 
         /// <summary>FRの軽いオープンカー「Kogarashi S」。1.8L・約150馬力・1020kg。軽くて素直で、ドリフトの練習向き。</summary>
-        public static CarSpec CreateFRRoadster()
+        /// <summary>最初の 6 台の 1 台（FR・約 120 馬力・1020kg にそろえる。MakeStarter）。</summary>
+        public static CarSpec CreateFRRoadster() => MakeStarter(RawFRRoadster(), 1020f, 0.51f);
+
+        /// <summary>CreateFRRoadster の、最初の 6 台にそろえる前の形（いまは MakeStarter の材料。2026-12-08 までの性能）。</summary>
+        static CarSpec RawFRRoadster()
         {
             var spec = ScriptableObject.CreateInstance<CarSpec>();
             spec.name = "KogarashiS";
@@ -327,7 +335,11 @@ namespace Mocer.Vehicle
         /// FRの軽いクーペ「Kazahana 160」（枠 H1。80 年代）。1.6L 高回転・約130馬力・950kg。
         /// 軽くて素直。力は小さいが、滑り出しが分かりやすく、ドリフトの基本を覚えやすい。
         /// </summary>
-        public static CarSpec CreateFRLightCoupe()
+        /// <summary>最初の 6 台の 1 台（FR・約 120 馬力・1000kg にそろえる。MakeStarter）。</summary>
+        public static CarSpec CreateFRLightCoupe() => MakeStarter(RawFRLightCoupe(), 1000f, 0.53f);
+
+        /// <summary>CreateFRLightCoupe の、最初の 6 台にそろえる前の形（いまは MakeStarter の材料。2026-12-08 までの性能）。</summary>
+        static CarSpec RawFRLightCoupe()
         {
             var spec = ScriptableObject.CreateInstance<CarSpec>();
             spec.name = "Kazahana160";
@@ -364,7 +376,11 @@ namespace Mocer.Vehicle
         /// FRのクーペ「Murakumo 250」（枠 H2。90 年代）。2.5L 直列6気筒・ターボなし・約180馬力・1250kg。
         /// 重めで安定していて、滑り出しがゆっくり（急には回らない）。
         /// </summary>
-        public static CarSpec CreateFRSixCoupe()
+        /// <summary>最初の 6 台の 1 台（FR・約 120 馬力・1080kg にそろえる。MakeStarter）。</summary>
+        public static CarSpec CreateFRSixCoupe() => MakeStarter(RawFRSixCoupe(), 1080f, 0.54f);
+
+        /// <summary>CreateFRSixCoupe の、最初の 6 台にそろえる前の形（いまは MakeStarter の材料。2026-12-08 までの性能）。</summary>
+        static CarSpec RawFRSixCoupe()
         {
             var spec = ScriptableObject.CreateInstance<CarSpec>();
             spec.name = "Murakumo250";
@@ -401,7 +417,11 @@ namespace Mocer.Vehicle
         /// 4WDのクーペ「Nowaki AWD」（枠 H3。90 年代）。1.8L ターボ・約160馬力・1150kg。
         /// 雨と立ち上がりに強い。前に 4 割の力を配るので、ドリフトは続けにくい（Ikazuchi 4WD は 3.5 割）。
         /// </summary>
-        public static CarSpec CreateAWDCoupe()
+        /// <summary>最初の 6 台の 1 台（FR・約 120 馬力・1080kg にそろえる。MakeStarter）。</summary>
+        public static CarSpec CreateAWDCoupe() => MakeStarter(RawAWDCoupe(), 1080f, 0.54f);
+
+        /// <summary>CreateAWDCoupe の、最初の 6 台にそろえる前の形（いまは MakeStarter の材料。2026-12-08 までの性能）。</summary>
+        static CarSpec RawAWDCoupe()
         {
             var spec = ScriptableObject.CreateInstance<CarSpec>();
             spec.name = "NowakiAWD";
@@ -441,7 +461,11 @@ namespace Mocer.Vehicle
         /// MRの小さなクーペ「Kazakiri 16M」（枠 H4。80〜90 年代）。1.6L 高回転・約140馬力・950kg。
         /// よく曲がるが、限界を超えると急に回る（Hibari MR より力が小さく、軽くて短い）。
         /// </summary>
-        public static CarSpec CreateMRLightCoupe()
+        /// <summary>最初の 6 台の 1 台（FR・約 120 馬力・1000kg にそろえる。MakeStarter）。</summary>
+        public static CarSpec CreateMRLightCoupe() => MakeStarter(RawMRLightCoupe(), 1000f, 0.52f);
+
+        /// <summary>CreateMRLightCoupe の、最初の 6 台にそろえる前の形（いまは MakeStarter の材料。2026-12-08 までの性能）。</summary>
+        static CarSpec RawMRLightCoupe()
         {
             var spec = ScriptableObject.CreateInstance<CarSpec>();
             spec.name = "Kazakiri16M";
@@ -522,6 +546,54 @@ namespace Mocer.Vehicle
         /// <summary>
         /// (rpm, トルク) の組を順に並べて、点と点を直線でつないだカーブを作る。
         /// </summary>
+        /// <summary>最初の 6 台（区分「はじめ」）のいちばん大きい力 [馬力]。</summary>
+        public const float StarterHp = 120f;
+
+        /// <summary>
+        /// 最初の 6 台を、同じくらいの性能にそろえる（2026-12-08、ユーザーが決めた:
+        /// 「もういっそのこと全部FRにするのはどうかな？ そして、6台とも同じ値段、ほぼ同じ性能にして、最初の愛車感をしっかりと出す」、
+        /// 性能は「約120馬力・重さもそろえる」）。
+        ///  ・駆動はみな FR（エンジンは前）
+        ///  ・サスペンション・タイヤ・LSD・ブレーキは、Kazahana 160 の FR の設定（ドリフトしやすい）にそろえる
+        ///  ・その車の形（大きさ・ホイールベース・トレッド・タイヤの大きさ・3D モデル）と、エンジンの性格（回転の上がり方・ターボ）・
+        ///    ギア比・空気抵抗・切れ角は残す（乗り味の違い）
+        ///  ・いちばん大きい力を StarterHp にそろえる（トルクカーブの形はそのまま、高さだけ変える）
+        /// </summary>
+        static CarSpec MakeStarter(CarSpec own, float mass, float frontWeightRatio)
+        {
+            CarSpec chassis = RawFRLightCoupe();
+            own.drivetrain = new DrivetrainSpec { layout = DriveLayout.RearWheelDrive, engine = EnginePosition.Front };
+            own.body.mass = mass;
+            own.body.frontWeightRatio = frontWeightRatio;
+            own.body.inertia = InertiaFor(mass, own.body.size);
+            foreach (var (mine, theirs) in new[] { (own.front, chassis.front), (own.rear, chassis.rear) })
+            {
+                mine.springRate = theirs.springRate;
+                mine.damperBump = theirs.damperBump;
+                mine.damperRebound = theirs.damperRebound;
+                mine.antiRollBar = theirs.antiRollBar;
+                mine.camberDeg = theirs.camberDeg;
+                mine.tire = theirs.tire;
+            }
+            own.differential = chassis.differential;
+            own.brakes = chassis.brakes;
+            // いちばん大きい力をそろえる（馬力 = トルク × 回転 × 2π / 60 / 745.7）
+            float hp = ShiftPoint.MaxPower(own.engine) * 2f * Mathf.PI / 60f / 745.7f;
+            float scale = hp > 1f ? StarterHp / hp : 1f;
+            var keys = own.engine.torqueCurve.keys;
+            for (int i = 0; i < keys.Length; i++)
+            {
+                // 高さと一緒に傾き（接線）も同じ倍率にして、折れ線の形（LinearCurve）を保つ
+                keys[i].value *= scale;
+                keys[i].inTangent *= scale;
+                keys[i].outTangent *= scale;
+            }
+            own.engine.torqueCurve = new AnimationCurve(keys);
+            own.gearbox.clutchMaxTorque = Mathf.Min(own.gearbox.clutchMaxTorque, chassis.gearbox.clutchMaxTorque * 1.2f);
+            Object.DestroyImmediate(chassis);
+            return own;
+        }
+
         public static AnimationCurve LinearCurve(params float[] rpmAndTorque)
         {
             var keys = new Keyframe[rpmAndTorque.Length / 2];

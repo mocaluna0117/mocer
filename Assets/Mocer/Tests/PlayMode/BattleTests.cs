@@ -151,7 +151,9 @@ namespace Mocer.Tests
             Assert.IsTrue(b.Outcome.HasValue, "バトルが最後まで終わる");
             Assert.AreEqual(2, b.Heats.Count, "2本走る");
             foreach (HeatResult h in b.Heats) Assert.IsTrue(h.playerFinished && h.opponentFinished, "どちらもゴールできる");
-            Assert.That(b.Heats[0].gap, Is.InRange(-1f, 2.5f), "同じ強さなら、先行と後追いの差はスタートの間隔くらい");
+            // 2026-12-08 に峠を 12m に広げ、AI が走行ラインを走るようにしてからは、後追いは前の車の急ブレーキに備えて少し間を空けるので、
+            // 差は 3 秒ほどになった（前は 2.5 秒まで）
+            Assert.That(b.Heats[0].gap, Is.InRange(-1f, 3.5f), "同じ強さなら、先行と後追いの差はスタートの間隔くらい");
             Assert.Less(Mathf.Abs(b.Total), 1.5f, "同じ強さなら接戦になる");
             Assert.AreEqual(0, s.player.CarContactCount + s.rival.CarContactCount, "ぶつからない");
             Assert.AreEqual(0, s.player.WallHitCount + s.rival.WallHitCount, "ゴール後も含めて、壁にぶつからない");
@@ -210,6 +212,8 @@ namespace Mocer.Tests
                 s.rival.command = s.rivalAi.Drive(Dt);
                 DriverCommand cmd = s.playerAi.Drive(Dt);
                 float progress = s.battle.PlayerProgress.Progress;
+                if (stopDone && s.battle.HeatTime < 40f && Mathf.Repeat(s.battle.HeatTime, 0.2f) < Dt)
+                    contactLog.Append($"\n   様子: {s.battle.HeatTime:0.0}s 差{s.battle.GapMeters:+0.0;-0.0}m 先行{s.player.SpeedKmh:0}km/h 後追い{s.rival.SpeedKmh:0}km/h 目標{s.rivalAi.TargetSpeedKmh:0} ブレーキ{s.rival.command.brake:0.00} アクセル{s.rival.command.throttle:0.00} 舵{s.rival.command.steer:+0.00;-0.00} 滑り{s.rival.BodySlipAngleDeg:0}° {(s.rivalAi.Following ? "追従" : "")}");
                 // 人のように: 60km/h くらいでサイドブレーキを0.2秒（ドリフトのきっかけ補助と同じ）
                 if (!handbrakeDone && progress > 250f && s.player.SpeedKmh > 55f && s.player.SpeedKmh < 75f) { handbrakeLeft = 0.2f; handbrakeDone = true; }
                 if (handbrakeLeft > 0f) { handbrakeLeft -= Dt; cmd.handbrake = 1f; cmd.throttle = 0.4f; cmd.brake = 0f; }
@@ -226,9 +230,17 @@ namespace Mocer.Tests
                 s.rival.Step(Dt);
                 Physics.Simulate(Dt);
                 s.battle.Tick(Dt);
+                int now = s.player.CarContactCount + s.rival.CarContactCount;
+                if (now != lastContacts)
+                {
+                    lastContacts = now;
+                    var pp = s.battle.track.Path.Project(s.player.Body.position, s.battle.PlayerProgress.Distance, 30f);
+                    var rp = s.battle.track.Path.Project(s.rival.Body.position, s.battle.OpponentProgress.Distance, 30f);
+                    contactLog.Append($"\n   接触: {s.battle.HeatTime:0.0}s 差{s.battle.GapMeters:+0.0;-0.0}m 先行 横{pp.lateral:+0.0;-0.0} {s.player.SpeedKmh:0}km/h / 後追い 横{rp.lateral:+0.0;-0.0} {s.rival.SpeedKmh:0}km/h{(s.rivalAi.Passing ? " 抜き中" : "")}{(s.rivalAi.Following ? " 追従" : "")}");
+                }
             }
             int contacts = s.player.CarContactCount + s.rival.CarContactCount;
-            Debug.Log($"[SCENARIO] バトル 先行の急ブレーキ: サイドブレーキ{(handbrakeDone ? "済" : "未")} 急ブレーキ{(stopDone ? "済" : "未")}（止まるまでの最小の差{minGapAtStop:0.0}m） {Describe(s.battle)} 接触 {contacts}回");
+            Debug.Log($"[SCENARIO] バトル 先行の急ブレーキ: サイドブレーキ{(handbrakeDone ? "済" : "未")} 急ブレーキ{(stopDone ? "済" : "未")}（止まるまでの最小の差{minGapAtStop:0.0}m） {Describe(s.battle)} 接触 {contacts}回{contactLog}");
             yield return Unload();
 
             Assert.IsTrue(handbrakeDone && stopDone, "急ブレーキとサイドブレーキを試せた");

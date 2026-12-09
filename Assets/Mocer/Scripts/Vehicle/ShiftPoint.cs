@@ -173,7 +173,17 @@ namespace Mocer.Vehicle
                 if (LaunchForceRatio(spec, rpm) > hookUp) return new LaunchPlan { rpm = best };
                 best = rpm;
             }
-            return new LaunchPlan { rpm = 0f };
+            // 最後まで空転しない（力の小さい車）: いちばんトルクが出る回転の 500 手前。回転の上限まで上げてつなぐと、
+            // クラッチが長く滑って、かえって遅かった（2026-12-08 に約 120 馬力にそろえた最初の 6 台で 0.2〜0.3 秒。
+            // いちばん速かったのは、トルクの山の 500 手前あたり）。トルクの山が上限の近くの車（高回転型）は、ほぼ上限になる
+            float torquePeak = LowestRpm, most = 0f;
+            for (float rpm = LowestRpm; rpm <= e.redlineRpm; rpm += 100f)
+            {
+                float t = e.torqueCurve.Evaluate(rpm);
+                if (t > most) { most = t; torquePeak = rpm; }
+            }
+            float launch = torquePeak - 500f;
+            return new LaunchPlan { rpm = launch >= e.redlineRpm - 600f ? 0f : Mathf.Max(LowestRpm, launch) };
         }
     }
 }

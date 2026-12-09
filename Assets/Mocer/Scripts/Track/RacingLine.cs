@@ -134,6 +134,9 @@ namespace Mocer.Tracks
         /// <summary>中心線に沿った距離での、ラインの横のずれ [m]（点と点の間はなめらかにつなぐ）。</summary>
         public float LateralAt(float distance) => Sample(lateral, distance);
 
+        /// <summary>中心線に沿った距離での、ラインの曲がりの半径 [m]（まっすぐなら大きな値）。</summary>
+        public float RadiusAt(float distance) => Sample(radius, distance);
+
         /// <summary>中心線に沿った距離での、出してよい速さ [m/s]。</summary>
         public float TargetSpeedAt(float distance) => Sample(TargetSpeed, distance);
 

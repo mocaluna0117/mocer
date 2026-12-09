@@ -245,7 +245,7 @@ namespace Mocer.Tests
         /// </summary>
         static readonly (string id, float et)[] ExpectedEt =
         {
-            ("kaze200t", 14.12f), ("tsumuji16v", 15.06f), ("kogarashi", 14.68f), ("hibari", 14.02f), ("ikazuchi", 13.06f), ("oboro", 13.69f)
+            ("kaze200t", 14.12f), ("tsumuji16v", 16.51f), ("kogarashi", 15.99f), ("hibari", 14.02f), ("ikazuchi", 13.06f), ("oboro", 13.69f) // 2026-12-08: 最初の 6 台を FR・約 120 馬力にそろえたので、Tsumuji 16V（15.06 → 16.51）と Kogarashi S（14.68 → 15.99）を測り直した
         };
 
         [UnityTest]

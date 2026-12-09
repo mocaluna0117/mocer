@@ -244,6 +244,15 @@ namespace Mocer.Tests
             Assert.AreEqual(1000, p.money, "半値を払った");
             Assert.IsTrue(GarageLogic.IsInstalled(p, "engine1"), "買ったら付く");
             Assert.IsFalse(StoryTuneView.BuyUsed(p, "engine1"), "同じ部品は 2 回買えない");
+            // タイヤ（ハイグリップ）も半値で買えて、4 本とも新しくなる
+            p.money = 100000;
+            p.tires.Clear();
+            for (int i = 0; i < 4; i++) p.tires.Add(new TireState { wear = 0.6f });
+            Assert.IsTrue(StoryTuneView.BuyUsed(p, "highgrip"));
+            Assert.AreEqual("highgrip", p.tireCompound);
+            Assert.AreEqual(100000 - StoryTuneView.UsedPrice(PartCatalog.FindTire("highgrip").price), p.money);
+            Assert.AreEqual(0f, p.tires[0].wear, 1e-4f, "タイヤは新しくなる");
+            Assert.IsTrue(StoryTuneView.Owned(p, "highgrip"));
         }
 
         [Test]
@@ -288,7 +297,7 @@ namespace Mocer.Tests
             Assert.AreEqual(StepKind.Tune, StoryChapters.Chapter1[daimon1 + 2].kind, "大門 1 回目のあとに、車を仕上げる");
             foreach (string id in StoryChapters.TuneParts)
             {
-                Assert.IsNotNull(PartCatalog.Find(id), $"部品 {id} がある");
+                Assert.IsTrue(PartCatalog.Find(id) != null || PartCatalog.Tires.Exists(t => t.id == id), $"部品かタイヤ {id} がある");
                 Assert.IsNotNull(s.Get("部品_" + id), $"部品の鷲尾のひとこと「部品_{id}」がある");
             }
             // 線（走行ライン）の話は人物に言わせず、ガイドで出す（2026-12-08、ユーザーの指示）

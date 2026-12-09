@@ -75,7 +75,7 @@ namespace Mocer.Story
             VehicleController opponent = battle.opponent;
             if (opponent != null && !string.IsNullOrEmpty(spec.carId))
             {
-                CarSpec carSpec = CarCatalog.Create(spec.carId);
+                CarSpec carSpec = spec.BuildCar();
                 if (carSpec != null)
                 {
                     opponent.spec = carSpec;

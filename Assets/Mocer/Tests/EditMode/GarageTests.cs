@@ -218,7 +218,9 @@ namespace Mocer.Tests
         [Test]
         public void ターボでない車にタービンは付かず_FFのLSDは前輪のデフに効く()
         {
+            // 2026-12-08 から最初の 6 台はみな FR（いまは FF の車が無い）。FF の車を増やしたときのために、ハッチバックを FF にして確かめる
             CarSpec ff = CarSpecFactory.CreateFFHatch();
+            ff.drivetrain = new DrivetrainSpec { layout = DriveLayout.FrontWheelDrive, engine = EnginePosition.Front };
             var profile = new PlayerProfile { money = 999999 };
             Assert.AreEqual(PurchaseResult.NotCompatible, GarageLogic.Buy(profile, "turbo1", ff), "NAエンジンにタービンは付けられない");
             Assert.AreEqual(999999, profile.money, "お金は減らない");
@@ -240,7 +242,7 @@ namespace Mocer.Tests
             profile.tires.Add(new TireState { wear = 0.4f });
             profile.paint = 2;
             Assert.AreEqual(PurchaseResult.Ok, GarageLogic.BuyCar(profile, "kogarashi"));
-            Assert.AreEqual(200000 - 25000 - 90000, profile.money);
+            Assert.AreEqual(200000 - 25000 - CarCatalog.Find("kogarashi").price, profile.money);
             Assert.AreEqual("kogarashi", profile.currentCar, "買った車に乗っている");
             Assert.IsEmpty(profile.installedParts, "新しい車にはパーツが無い");
             Assert.AreEqual(CarSpecFactory.CreateFRRoadster().gearbox.finalDrive, profile.tuning.finalDrive, 1e-4f, "セッティングはその車の値から");

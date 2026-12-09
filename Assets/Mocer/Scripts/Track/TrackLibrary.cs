@@ -126,7 +126,9 @@ namespace Mocer.Tracks
                 kind = TrackKind.Touge,
                 closed = false,
                 controlPoints = points,
-                roadWidth = 9f,
+                // 2026-12-08 に 9m → 12m（ユーザー: 峠全体を広げる。「抜いて抜かされてみたいなことをさせるには、現状の峠だと狭すぎる」）。
+                // 2 台が横に並んで走れ、AI も追い抜きにいける（AIDriver は、車の中心を真ん中から 3.5m 以上ずらせる道でだけ抜きにいく）
+                roadWidth = 12f,
                 shoulderWidth = 0.6f,
                 wallOffset = 0.6f,
                 wallHeight = 0.8f,
