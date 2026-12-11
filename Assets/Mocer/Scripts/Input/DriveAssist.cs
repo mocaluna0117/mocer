@@ -270,12 +270,16 @@ namespace Mocer.Controls
             //    ユーザーはドリフト補助を切って遊んでいる（走りの記録）。同じキーの押し方でも、補助の入・切で分ける
             float danger = profile.driftStart ? 1f
                 : Mathf.Clamp01(Mathf.Max((drift - (EmergencyAngleDeg - 8f)) / 8f, (driftRate - EmergencyRateDegPerSec) / 40f));
-            float careless = LowGrip * danger;          // 前の強さで効かせる割合
-            // ふだんの、少しだけ強める割合。ドリフト補助を切っていて、曲がる向きのキーを押したまま（カウンターは補助が当てる。
-            // キーボードのふつうのドリフト）のときは強めない（強めると、アクセルを 4〜5 割削って 4km/h まで遅くなった）。
-            // 逆向きのキーで自分でカウンターを当てているときは強める（強めないと、キーで当てるカウンターでは回った）
-            bool holdingTurnKey = raw.steer * vehicle.RearAxleSlipAngleDeg < -0.1f; // 曲がる向き（滑っている側と逆の符号）のキー
-            float controlled = LowGrip * (1f - danger) * (profile.driftStart || !holdingTurnKey ? 1f : 0f);
+            // ドリフト補助が切のときは、回りそうなときの強め方も半分にする（2026-12-11、ユーザーが「雨の補助を弱める」を選んだ。
+            // 3 回目の試走で、雨のドリフトの 40° より深い所では、補助がアクセルを 9 割〜全部戻していた。前へ進むかわりに、回りやすくなる）
+            float careless = LowGrip * danger * (profile.driftStart ? 1f : 0.5f); // 前の強さで効かせる割合
+            // ふだんの、少しだけ強める割合。ドリフト補助を切っているときは、逆向きのキーで自分でカウンターを当てているときだけ強める
+            // （強めないと、キーで当てるカウンターでは回った）。曲がる向きのキーを押したまま（カウンターは補助が当てる。キーボードのふつうの
+            // ドリフト）は強めない（強めると、アクセルを 4〜5 割削って 4km/h まで遅くなった。2026-12-09）。
+            // ←→ を離しているときも強めない（2026-12-11。3 回目の試走で、雨の 30〜40° のドリフトの半分近くはキーを離していて、そのとき
+            // 補助がアクセルを平均 56% 削っていた（乾いた道は 13%）。ユーザー: 「あまりにもアクセルが効かなさすぎる」）
+            bool counteringByKey = raw.steer * vehicle.RearAxleSlipAngleDeg > 0.1f; // 逆向き（滑っている側）のキーで自分でカウンター
+            float controlled = LowGrip * (1f - danger) * (profile.driftStart || counteringByKey ? 1f : 0f);
             float start = profile.spinGuardStartDeg - 12f * careless - 6f * controlled;
             float rateScale = Mathf.Lerp(150f, 70f, careless) - 40f * controlled;
             float over = (drift - start) / Mathf.Max(profile.spinGuardRangeDeg, 1f) + Mathf.Max(0f, driftRate) / rateScale;

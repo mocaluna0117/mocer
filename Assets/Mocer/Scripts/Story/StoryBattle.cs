@@ -152,6 +152,16 @@ namespace Mocer.Story
             afterResult = 0f;
             Leaving = false;
             if (hud != null) hud.StoryResultHint = "";
+            ApplyHeatSkill();
+        }
+
+        /// <summary>抜きにいく目安を、いまの 1 本に合わせる（後追いで「見る」相手は、1 本目は大きく遅れたときだけ抜く）。</summary>
+        void ApplyHeatSkill()
+        {
+            if (battle == null || battle.Skill == null) return;
+            float normal = spec.Skill().passWhenSlowerThan;
+            // 0.5: プレイヤーが出したい速さの半分より遅い（スピン・止まった）ときだけ抜く
+            battle.Skill.passWhenSlowerThan = spec.watchWhenChasing && battle.PlayerLeads ? 0.5f : normal;
         }
 
         void Update()
@@ -163,6 +173,7 @@ namespace Mocer.Story
             if (battle.Heat != shownHeat)
             {
                 shownHeat = battle.Heat;
+                ApplyHeatSkill();
                 if (shownHeat == 1 && script.Get(spec.lines + "_2本目") != null) Say(spec.lines + "_2本目");
             }
 

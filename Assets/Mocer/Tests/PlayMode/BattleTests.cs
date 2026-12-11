@@ -153,7 +153,8 @@ namespace Mocer.Tests
             foreach (HeatResult h in b.Heats) Assert.IsTrue(h.playerFinished && h.opponentFinished, "どちらもゴールできる");
             // 2026-12-08 に峠を 12m に広げ、AI が走行ラインを走るようにしてからは、後追いは前の車の急ブレーキに備えて少し間を空けるので、
             // 差は 3 秒ほどになった（前は 2.5 秒まで）
-            Assert.That(b.Heats[0].gap, Is.InRange(-1f, 3.5f), "同じ強さなら、先行と後追いの差はスタートの間隔くらい");
+            // 2026-12-11 に霧坂のスタート直後をドリフトのコーナーにしたので、後追いが安全な間隔を取る所が増え、差が少し大きい（1 本目 +3.8 秒・2 本目 +3.8 秒で、合計はほぼ 0）
+            Assert.That(b.Heats[0].gap, Is.InRange(-1f, 4.5f), "同じ強さなら、先行と後追いの差はスタートの間隔くらい");
             Assert.Less(Mathf.Abs(b.Total), 1.5f, "同じ強さなら接戦になる");
             Assert.AreEqual(0, s.player.CarContactCount + s.rival.CarContactCount, "ぶつからない");
             Assert.AreEqual(0, s.player.WallHitCount + s.rival.WallHitCount, "ゴール後も含めて、壁にぶつからない");

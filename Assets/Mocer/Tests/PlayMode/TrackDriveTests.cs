@@ -776,15 +776,17 @@ namespace Mocer.Tests
             TrackPath path = session.track.Path;
             TrackDefinition def = session.track.definition;
 
-            // 1本目の長い区間（150m地点）で、右のガードレールへ浅い角度(8°)で向かって60km/hで走っている状態にする
-            TrackFrame f = path.Evaluate(150f);
+            // 2本目の長い区間（600m地点）で、右のガードレールへ浅い角度(8°)で向かって60km/hで走っている状態にする
+            // （2026-12-11 に 1本目をドリフトのコーナーに変えたので、150m 地点から移した）
+            const float at = 600f;
+            TrackFrame f = path.Evaluate(at);
             Quaternion heading = Quaternion.AngleAxis(8f, Vector3.up) * f.Rotation;
             car.Teleport(f.position + Vector3.up * 0.05f, heading);
             car.Body.linearVelocity = heading * Vector3.forward * (60f / 3.6f);
             foreach (WheelState w in car.Wheels) w.omega = 60f / 3.6f / w.radius;
             car.Powertrain.SetGearImmediate(3);
             Physics.SyncTransforms();
-            session.Progress.Reset(150f);
+            session.Progress.Reset(at);
 
             var assist = new DriveAssist();
             ControlProfile keys = ControlProfile.Keyboard();

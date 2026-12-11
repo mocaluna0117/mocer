@@ -54,8 +54,9 @@ namespace Mocer.AI
             new AISkill { tier = "A", name = "A（チームの主力）", grip = 0.89f, brakeG = 0.88f, passWhenSlowerThan = 0.91f },
             // S と SS は、立ち上がりでアクセル全開・ブレーキをぎりぎりまで遅らせる（上手な人の走り方）。TCS を切ると、霧坂の 2.6km あたりで立ち上がりに回った
             new AISkill { tier = "S", name = "S（名の知れた走り屋）", grip = 0.91f, brakeG = 0.95f, passWhenSlowerThan = 0.94f, fullThrottle = true, brakePlan = 0.9f },
-            // SS は限界の 93%（95% では、霧坂の 1.8km と 2.6km の速い S 字でラインから外れて回ることがあった。2026-12-10）
-            new AISkill { tier = "SS", name = "SS（トップクラス）", grip = 0.93f, brakeG = 1.0f, passWhenSlowerThan = 0.97f, fullThrottle = true, brakePlan = 0.95f },
+            // SS は限界の 92%。S との差は小さい（AI はもうタイヤの限界の近くで走っていて、これより攻めると 1 か所の滑りで 5 秒失う。
+            // 93% / ブレーキ 1.0 / 見込み 0.95 では、力の小さい車で S より遅くなった。2026-12-11）
+            new AISkill { tier = "SS", name = "SS（トップクラス）", grip = 0.92f, brakeG = 0.97f, passWhenSlowerThan = 0.97f, fullThrottle = true, brakePlan = 0.92f },
         };
 
         /// <summary>その段階の腕前（知らない段階なら C）。</summary>

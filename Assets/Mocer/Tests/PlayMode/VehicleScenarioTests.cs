@@ -1522,13 +1522,24 @@ namespace Mocer.Tests
             ControlProfile NoAssist() { ControlProfile k = ControlProfile.Keyboard(); k.driftStart = false; return k; }
             DriftResult dry = Drive(NoAssist(), 60f, 2, 12f, CounterDrift);
             TearDown(); SetUp(); WetRoad(0f);
-            DriftResult wet = Drive(NoAssist(), 60f, 2, 12f, CounterDrift);
-            Report($"雨 カウンターでアクセル全開のドリフト: 乾燥 {Summary(dry)} 削った割合{dry.meanThrottleCut:0.00} / 濡れ {Summary(wet)} 削った割合{wet.meanThrottleCut:0.00}" + wet.log);
-            Assert.IsFalse(wet.spun, "雨でもスピンしない");
-            Assert.Greater(wet.longest, 3f, "雨でもドリフトが続く");
-            // 直す前は 0.57 削り、速さが 20km/h まで落ちた。直したあとは 34° の深い角度で 0.39・43km/h を保つ（2026-12-08）
-            Assert.Less(wet.meanThrottleCut, 0.45f, "雨でも、カウンターを当てたドリフト中に補助がアクセルを削りすぎない");
-            Assert.Greater(wet.meanSpeed, 35f, "雨でも、アクセル全開のドリフトで速さを保てる（直す前は 20km/h まで落ちた）");
+            // 2026-12-11: ユーザーが「雨の補助を弱める」を選んだ（「前へは進むが、スピンしやすくなる（自分で立て直す）」を承知のうえ）。
+            // 補助が切なら、雨でもアクセルを削りすぎない。3 回目の試走では、ドリフトの途中で ←→ を離している時間が長く、そのとき
+            // 補助がアクセルを平均 56% 削っていた。ここでは、曲がる向きのキーでドリフトを始め、1.5 秒後に ←→ を離す（アクセルは全開のまま）
+            DriftResult wet = Drive(NoAssist(), 60f, 2, 12f, (t, seen) => { RawInput r = HeldDriftRight(t); if (t > 1.5f) r.steer = 0f; return r; });
+            Report($"雨 キーを離してアクセル全開のドリフト: 濡れ {Summary(wet)} 削った割合{wet.meanThrottleCut:0.00}" + wet.log);
+            Assert.Less(wet.meanThrottleCut, 0.35f, "雨でも、補助が切ならアクセルを削りすぎない");
+
+            // 前と同じ、雑なキーの押し方（20°〜35° はキーを離し、深くなってから逆のキー）。補助を弱めたので回ることもある（記録だけ）
+            TearDown(); SetUp(); WetRoad(0f);
+            DriftResult rough = Drive(NoAssist(), 60f, 2, 12f, CounterDrift);
+            Report($"雨 カウンターでアクセル全開のドリフト: 乾燥 {Summary(dry)} 削った割合{dry.meanThrottleCut:0.00} / 濡れ {Summary(rough)} 削った割合{rough.meanThrottleCut:0.00}");
+
+            // ドリフト補助が入（はじめての人向け）なら、同じ雑な操作（深い角度でもアクセル全開）でも回らない
+            TearDown(); SetUp(); WetRoad(0f);
+            ControlProfile assisted = ControlProfile.Keyboard(); assisted.driftStart = true;
+            DriftResult helped = Drive(assisted, 60f, 2, 12f, CounterDrift);
+            Report($"雨 ドリフト補助が入でカウンター: {Summary(helped)} 削った割合{helped.meanThrottleCut:0.00}");
+            Assert.IsFalse(helped.spun, "ドリフト補助が入なら、雨でもスピンしない");
 
             // キーボードのふつうの遊び方: 曲がる向きのキーとアクセルを押したまま、カウンターは補助が当てる（2026-12-09。
             // 前の直しでは、これを「雑な操作」とみなしてアクセルを 8〜9 割削っていた）

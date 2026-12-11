@@ -26,14 +26,25 @@ namespace Mocer.Story
         public float playerWear;    // 0 なら、はじめに鷲尾が新品のタイヤに替える。0 より大きければ、自分の車のタイヤをこの減り方にする（減ったタイヤで負ける場面）
         public string lines;        // 台詞のファイルの場面の名前の頭（<頭>_はじめ・<頭>_勝ち・<頭>_負け）
         public int prizeLevel;      // 賞金の段階（BattleRules.Prize の相手の強さ）
+        // 後追い（1 本目）では抜かずに、真後ろに付いて「見る」（御堂: 「後ろから見せてもらう」）。
+        // プレイヤーがスピンして止まったときなど、大きく遅れたときだけ抜く。
+        // ユーザーの試走（2026-12-11）: 「後追いのときに抜く感じの文章じゃないのに、平気で抜いてくることに違和感」
+        public bool watchWhenChasing;
+        // 相手の車の力の倍率（トルク全体に掛ける。部品のあとに掛ける）。1 ならそのまま。
+        // 御堂の Yogiri は章ごとに仕上がっていく（1 章はまだ仕上げ前で、力はプレイヤーの車に近い。腕で勝つ相手。2026-12-11 ユーザーが決めた）。
+        // 大門の Murakumo は大きいエンジンに載せ替えた（力で押してくる相手。直線で迫ってくる。2026-12-11 ユーザーが決めた）
+        public float powerScale = 1f;
 
         /// <summary>相手の車の性能データ（部品とタイヤを付けたもの）。</summary>
         public Mocer.Vehicle.CarSpec BuildCar()
         {
             Mocer.Vehicle.CarSpec baseSpec = Mocer.Vehicle.CarCatalog.Create(carId);
-            if ((parts == null || parts.Length == 0) && string.IsNullOrEmpty(tire)) return baseSpec;
+            if ((parts == null || parts.Length == 0) && string.IsNullOrEmpty(tire) && powerScale == 1f) return baseSpec;
             var list = new System.Collections.Generic.List<Mocer.Garage.PartDefinition>();
             if (parts != null) foreach (string id in parts) { var part = Mocer.Garage.PartCatalog.Find(id); if (part != null) list.Add(part); }
+            // 話のための力の倍率（お店では買えない。エンジンの部品として、トルクに掛ける）
+            if (powerScale != 1f)
+                list.Add(new Mocer.Garage.PartDefinition { id = "story_power", category = Mocer.Garage.PartCategory.Engine, name = "（話のための力）", torqueScale = powerScale });
             Mocer.Vehicle.CarSpec built = Mocer.Garage.CarBuild.Build(baseSpec, list, Mocer.Garage.PartCatalog.FindTire(tire),
                                                                       Mocer.Garage.TuningSetup.FromSpec(baseSpec));
             UnityEngine.Object.DestroyImmediate(baseSpec);
@@ -121,7 +132,7 @@ namespace Mocer.Story
         };
 
         // ---- 1 章の相手（速さは、相手の車と腕で決める。透の車は約 120 馬力の FR） ----
-        // 腕前は段階（Tier。AISkill.Tiers）で決める: 戸川 D・仁科 E（雨）・大門 A・御堂 SS（2026-12-10、ユーザー: 「御堂はトップクラス」）
+        // 腕前は段階（Tier。AISkill.Tiers）で決める: 戸川 D・仁科 E（雨）・大門 C（力は大きい）・御堂 SS（1 章の車は仕上げ前）（2026-12-10、ユーザー: 「御堂はトップクラス」）
         // 2026-12-08 に作り直した（ユーザーの試走: 御堂に普通に勝てた・相手が弱い）。AI を走行ラインで走らせ、峠を 12m に広げ、
         // 最初の車を約 120 馬力にそろえたあとで、霧坂を AI 1 台で走った秒数（StoryChapterOneTests）:
         //   最初の車  走り屋 約 153 秒・少し慣れた人（0.82 / 0.7）約 159 秒（雨 約 187 秒）
@@ -129,9 +140,19 @@ namespace Mocer.Story
 
         // 部品の一覧は、使う相手より前に書く（static の値は上から順に作られるので、後に書くと空のまま使われる）
         /// <summary>御堂の車に付いている部品（1 章）。</summary>
-        public static readonly string[] MidoParts = { "engine3", "turbo2", "weight2", "susp2" };
+        // 1 章の御堂の Yogiri は、まだ仕上げ前（軽量化と足だけ。力は MidoPower で約 190 馬力に抑える）。
+        // 2026-12-10 までは エンジン 3・ターボ 2 で約 480 馬力だったが、ユーザーの試走で「車の性能（スタート時の加速や直線）で抜かれる」
+        // 「腕で負ける感じにしたい」→ 章ごとに強くする（2026-12-11 ユーザーが決めた）
+        public static readonly string[] MidoParts = { "weight2", "susp2" };
+        /// <summary>1 章の御堂の Yogiri の力の倍率（約 320 馬力 × 0.6 ≒ 190 馬力。プレイヤーの最初の車の約 130 馬力より少し上）。</summary>
+        public const float MidoPower = 0.6f;
         /// <summary>大門の車に付いている部品。</summary>
         public static readonly string[] DaimonParts = { "engine3", "weight2", "susp2" };
+        /// <summary>
+        /// 大門の Murakumo は、3 リッターの 6 気筒に載せ替えてある（約 180 馬力 × エンジン 3 の 1.2 × 1.4 ≒ 300 馬力）。
+        /// 直線で迫ってくる「力の相手」。そのぶん腕は C（2026-12-11、ユーザーが「力を上げ、腕を下げる」を選んだ。前は A で、直線が速く感じなかった）
+        /// </summary>
+        public const float DaimonPower = 1.4f;
 
         /// <summary>
         /// 1 回目の御堂。Yogiri 280R をさらに仕上げた車（エンジン・タービン・軽量化・車高調・セミスリック）と、AI でいちばん上の腕。
@@ -141,7 +162,7 @@ namespace Mocer.Story
         public static readonly StoryBattleSpec Mido1 = new StoryBattleSpec
         {
             opponent = "御堂", carId = MidoCar.CarId, parts = MidoParts, tire = "semislick",
-            tier = "SS", lines = "御堂1", prizeLevel = 2
+            tier = "SS", powerScale = MidoPower, watchWhenChasing = true, lines = "御堂1", prizeLevel = 2
         };
         /// <summary>戸川 健太。最初の相手。透と同じくらいの車（Kazakiri 16M、そのまま）で、腕は中級より下（勝てる相手）。</summary>
         public static readonly StoryBattleSpec Togawa = new StoryBattleSpec
@@ -155,13 +176,13 @@ namespace Mocer.Story
         public static readonly StoryBattleSpec Daimon1 = new StoryBattleSpec
         {
             opponent = "大門", carId = "murakumo", parts = DaimonParts, tire = "semislick",
-            tier = "A", lines = "大門1", prizeLevel = 1
+            tier = "C", powerScale = DaimonPower, lines = "大門1", prizeLevel = 1
         };
         /// <summary>大門 鉄平 2 回目（1 回目と同じ速さ。勝たないと進めない）。</summary>
         public static readonly StoryBattleSpec Daimon2 = new StoryBattleSpec
         {
             opponent = "大門", carId = "murakumo", parts = DaimonParts, tire = "semislick",
-            tier = "A", mustWin = true, lines = "大門2", prizeLevel = 1
+            tier = "C", powerScale = DaimonPower, mustWin = true, lines = "大門2", prizeLevel = 1
         };
         /// <summary>仁科 隼。雨の峠。4 輪駆動の Ikazuchi 4WD は雨でも前へ出る。腕は E（はじめたばかり。雨では、最初の車の少し慣れた人より少し遅い）。</summary>
         public static readonly StoryBattleSpec Nishina = new StoryBattleSpec
@@ -173,7 +194,7 @@ namespace Mocer.Story
         public static readonly StoryBattleSpec Mido2 = new StoryBattleSpec
         {
             opponent = "御堂", carId = MidoCar.CarId, parts = MidoParts, tire = "semislick",
-            tier = "SS", playerWear = 0.85f, lines = "御堂2", prizeLevel = 2
+            tier = "SS", powerScale = MidoPower, watchWhenChasing = true, playerWear = 0.85f, lines = "御堂2", prizeLevel = 2
         };
 
         /// <summary>

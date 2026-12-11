@@ -11,8 +11,9 @@ namespace Mocer.Tracks
         /// <summary>
         /// 峠「霧坂」の識別名（記録の名前に使う）。
         /// 2026-12-02 にコースを約1.8km → 約3.5km（スタートからゴールまで）に延ばしたので、記録が混ざらないように名前を変えた。
+        /// 2026-12-11 に、ゆるい高速コーナーをドリフトして抜けるコーナーに変えたので、もう一度変えた（v2 → v3）。
         /// </summary>
-        public const string TougeId = "touge_kirizaka_v2";
+        public const string TougeId = "touge_kirizaka_v3";
 
         /// <summary>延ばす前の峠の識別名（作り直していない古いシーンが使う）。</summary>
         public const string OldTougeId = "touge_kirizaka";
@@ -29,11 +30,19 @@ namespace Mocer.Tracks
         public static TrackDefinition CreateTouge()
         {
             // ---- 前半: 平面上の通る点 (x, z)。斜面は +x 方向に下っていて、道はその斜面をジグザグに下りる ----
-            Vector2[] plan =
+            // 1本目（北へ）: ドリフトして抜ける「く」の字のコーナーを 2 つ（西へふくらむ。西側は空いている）。
+            // 2026-12-11 までは、ゆるい S 字だった。ユーザーの試走: 「ドリフトしなくても走れてしまうようなゆるい高速コーナーで AI の走りに
+            // 追いついてしまうので、ドリフトせざるをえないコーナーを増やす」（車の力より腕で差がつくように）
+            var leg1 = new List<Vector2> { new Vector2(0, 0) };
+            var pen = new PlanPen(leg1, Vector2.zero, 0f);
+            pen.Line(60);                                          // スタートの直線
+            pen.Arc(35, -45); pen.Line(8); pen.Arc(35, 90); pen.Line(8); pen.Arc(35, -45); // 「く」の字 1（小さい）
+            pen.Line(30);
+            pen.Arc(40, -60); pen.Line(10); pen.Arc(40, 120); pen.Line(10); pen.Arc(40, -60); // 「く」の字 2（大きい。真ん中は 120° の右）
+            pen.LineTo(new Vector2(2, 365));                       // ヘアピン1 の手前へ
+            var planList = new List<Vector2>(leg1);
+            planList.AddRange(new[]
             {
-                // 1本目の直線区間（北へ）: ゆるいS字
-                new Vector2(0, 0), new Vector2(2, 40), new Vector2(10, 100), new Vector2(-6, 170),
-                new Vector2(8, 240), new Vector2(-4, 310), new Vector2(2, 365),
                 // ヘアピン1（右）: 半径28mの円弧に沿って点を置く（頂点だけ急にきつくならないように）
                 new Vector2(2, 388), new Vector2(10.2f, 407.8f), new Vector2(30, 416), new Vector2(49.8f, 407.8f), new Vector2(58, 388),
                 // 2本目（南へ）: 速いS字
@@ -46,7 +55,8 @@ namespace Mocer.Tracks
                 new Vector2(120, 372), new Vector2(128.2f, 391.8f), new Vector2(148, 400), new Vector2(167.8f, 391.8f), new Vector2(176, 372),
                 // 4本目（南へ）。ここから後半へ続く
                 new Vector2(177, 330), new Vector2(170, 260), new Vector2(182, 200), new Vector2(174, 148)
-            };
+            });
+            Vector2[] plan = planList.ToArray();
 
             // 前半の高さ: スタート直後は平ら、そのあとは約7.5%の下り。ヘアピンの前後はゆるくする
             // （スタートの高さは、いちばん低いゴールの手前でも0mより上になるように決めた）
@@ -69,11 +79,11 @@ namespace Mocer.Tracks
             // 緩和区間: 直線からいきなり円になると急にハンドルを切ることになるので、曲がり具合を少しずつ強める区間を入れる。
             Vector2 last = plan[plan.Length - 1], before = plan[plan.Length - 2];
             var t = new RoadTurtle(last, Mathf.Atan2(last.x - before.x, last.y - before.y), y, -0.075f);
-            // A: 速い下りの左右（高速コーナー）
+            // A: 下りの左右。ドリフトして抜けるコーナー（2026-12-11 までは半径 150m・170m の高速コーナーだった。1本目と同じ理由で変えた）
             t.Straight(25, -0.07f);
-            t.Curve(150, -42, -0.07f, 25);
-            t.Straight(20, -0.065f);
-            t.Curve(170, 37, -0.06f, 25);
+            t.Curve(55, -60, -0.05f, 12);
+            t.Straight(30, -0.06f);
+            t.Curve(50, 55, -0.05f, 12);
             // B: 直線で速度が乗ったところで急ブレーキ → 直角の左
             t.Straight(100, -0.05f);
             t.Curve(30, -92, -0.03f, 12);
@@ -336,7 +346,65 @@ namespace Mocer.Tracks
         {
             if (i <= 0 || i >= plan.Length - 1) return false;
             Vector2 a = plan[i] - plan[i - 1], b = plan[i + 1] - plan[i];
-            return Vector2.Angle(a, b) > 35f;
+            float angle = Vector2.Angle(a, b);
+            if (angle > 35f) return true; // ヘアピン（点の間が広い）
+            // 点を細かく置いたコーナー: 曲がる角度と点の間の長さから半径を見積もり、半径 50m より小さければきついコーナー
+            float length = (a.magnitude + b.magnitude) * 0.5f;
+            return angle > 1f && length / (angle * Mathf.Deg2Rad) < 50f;
+        }
+
+        /// <summary>
+        /// 平面の通る点を、直線と円弧で描く「ペン」（前半の plan 用。高さは plan の決まりで付ける）。
+        /// 向きは 0 = +z（北）、+90° = +x（東）。Arc の角度は +右 / -左。点は 8m ごとに置く。
+        /// </summary>
+        class PlanPen
+        {
+            readonly List<Vector2> points;
+            Vector2 position;
+            float heading; // [度]
+            const float Step = 8f;
+
+            public PlanPen(List<Vector2> points, Vector2 start, float headingDeg)
+            {
+                this.points = points; position = start; heading = headingDeg;
+            }
+
+            Vector2 Forward => new Vector2(Mathf.Sin(heading * Mathf.Deg2Rad), Mathf.Cos(heading * Mathf.Deg2Rad));
+
+            public void Line(float length)
+            {
+                int n = Mathf.Max(1, Mathf.CeilToInt(length / Step));
+                Vector2 dir = Forward;
+                for (int i = 1; i <= n; i++) points.Add(position + dir * (length * i / n));
+                position += dir * length;
+            }
+
+            public void Arc(float radius, float angleDeg)
+            {
+                float arcLength = radius * Mathf.Abs(angleDeg) * Mathf.Deg2Rad;
+                int n = Mathf.Max(2, Mathf.CeilToInt(arcLength / Step));
+                float side = Mathf.Sign(angleDeg); // 右 +1 / 左 -1
+                Vector2 right = new Vector2(Forward.y, -Forward.x);
+                Vector2 center = position + right * (radius * side);
+                float start = heading;
+                for (int i = 1; i <= n; i++)
+                {
+                    float h = (start + angleDeg * i / n) * Mathf.Deg2Rad;
+                    // 中心から見た車の位置: 向き h に対して、右回りなら左（-right）、左回りなら右（+right）の方向
+                    Vector2 r = new Vector2(Mathf.Cos(h), -Mathf.Sin(h)); // 向き h の右
+                    points.Add(center - r * (radius * side));
+                }
+                heading = start + angleDeg;
+                position = points[points.Count - 1];
+            }
+
+            /// <summary>いまの位置から target までまっすぐ（向きはそちらへ変わる。少しずれを直すため）。</summary>
+            public void LineTo(Vector2 target)
+            {
+                Vector2 d = target - position;
+                heading = Mathf.Atan2(d.x, d.y) * Mathf.Rad2Deg;
+                Line(d.magnitude);
+            }
         }
     }
 }

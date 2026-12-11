@@ -323,6 +323,20 @@ namespace Mocer.Tests
             Assert.AreEqual("SS", StoryChapters.Mido1.tier, "御堂はトップクラス（ユーザー）");
             Assert.AreEqual("SS", StoryChapters.Mido2.tier);
             Assert.AreEqual(StoryChapters.Daimon1.carId, StoryChapters.Daimon2.carId);
+            // 御堂は腕で勝つ相手: 1 章の Yogiri は仕上げ前で、力は最初の車より少し上くらい（2026-12-11、ユーザー: 「腕で負ける感じにしたい」）。
+            // 後追いの 1 本目は抜かずに後ろから見る（台詞「後ろから見せてもらう」）
+            Assert.IsTrue(StoryChapters.Mido1.watchWhenChasing && StoryChapters.Mido2.watchWhenChasing, "御堂は、後追いでは抜かずに見る");
+            Assert.IsFalse(StoryChapters.Daimon1.watchWhenChasing, "ほかの相手は、隙があれば抜く");
+            Mocer.Vehicle.CarSpec mido = StoryChapters.Mido1.BuildCar();
+            Mocer.Vehicle.CarSpec starter = CarCatalog.Create(StoryLogic.StarterCars()[0].id);
+            float ratio = Mocer.Garage.CarStats.PowerToWeight(starter) / Mocer.Garage.CarStats.PowerToWeight(mido);
+            Assert.That(ratio, Is.InRange(1.0f, 1.35f), "1 章の御堂の車は、最初の車より少し力がある（重さあたり）くらい");
+            // 大門は力の相手: 大きいエンジンに載せ替え、元の Murakumo 250 より大きく力がある
+            Mocer.Vehicle.CarSpec daimon = StoryChapters.Daimon1.BuildCar();
+            Mocer.Vehicle.CarSpec murakumo = CarCatalog.Create(StoryChapters.Daimon1.carId);
+            Assert.Greater(Mocer.Garage.CarStats.PeakPower(daimon, out _), Mocer.Garage.CarStats.PeakPower(murakumo, out _) * 1.5f, "大門の車は、元の車より大きく力がある");
+            Assert.Greater(Mocer.Garage.CarStats.PowerToWeight(mido), Mocer.Garage.CarStats.PowerToWeight(daimon), "大門の車は、1 章の御堂の車より力がある（重さあたり）");
+            foreach (Object o in new Object[] { mido, starter, daimon, murakumo }) Object.DestroyImmediate(o);
             // 話の上で負ける勝負のあとの会話は、勝ったときの場面に分かれる
             int daimon1 = System.Array.FindIndex(StoryChapters.Chapter1, x => x.battle == StoryChapters.Daimon1);
             Assert.IsNotNull(StoryChapters.Chapter1[daimon1 + 1].sectionIfWon, "大門 1 回目のあとは、勝ったときの会話がある");
