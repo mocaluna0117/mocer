@@ -221,6 +221,38 @@ namespace Mocer.Tests
             Assert.AreEqual(2, GameProfile.Current.story.step, "進みは、その出来事の最初のまま");
         }
 
+        [UnityTest]
+        public IEnumerator 会話の途中で_Escを2回押すとタイトルへ戻り_次はその会話の最初から()
+        {
+            StoryLogic.StartNewStory();
+            GameProfile.Current.story.step = 0; // 序章の最初の会話
+            GameProfile.Save();
+            yield return SceneManager.LoadSceneAsync("Title", LoadSceneMode.Single);
+            yield return null;
+            StoryDirector director = StoryDirector.Begin();
+            yield return WaitUntil(() => director.Conversation != null, 10f, "会話の画面が出る");
+
+            // 1 回目: 「もう一度 Esc で…」を出すだけ。会話は続く
+            director.PressQuit();
+            Assert.IsTrue(director.QuitPromptVisible, "1 回目は確かめの文字を出す");
+            yield return null;
+            Assert.IsNotNull(StoryDirector.Current, "1 回目では戻らない");
+            Assert.IsNotNull(director.Conversation, "会話は続いている");
+
+            // しばらく押さなければ、文字は消える（うっかり押しても戻らない）
+            yield return new WaitForSecondsRealtime(StoryDirector.QuitConfirmSeconds + 0.3f);
+            Assert.IsFalse(director.QuitPromptVisible, "時間がたつと確かめの文字は消える");
+
+            // 続けて 2 回押すとタイトルへ
+            director.PressQuit();
+            director.PressQuit();
+            yield return WaitUntil(() => StoryDirector.Current == null, 5f, "ストーリーが止まる");
+            yield return null;
+            Assert.AreEqual("Title", SceneManager.GetActiveScene().name, "タイトルへ戻る");
+            GameProfile.Reload();
+            Assert.AreEqual(0, GameProfile.Current.story.step, "進みは、その会話の最初のまま");
+        }
+
         static bool FindButtonActive(string label)
         {
             foreach (UnityEngine.UI.Button b in Object.FindObjectsByType<UnityEngine.UI.Button>(FindObjectsSortMode.None))

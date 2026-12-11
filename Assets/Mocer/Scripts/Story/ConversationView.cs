@@ -7,6 +7,7 @@ namespace Mocer.Story
     /// <summary>
     /// 会話の画面（docs/ui.md の 4 節: 画面の下に会話の箱、左右に人物の絵）。台詞のファイルの場面を 1 つ、順に見せる。
     /// 進め方: Enter・スペース・クリック・ゲームパッドの A。文字が出ている途中なら、残りを一度に出す。Tab を押している間は早送り。
+    /// Esc を 2 回押すとタイトルへ戻る（StoryDirector が見る）。
     /// 人物の絵: 会話の絵（ユーザーが VRoid Studio で作った人を撮ったもの。StoryStyle.Portrait）があればそれを、
     /// 無ければ仮の絵（シルエット）を出す。話している人を明るく、ほかの人を暗くする。
     /// </summary>
@@ -106,7 +107,7 @@ namespace Mocer.Story
             nextMark.text = "▼";
             nextMark.color = StoryStyle.Accent;
             Text hint = MenuKit.Label(root, 90, 694, 1100, 20, 12, FontStyle.Normal, TextAnchor.MiddleRight);
-            hint.text = "Enter / スペース / クリックで進む    Tab を押している間は早送り";
+            hint.text = "Enter / スペース / クリックで進む    Tab を押している間は早送り    Esc 2 回でタイトルへ";
             hint.color = StoryStyle.SubColor;
 
             // 章の名前（はじめに 2.5 秒、画面の真ん中に）

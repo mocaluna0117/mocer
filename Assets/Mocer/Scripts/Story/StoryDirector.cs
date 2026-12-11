@@ -44,6 +44,15 @@ namespace Mocer.Story
 
         bool driveDone;
         bool loadingTitle;
+
+        // ---- 会話の途中で Esc → タイトルへ（2026-12-11、ユーザーの依頼「試走のたびに会話を Tab で飛ばすのがめんどう」） ----
+        /// <summary>1 回目の Esc のあと、2 回目を待つ秒数。この間にもう一度押すとタイトルへ戻る。</summary>
+        public const float QuitConfirmSeconds = 3f;
+        float quitPromptLeft;          // 「もう一度 Esc でタイトルへ」を出しておく残りの秒数（0 なら出していない）
+        GameObject quitPrompt;         // その文字の欄（はじめて Esc を押したときに作る）
+
+        /// <summary>「もう一度 Esc でタイトルへ」を出しているか（テスト用）。</summary>
+        public bool QuitPromptVisible => quitPromptLeft > 0f;
         bool aborted;
         Scene stage;
         int stageCount;
@@ -70,6 +79,74 @@ namespace Mocer.Story
         void Start()
         {
             StartCoroutine(Run());
+        }
+
+        /// <summary>
+        /// 会話・車選び・部品選び（走らない画面）で Esc（ゲームパッドは Start）を見る。
+        /// 走る場面では一時停止メニュー（PauseMenu）が Esc を使うので、ここでは見ない。
+        /// </summary>
+        void Update()
+        {
+            if (aborted || loadingTitle) return;
+            bool onStage = Conversation != null || Choice != null || Tune != null;
+            if (!onStage)
+            {
+                HideQuitPrompt();
+                return;
+            }
+            if (quitPromptLeft > 0f)
+            {
+                quitPromptLeft -= Time.unscaledDeltaTime;
+                if (quitPromptLeft <= 0f) HideQuitPrompt();
+            }
+            var keys = UnityEngine.InputSystem.Keyboard.current;
+            var pad = UnityEngine.InputSystem.Gamepad.current;
+            bool esc = (keys != null && keys.escapeKey.wasPressedThisFrame) || (pad != null && pad.startButton.wasPressedThisFrame);
+            if (esc) PressQuit();
+        }
+
+        /// <summary>
+        /// Esc を押したのと同じ（テストからも呼ぶ）。1 回目は「もう一度 Esc でタイトルへ」を出し、
+        /// それが出ている間にもう一度押すとタイトルへ戻る。進みは出来事の最初でセーブしてあるので、
+        /// 「続きから」で、いまの出来事（この会話など）の最初から始まる。
+        /// </summary>
+        public void PressQuit()
+        {
+            if (aborted || loadingTitle) return;
+            if (quitPromptLeft > 0f)
+            {
+                HideQuitPrompt();
+                GameProfile.Save(); // 部品選びの途中で買ったものも残す（進みはいまの出来事のまま）
+                ToTitle();
+                return;
+            }
+            ShowQuitPrompt();
+        }
+
+        void ShowQuitPrompt()
+        {
+            if (quitPrompt == null)
+            {
+                // 会話の画面（並び順 200）より手前に、画面の上の真ん中に小さな欄を出す
+                RectTransform root = MenuKit.CreateCanvas(transform, "QuitPromptCanvas", 250, out _);
+                quitPrompt = root.gameObject;
+                RectTransform panel = MenuKit.Place(new GameObject("QuitPrompt", typeof(RectTransform)), root, 390, 12, 500, 44);
+                var back = panel.gameObject.AddComponent<UnityEngine.UI.Image>();
+                back.color = new Color(0.02f, 0.02f, 0.03f, 0.88f);
+                back.raycastTarget = false; // クリックで会話を進めるのを邪魔しない
+                UnityEngine.UI.Text text = MenuKit.Label(panel, 0, 0, 500, 44, 18, FontStyle.Bold, TextAnchor.MiddleCenter);
+                text.text = "もう一度 Esc でタイトルへ（続きから、この場面の最初に戻れます）";
+                text.color = StoryStyle.TextColor;
+                text.raycastTarget = false;
+            }
+            quitPrompt.SetActive(true);
+            quitPromptLeft = QuitConfirmSeconds;
+        }
+
+        void HideQuitPrompt()
+        {
+            quitPromptLeft = 0f;
+            if (quitPrompt != null && quitPrompt.activeSelf) quitPrompt.SetActive(false);
         }
 
         IEnumerator Run()
