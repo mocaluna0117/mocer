@@ -9,7 +9,7 @@ namespace Mocer.Story
     /// <summary>
     /// 開発用: ストーリーを途中から始める画面（タイトルの「開発: 途中から」。エディタと開発用のアプリだけに出す）。
     /// 2026-12-09、ユーザー: 「開発中として、ストーリーを途中からやれる機能が欲しいです」。
-    ///   上: 章（序章 / 1 章）・車（最初の 6 台から。押すたびに替わる）・閉じる
+    ///   上: 章（序章 / 1 章 / 2 章）・車（最初の 6 台から。押すたびに替わる）・閉じる
     ///   下: その章の出来事の一覧。押すと、そこから始める（StoryLogic.StartAt でセーブを作り、StoryDirector を始める）
     /// </summary>
     public class StoryJumpPanel : MonoBehaviour
@@ -21,7 +21,7 @@ namespace Mocer.Story
         public System.Action Closed;
 
         RectTransform panel, list;
-        Button chapterButton0, chapterButton1, carButton, closeButton;
+        Button chapterButton0, chapterButton1, chapterButton2, carButton, closeButton;
         readonly List<Button> stepButtons = new List<Button>();
         readonly List<CarModel> cars = new List<CarModel>();
         int chapter = 1, carIndex;
@@ -53,9 +53,10 @@ namespace Mocer.Story
             head.text = "開発: ストーリーを途中から（押した出来事から始める。いまのセーブは上書き）";
             head.color = StoryStyle.Accent;
 
-            chapterButton0 = MenuKit.Button(panel, 30, 48, 110, 34, "序章", () => SetChapter(0), 15);
-            chapterButton1 = MenuKit.Button(panel, 150, 48, 110, 34, "1 章", () => SetChapter(1), 15);
-            carButton = MenuKit.Button(panel, 280, 48, 400, 34, "", NextCar, 15);
+            chapterButton0 = MenuKit.Button(panel, 30, 48, 90, 34, "序章", () => SetChapter(0), 15);
+            chapterButton1 = MenuKit.Button(panel, 128, 48, 90, 34, "1 章", () => SetChapter(1), 15);
+            chapterButton2 = MenuKit.Button(panel, 226, 48, 90, 34, "2 章", () => SetChapter(2), 15);
+            carButton = MenuKit.Button(panel, 330, 48, 355, 34, "", NextCar, 15);
             closeButton = MenuKit.Button(panel, 700, 48, 150, 34, "閉じる（Esc）", Close, 15);
 
             list = MenuKit.Place(new GameObject("Steps", typeof(RectTransform)), panel, 30, 94, 820, 580);
@@ -93,7 +94,8 @@ namespace Mocer.Story
             }
             MenuKit.SetLabel(chapterButton0, chapter == 0 ? "▶ 序章" : "序章");
             MenuKit.SetLabel(chapterButton1, chapter == 1 ? "▶ 1 章" : "1 章");
-            var all = new List<Selectable> { chapterButton0, chapterButton1, carButton };
+            MenuKit.SetLabel(chapterButton2, chapter == 2 ? "▶ 2 章" : "2 章");
+            var all = new List<Selectable> { chapterButton0, chapterButton1, chapterButton2, carButton };
             all.AddRange(stepButtons);
             all.Add(closeButton);
             MenuKit.LinkVertical(all.ToArray());

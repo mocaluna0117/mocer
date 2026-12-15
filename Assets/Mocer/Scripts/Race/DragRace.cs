@@ -56,6 +56,19 @@ namespace Mocer.Race
         /// <summary>乱数の種（テストで同じ結果にするため。null なら毎回ちがう）。Initialize の前に決める。</summary>
         public int? seed;
 
+        // ---- ストーリーのゼロヨン（2 章の埠頭。StoryDrag が、シーンを読み込んだすぐあと＝Start より前に入れる） ----
+        /// <summary>ストーリーの勝負か。相手の強さを Tab で変えられず、記録（勝った回数・車ごとのいちばん速いタイム）を付けない。
+        /// 勝負の形は 1 本勝負、合図は人の振り下ろしに決まる。</summary>
+        [System.NonSerialized] public bool storyMode;
+        /// <summary>ストーリーの相手の腕（null なら中級）。</summary>
+        [System.NonSerialized] public DragSkill storySkill;
+        /// <summary>ストーリーの勝負で、勝ったときにもらうお金（賭け金。負けたときに払うのは StoryDrag）。</summary>
+        [System.NonSerialized] public long storyStake;
+        /// <summary>ストーリーで合図を出す人（DragStartProps の候補の番号。-1 ならいつものようにランダム）。2 章では七瀬 灯の代わりの人。</summary>
+        [System.NonSerialized] public int storyStarter = -1;
+        /// <summary>勝負を最初から始めたとき（やり直しも）に呼ぶ。</summary>
+        public event System.Action Began;
+
         public Phase State { get; private set; } = Phase.Staging;
         public DragFormat Format { get; private set; }
         public DragSignalKind SignalKind { get; private set; }
@@ -167,6 +180,13 @@ namespace Mocer.Race
             Format = profile.dragFormat == 1 ? DragFormat.BestOfThree : DragFormat.Single;
             SignalKind = profile.dragSignal == 1 ? DragSignalKind.Flagger : DragSignalKind.Tree;
             Skill = DragSkill.Level(Level);
+            if (storyMode)
+            {
+                // ストーリー: 夜の埠頭の賭けのゼロヨンは、いつも 1 本勝負・人の振り下ろし。相手の腕は話で決まる
+                Format = DragFormat.Single;
+                SignalKind = DragSignalKind.Flagger;
+                Skill = (storySkill ?? DragSkill.Level(1)).Clone();
+            }
             // スタートで、ブレーキを踏んで待っているうちに AT がバックに入らないようにする
             player.autoReverse = false;
             opponent.autoReverse = false;
@@ -205,7 +225,7 @@ namespace Mocer.Race
             Gamepad pad = Gamepad.current;
             if (Mocer.Core.GamePause.InputBlocked) return;
             bool restart = keys != null && (keys.enterKey.wasPressedThisFrame || keys.numpadEnterKey.wasPressedThisFrame);
-            bool nextLevel = (keys != null && keys.tabKey.wasPressedThisFrame) || (pad != null && pad.rightStickButton.wasPressedThisFrame);
+            bool nextLevel = !storyMode && ((keys != null && keys.tabKey.wasPressedThisFrame) || (pad != null && pad.rightStickButton.wasPressedThisFrame));
             if (nextLevel) SetLevel((Level + 1) % DragSkill.Levels.Length);
             else if (restart) BeginMatch();
         }
@@ -234,6 +254,7 @@ namespace Mocer.Race
             if (opponent.tires != null) opponent.FitNewTires(); // 相手は毎回、新品のタイヤで走る
             Heat = 0;
             BeginHeat();
+            Began?.Invoke();
         }
 
         void BeginHeat()
@@ -475,6 +496,7 @@ namespace Mocer.Race
         /// <summary>反則なしでゴールしたら、車ごとのいちばん速いタイムを記録する。</summary>
         void RecordBestEt()
         {
+            if (storyMode) return; // ストーリーの勝負は、フリー走行の記録に入れない
             if (!PlayerRun.finished || PlayerRun.foul != DragFoul.None) return;
             float et = PlayerRun.Elapsed;
             PlayerProfile profile = GameProfile.Current;
@@ -491,11 +513,12 @@ namespace Mocer.Race
         void FinishMatch()
         {
             bool won = PlayerWins > OpponentWins;
-            Prize = DragRules.Prize(Level, Format, won);
+            Prize = storyMode ? (won ? storyStake : 0) : DragRules.Prize(Level, Format, won);
             PlayerProfile profile = GameProfile.Current;
-            EventRecord record = profile.RecordFor(DragRules.RecordId(def.id, Format, Level));
+            // ストーリーの勝負は、フリー走行の記録（勝った回数・初勝利ボーナス）に入れない
+            EventRecord record = storyMode ? new EventRecord() : profile.RecordFor(DragRules.RecordId(def.id, Format, Level));
             record.runs++;
-            if (won)
+            if (won && !storyMode)
             {
                 FirstWin = record.bestScore <= 0;
                 record.bestScore = Mathf.Max(0, (int)record.bestScore) + 1; // 勝った回数

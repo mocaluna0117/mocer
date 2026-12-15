@@ -26,6 +26,9 @@ namespace Mocer.Story
                 case "透": return new Color(0.30f, 0.36f, 0.46f);   // 冷静 → 青みのある灰色
                 case "鷲尾": return new Color(0.42f, 0.33f, 0.25f); // 職人 → 油の染みた茶色
                 case "御堂": return new Color(0.55f, 0.56f, 0.62f);
+                case "灯": return new Color(0.62f, 0.42f, 0.46f);    // 明るい → 暖かいピンク寄り
+                case "黒田": return new Color(0.22f, 0.22f, 0.25f);  // 埠頭の仕切り役 → 暗い色
+                case "早乙女": return new Color(0.28f, 0.45f, 0.48f); // データのエンジニア → 青緑
                 default: return new Color(0.35f, 0.35f, 0.38f);
             }
         }

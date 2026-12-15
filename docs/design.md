@@ -29,7 +29,9 @@ Assets/Mocer/
                         SettingsPanel、MenuKit
   Scripts/Audio/        CarSoundSynth（音の合成）、CarAudio、GameAudio（消音のフラグ）
   Scripts/Story/        ストーリー（StoryDirector 進め役、StoryScript 台詞のファイル、StoryChapters 出来事の並び、StoryLogic セーブの決まり、
-                        ConversationView 会話、StoryDrive 走る出来事、CarChoiceView 車選び、StoryStyle 色と仮の絵・会話の絵）。docs/story.md の 15 節
+                        ConversationView 会話、StoryDrive 走る出来事、StoryBattle 峠バトル、StoryDrag 賭けのゼロヨン、
+                        StoryLineBox 走っている間の下の台詞、StoryTuneView 中古部品、StoryRepayView 借りを返す、
+                        CarChoiceView 車選び、StoryStyle 色と仮の絵・会話の絵）。docs/story.md の 15〜17 節
   Editor/Portraits/     会話の絵を作る道具（PortraitCapture。UniVRM を使うのはここだけ。別の asmdef）
   Private/              公開しないもの（git に入れない）。Private/Resources/Portraits/ に会話の絵の PNG
   Resources/Story/      台詞のファイル（prologue.txt など。ユーザーが直す）
@@ -239,6 +241,7 @@ docs/                   この資料と README の画像
 - 車を乗り換えると、いま乗っている車の中身と `storedCars` の中身を入れ替える
 - 名前を変える前の `DefaultCompany/RaceGame/save.json` は、新しい場所にセーブが無いときだけ1回コピーする（`SaveSystem.MigrateLegacy`、元のファイルは残す）。テストの一時セーブでは動かない
 - **ストーリーとフリー走行は 1 つのセーブ**（2026-12-07、ユーザーが選んだ）。進みは `story`（`started`・`chapter`・`step`・`debt` = 鷲尾への借り）。ストーリーをはじめから始めると `StoryLogic.StartNewStory` がいまのセーブを同じフォルダの `save_before_story.json`（あれば日時付きの名前）にコピーしてから、新しいセーブ（お金 0・`currentCar` が空。設定だけ引き継ぐ）にする。`currentCar` が空の間は、自分の車なし（シーンに置いた Kaze 200T を借りて走る）。フリー走行は `HasCar` のときだけ
+- **鷲尾への借り（`story.debt`）とお金（2026-12-16、2 章）**: 序章で車を選ぶと値段が借りになる（`StoryLogic.ChooseCar`）。2 章の賭けのゼロヨンで負けると `StoryLogic.PayStake` が持っているお金から賭け金を払い、足りない分は借りに足す（お金が無くても走れて、先へ進めなくならない。ユーザーが選んだ）。勝ったときの賭け金は `DragRace` が賞金として払う。借りは工場の「借りを返す」画面（`StoryRepayView`）で返す（`StoryLogic.Repay`。返せるのは持っているお金と借りの少ない方まで。「半分」は持っているお金の半分を 1000 円単位に切り捨て = `HalfRepayment`）
 - テストは `GameProfile.PathOverride` で一時ファイルに書く。本物のセーブには書かない
 
 ## ゲームの細かい決まり

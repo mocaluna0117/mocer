@@ -148,7 +148,10 @@ namespace Mocer.Race
         /// <summary>候補から 1 人をランダムに選んで出す（候補が無い古いシーンでは何もしない）。</summary>
         public void PickStarter()
         {
-            if (starters != null && starters.Length > 0) UseStarter(picker.Next(starters.Length));
+            if (starters == null || starters.Length == 0) return;
+            // ストーリーでは、合図を出す人が決まっている（2 章の埠頭は七瀬 灯。3D の灯ができるまでは、候補の 1 人が代わりに出る）
+            if (race != null && race.storyMode && race.storyStarter >= 0 && race.storyStarter < starters.Length) UseStarter(race.storyStarter);
+            else UseStarter(picker.Next(starters.Length));
         }
 
         /// <summary>

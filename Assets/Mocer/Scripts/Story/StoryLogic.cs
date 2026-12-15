@@ -92,6 +92,41 @@ namespace Mocer.Story
             return true;
         }
 
+        // ---- お金（2 章の賭けのゼロヨンと、鷲尾への借金。2026-12-16） ----
+
+        /// <summary>
+        /// 賭けに負けて、賭け金を払う。持っているお金から払い、足りない分は鷲尾への借り（story.debt）に足す
+        /// （お金が無くても走れて、先へ進めなくなることはない。2026-12-16 ユーザーが決めた）。
+        /// 戻り値は、借りに足した額（足りていれば 0）。
+        /// </summary>
+        public static long PayStake(PlayerProfile p, long stake)
+        {
+            if (stake <= 0) return 0;
+            long fromMoney = System.Math.Min(System.Math.Max(p.money, 0), stake);
+            p.money -= fromMoney;
+            long borrowed = stake - fromMoney;
+            p.story.debt += borrowed;
+            return borrowed;
+        }
+
+        /// <summary>
+        /// 鷲尾への借金を返す。返せるのは、持っているお金と借金の少ない方まで。戻り値は、本当に返した額。
+        /// </summary>
+        public static long Repay(PlayerProfile p, long amount)
+        {
+            long pay = System.Math.Max(0, System.Math.Min(amount, System.Math.Min(p.money, p.story.debt)));
+            p.money -= pay;
+            p.story.debt -= pay;
+            return pay;
+        }
+
+        /// <summary>借金を返す画面の「半分を返す」の額（持っているお金の半分。1000 円単位に切り捨て、借金より多くはしない）。</summary>
+        public static long HalfRepayment(PlayerProfile p)
+        {
+            long half = System.Math.Max(0, p.money) / 2 / 1000 * 1000;
+            return System.Math.Min(half, p.story.debt);
+        }
+
         // ---- 開発用: ストーリーを途中から（2026-12-09、ユーザー: 「開発中として、ストーリーを途中からやれる機能が欲しいです」） ----
 
         /// <summary>途中から始めるとき、1 章の大門 1 回目より後なら持たせるお金（それまでの賞金くらい。中古部品が 2〜3 個買える）。</summary>
@@ -123,6 +158,7 @@ namespace Mocer.Story
             if (AfterCarChoice(chapter, step)) ChooseCar(p, string.IsNullOrEmpty(carId) ? StarterCars()[0].id : carId);
             if (chapter == 1 && step > System.Array.FindIndex(StoryChapters.Chapter1, s => s.battle == StoryChapters.Daimon1))
                 p.money = DevChapter1Money;
+            if (chapter >= 2) p.money = DevChapter1Money; // 1 章の賞金くらい（2 章は、そこから賭けで増やす）
             GameProfile.Save();
             return backup;
         }

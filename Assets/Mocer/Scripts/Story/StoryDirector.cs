@@ -12,6 +12,8 @@ namespace Mocer.Story
     ///   会話・車選び: 何も無い「舞台」のシーンをその場で作り、会話の画面（ConversationView）や車選びの画面（CarChoiceView）を出す
     ///   走る: テスト広場や峠のシーンを読み込み、StoryDrive を付ける（目標と、助手席の人の台詞）
     ///   峠バトル: 峠バトルのシーンを読み込み、StoryBattle を付ける（相手の車・腕・天気・台詞）
+    ///   賭けのゼロヨン（2 章）: ゼロヨンのシーンを読み込み、StoryDrag を付ける（相手の車・腕・賭け金・台詞）
+    ///   借りを返す（2 章）: 舞台のシーンで StoryRepayView を出す
     ///   章を終えたら、次の章があればそのまま続ける（章の名前を出して、次の章の最初から）
     /// 進みは出来事の最初でセーブする。途中でタイトルへ戻ったら、次はその出来事の最初から。
     /// </summary>
@@ -38,6 +40,8 @@ namespace Mocer.Story
         public StoryTuneView Tune { get; private set; }
         public StoryDrive Drive { get; private set; }
         public StoryBattle Battle { get; private set; }
+        public StoryDrag Drag { get; private set; }
+        public StoryRepayView Repay { get; private set; }
 
         /// <summary>この章の台詞。</summary>
         public StoryScript Script { get; private set; }
@@ -88,7 +92,7 @@ namespace Mocer.Story
         void Update()
         {
             if (aborted || loadingTitle) return;
-            bool onStage = Conversation != null || Choice != null || Tune != null;
+            bool onStage = Conversation != null || Choice != null || Tune != null || Repay != null;
             if (!onStage)
             {
                 HideQuitPrompt();
@@ -182,8 +186,10 @@ namespace Mocer.Story
                 {
                     case StepKind.Talk: yield return RunTalk(CurrentStep.SectionFor(s.lastWon), title); break;
                     case StepKind.Tune: yield return RunTune(); break;
+                    case StepKind.Repay: yield return RunRepay(); break;
                     case StepKind.Drive:
-                    case StepKind.Battle: yield return RunDrive(CurrentStep); break;
+                    case StepKind.Battle:
+                    case StepKind.Drag: yield return RunDrive(CurrentStep); break;
                     case StepKind.ChooseCar: yield return RunChooseCar(); break;
                 }
                 if (aborted) yield break;
@@ -225,6 +231,23 @@ namespace Mocer.Story
             Tune = null;
         }
 
+        // ---- 借りを返す（2 章。賭けで稼いだお金で、鷲尾への借金を返す） ----------------
+
+        IEnumerator RunRepay()
+        {
+            yield return EnsureStage();
+            Repay = StoryRepayView.Show(Script);
+            while (!Repay.Done && !aborted)
+            {
+                if (AutoSkipTalk) break; // テスト: 返さずに進む
+                yield return null;
+            }
+            if (aborted) yield break;
+            GameProfile.Save();
+            Destroy(Repay.gameObject);
+            Repay = null;
+        }
+
         // ---- 車選び ----------------------------------------------------------
 
         IEnumerator RunChooseCar()
@@ -258,10 +281,12 @@ namespace Mocer.Story
             driveDone = false;
             Drive = null;
             Battle = null;
+            Drag = null;
             SceneManager.LoadScene(step.Scene);
             while (!driveDone && !aborted) yield return null;
             Drive = null;
             Battle = null;
+            Drag = null;
         }
 
         /// <summary>走る出来事の目標を、すべてこなした（StoryDrive が呼ぶ）。</summary>
@@ -287,6 +312,16 @@ namespace Mocer.Story
                 SceneManager.MoveGameObjectToScene(go, scene);
                 Battle = go.AddComponent<StoryBattle>();
                 Battle.Setup(CurrentStep.battle, Script, this);
+                if (AutoFinishDrive) driveDone = true;
+                return;
+            }
+            if (CurrentStep != null && CurrentStep.kind == StepKind.Drag && scene.name == CurrentStep.Scene)
+            {
+                // 賭けのゼロヨン（やり直しで読み込み直したときも）→ 相手・賭け金・振り下ろす人を入れる（シーンの物の Start より前）
+                var go = new GameObject("StoryDrag");
+                SceneManager.MoveGameObjectToScene(go, scene);
+                Drag = go.AddComponent<StoryDrag>();
+                Drag.Setup(CurrentStep.drag, Script, this);
                 if (AutoFinishDrive) driveDone = true;
                 return;
             }

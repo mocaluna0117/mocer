@@ -8,6 +8,8 @@ namespace Mocer.Story
         ChooseCar, // 工場の中古車から 1 台を選ぶ
         Battle,    // 峠バトル（霧坂。相手の人・車・腕・天気を決めて、1 対 1 で 2 本走る。StoryBattle）
         Tune,      // 鷲尾の工場で、中古の部品を半値で買って付ける（StoryTuneView）
+        Drag,      // 夜の埠頭の賭けのゼロヨン（2 章。相手の人・車・腕・賭け金を決めて、1 本勝負。StoryDrag）
+        Repay,     // 鷲尾への借金を返す（2 章。返す額を選ぶ。StoryRepayView）
     }
 
     /// <summary>
@@ -36,7 +38,12 @@ namespace Mocer.Story
         public float powerScale = 1f;
 
         /// <summary>相手の車の性能データ（部品とタイヤを付けたもの）。</summary>
-        public Mocer.Vehicle.CarSpec BuildCar()
+        public Mocer.Vehicle.CarSpec BuildCar() => BuildStoryCar(carId, parts, tire, powerScale);
+
+        /// <summary>
+        /// ストーリーの相手の車を作る（峠バトルとゼロヨンで共通）。部品・タイヤ・話のための力の倍率を付ける。
+        /// </summary>
+        public static Mocer.Vehicle.CarSpec BuildStoryCar(string carId, string[] parts, string tire, float powerScale)
         {
             Mocer.Vehicle.CarSpec baseSpec = Mocer.Vehicle.CarCatalog.Create(carId);
             if ((parts == null || parts.Length == 0) && string.IsNullOrEmpty(tire) && powerScale == 1f) return baseSpec;
@@ -60,6 +67,43 @@ namespace Mocer.Story
         }
     }
 
+    /// <summary>
+    /// ストーリーのゼロヨンの相手と決まり（2 章「埠頭」。docs/story.md の 4 節・17 節）。
+    /// 夜の埠頭の賭けのゼロヨン。合図はいつも人の振り下ろし（スターターは七瀬 灯）、1 本勝負（3 本勝負は 5 章で教える）。
+    /// 賭け金: 勝てば相手の賭け金をもらい、負ければ払う。お金が足りないときは、足りない分を鷲尾への借りに足す
+    /// （お金が無くても走れて、先へ進めなくなることはない。2026-12-16 ユーザーが決めた）。
+    /// </summary>
+    public class StoryDragSpec
+    {
+        /// <summary>carId にこれを入れると、相手はプレイヤーと同じ車に乗る（車の差の無い、腕だけの勝負）。</summary>
+        public const string SameCarAsPlayer = "=player";
+
+        public string opponent;     // 相手の名前（台詞の人の名前と同じ。画面にも出す）
+        public string carId;        // 相手の車（CarCatalog の id。SameCarAsPlayer ならプレイヤーと同じ車）
+        public string[] parts;      // 相手の車に付いている部品（無ければ null）
+        public string tire;         // 相手の車のタイヤ（null ならはじめのタイヤ）
+        public float powerScale = 1f; // 相手の車の力の倍率（StoryBattleSpec と同じ）
+        public Mocer.AI.DragSkill skill; // 相手の腕（反応・発進の回転・シフトの正確さ）
+        public long stake;          // 賭け金（円）。0 なら、お金は動かない（戸川の車を取り戻す勝負など）
+        public bool mustWin;        // 勝つまで先へ進めない（負けたら Enter でもう一度。もう一度走るたびに、負けたら賭け金を払う）
+        public string lines;        // 台詞のファイルの場面の名前の頭（<頭>_はじめ・<頭>_勝ち・<頭>_負け）
+
+        /// <summary>相手の車の id（プレイヤーと同じ車なら、いまのプレイヤーの車）。</summary>
+        public string ResolveCarId(string playerCar) => carId == SameCarAsPlayer ? playerCar : carId;
+
+        /// <summary>相手の車の性能データ。</summary>
+        public Mocer.Vehicle.CarSpec BuildCar(string playerCar) =>
+            StoryBattleSpec.BuildStoryCar(ResolveCarId(playerCar), parts, tire, powerScale);
+
+        /// <summary>相手の腕（画面に「沢井（ルーキー）」のように出す名前を付けたもの）。</summary>
+        public Mocer.AI.DragSkill Skill()
+        {
+            Mocer.AI.DragSkill s = (skill ?? Mocer.AI.DragSkill.Level(1)).Clone();
+            s.name = $"{opponent}（{(skill != null ? skill.name : "中級")}）";
+            return s;
+        }
+    }
+
     /// <summary>走る出来事の種類（StoryDrive が、種類ごとに目標と台詞を出す）。</summary>
     public enum DriveKind
     {
@@ -75,6 +119,7 @@ namespace Mocer.Story
         public string sectionIfWon; // Talk: すぐ前の峠バトルに勝っていたら、こちらの場面を出す（話の上で負ける勝負に勝ったとき）
         public DriveKind drive; // Drive: 走る出来事の種類
         public StoryBattleSpec battle; // Battle: 相手と決まり
+        public StoryDragSpec drag;     // Drag: 相手と決まり
 
         public static StoryStep Talk(string section) => new StoryStep { kind = StepKind.Talk, section = section };
         public static StoryStep Talk(string section, string ifWon) => new StoryStep { kind = StepKind.Talk, section = section, sectionIfWon = ifWon };
@@ -94,6 +139,9 @@ namespace Mocer.Story
                         return $"峠バトル  {battle.opponent}（{battle.lines}）" + (battle.rain ? "・雨" : "") + (battle.playerWear > 0f ? "・減ったタイヤ" : "")
                                + (battle.mustWin ? "" : "・負ける勝負");
                     case StepKind.Tune: return "部品を付ける（鷲尾の中古部品）";
+                    case StepKind.Drag:
+                        return $"ゼロヨン  {drag.opponent}（{drag.lines}）" + (drag.stake > 0 ? $"・賭け ¥{drag.stake:N0}" : "") + (drag.mustWin ? "" : "・負ける勝負");
+                    case StepKind.Repay: return "借金を返す";
                     default: return kind.ToString();
                 }
             }
@@ -104,9 +152,12 @@ namespace Mocer.Story
         public static StoryStep Drive(DriveKind drive) => new StoryStep { kind = StepKind.Drive, drive = drive };
         public static StoryStep ChooseCar() => new StoryStep { kind = StepKind.ChooseCar };
         public static StoryStep Battle(StoryBattleSpec spec) => new StoryStep { kind = StepKind.Battle, battle = spec };
+        public static StoryStep Drag(StoryDragSpec spec) => new StoryStep { kind = StepKind.Drag, drag = spec };
+        public static StoryStep Repay() => new StoryStep { kind = StepKind.Repay };
 
-        /// <summary>走る出来事・峠バトルで読み込むシーン。</summary>
-        public string Scene => kind == StepKind.Battle ? "TougeBattle" : drive == DriveKind.ParkingLot ? "SkidPad" : "Touge";
+        /// <summary>走る出来事・峠バトル・ゼロヨンで読み込むシーン。</summary>
+        public string Scene => kind == StepKind.Battle ? "TougeBattle" : kind == StepKind.Drag ? "DragRace"
+                             : drive == DriveKind.ParkingLot ? "SkidPad" : "Touge";
     }
 
     /// <summary>
@@ -229,18 +280,84 @@ namespace Mocer.Story
         /// </summary>
         public static readonly string[] TuneParts = { "highgrip", "engine1", "weight1", "brake1", "lsd1", "susp1" };
 
+        // ---- 2 章「埠頭」の相手（2026-12-16。夜の埠頭の賭けのゼロヨン。1 本勝負・合図は灯の振り下ろし） ----
+        // 相手の速さは、相手の車と腕（DragSkill: 反応・発進の回転・シフトの正確さ）で決める。物理は変えない。
+        // 常連 2 人（沢井・坂巻。名前は Claude の仮）は決まった車、黒田はプレイヤーと同じ車（腕だけの勝負）。
+        // どの最初の車でも勝てることは、PlayMode のテスト「二章のゼロヨンの相手…」で確かめる。
+
+        /// <summary>
+        /// 黒田 剛の腕。元 MISTLINE。発進の回転はほぼ目安どおり、シフトも正確で、反応も速い（中級と走り屋の間）。
+        /// プレイヤーと同じ車に乗るので、勝てるかは反応・発進・シフトで決まる。
+        /// 反応は 0.23 秒だと人には厳しすぎるので、0.27 秒にした（同じ車の中級の AI には勝ち、走り屋の AI には負ける。2026-12-16 に測った）。
+        /// </summary>
+        public static readonly Mocer.AI.DragSkill KurodaSkill = new Mocer.AI.DragSkill
+        {
+            name = "元 MISTLINE", reaction = 0.27f, reactionSpread = 0.03f, planLaunch = true, overPlanRpm = 400f, shiftEarlyMin = 40f, shiftEarlyMax = 220f
+        };
+
+        /// <summary>
+        /// 坂巻の腕（埠頭の常連）。発進とシフトは中級と同じで、反応だけ少し遅い。
+        /// 中級の反応（0.30 秒）のままだと、いちばん遅い最初の車（Tsumuji 16V）では、上手く走っても勝てなかった。
+        /// </summary>
+        public static readonly Mocer.AI.DragSkill SakamakiSkill = new Mocer.AI.DragSkill
+        {
+            name = "常連", reaction = 0.42f, reactionSpread = 0.04f, planLaunch = true, overPlanRpm = 1000f, shiftEarlyMin = 100f, shiftEarlyMax = 400f
+        };
+
+        /// <summary>
+        /// 沢井（仮の名前）。ルーキーの腕で、最初の車でいちばん遅い Tsumuji 16V（FF）に乗る。賭け金 2 万円。
+        /// 最初の相手なので、ふつうに走れば（中級の AI）どの最初の車でも勝てる。
+        /// </summary>
+        public static readonly StoryDragSpec Sawai = new StoryDragSpec
+            { opponent = "沢井", carId = "tsumuji16v", skill = Mocer.AI.DragSkill.Level(0), stake = 20000, mustWin = true, lines = "沢井" };
+        /// <summary>
+        /// 坂巻（埠頭の常連・仮の名前）。Murakumo 250 に乗る。賭け金 3 万円。
+        /// 上手く走れば（走り屋の AI）どの最初の車でも勝てる。ふつうに走ると、遅い車では負けることがある。
+        /// </summary>
+        public static readonly StoryDragSpec Sakamaki = new StoryDragSpec
+            { opponent = "坂巻", carId = "murakumo", skill = SakamakiSkill, stake = 30000, mustWin = true, lines = "坂巻" };
+        /// <summary>黒田 剛。戸川の車を賭けた勝負（お金は動かない）。プレイヤーと同じ車で、腕の差を見せる、と言う。</summary>
+        public static readonly StoryDragSpec Kuroda = new StoryDragSpec
+            { opponent = "黒田", carId = StoryDragSpec.SameCarAsPlayer, skill = KurodaSkill, stake = 0, mustWin = true, lines = "黒田" };
+
+        /// <summary>2 章「埠頭」の台詞のファイル（Resources/Story/chapter2.txt）。</summary>
+        public const string Chapter2Script = "chapter2";
+
+        /// <summary>
+        /// 2 章の流れ（2026-12-16。docs/story.md の 4 節）。街を走って埠頭へ行く場面・警察から逃げる場面・灯を助手席に乗せる場面は、
+        /// 走り回れる街と 3D の灯ができてから入れる（それまでは会話の中で見せる。ユーザーが「その案でいい」）。
+        /// </summary>
+        public static readonly StoryStep[] Chapter2 =
+        {
+            StoryStep.Talk("1_工場_お金"),             // 1. 工場がお金に困っていると知る
+            StoryStep.Talk("2_霧坂_誘い"),             // 2. 戸川に、夜の埠頭の賭けのゼロヨンに誘われる
+            StoryStep.Talk("3_埠頭_黒田と灯"),          // 3. 埠頭。黒田が仕切り、灯が合図を出す。ゼロヨンの走り方（ガイド）
+            StoryStep.Drag(Sawai),                     // 4. 賭けのゼロヨン 1（ルーキー・2 万円）
+            StoryStep.Talk("4_埠頭_数字を読む"),        //    走ったあと、透が自分で数字を読む。灯が面白がる
+            StoryStep.Drag(Sakamaki),                  // 5. 賭けのゼロヨン 2（常連・3 万円）
+            StoryStep.Talk("5_工場_返す"),              // 6. 工場。稼いだお金で借金を返す
+            StoryStep.Repay(),
+            StoryStep.Talk("6_埠頭_戸川の車"),          // 7. 戸川が賭けで車を取られる → 黒田に挑む
+            StoryStep.Drag(Kuroda),                    //    黒田と、同じ車で（戸川の車を賭けて）
+            StoryStep.Talk("7_埠頭_警察"),              // 8. 警察が来て、みんなで逃げる（いまは会話で。灯を助手席に乗せて）
+            StoryStep.Talk("8_埠頭_黒田の話"),          // 9. 黒田から、工場の借金の理由（鷲尾のアメリカ）を聞く
+            StoryStep.Talk("9_埠頭_早乙女"),            // 10. 早乙女に表に誘われる。御堂が公式の大会に出る → 3 章へ
+        };
+
         /// <summary>いま作ってある、いちばん後ろの章。</summary>
-        public const int LastChapter = 1;
+        public const int LastChapter = 2;
 
         /// <summary>その章の出来事の並び（まだ作っていない章は空）。</summary>
-        public static StoryStep[] Steps(int chapter) => chapter == 0 ? Prologue : chapter == 1 ? Chapter1 : new StoryStep[0];
+        public static StoryStep[] Steps(int chapter) =>
+            chapter == 0 ? Prologue : chapter == 1 ? Chapter1 : chapter == 2 ? Chapter2 : new StoryStep[0];
 
         /// <summary>その章の台詞のファイルの名前。</summary>
-        public static string ScriptName(int chapter) => chapter == 0 ? PrologueScript : chapter == 1 ? Chapter1Script : "";
+        public static string ScriptName(int chapter) =>
+            chapter == 0 ? PrologueScript : chapter == 1 ? Chapter1Script : chapter == 2 ? Chapter2Script : "";
 
         /// <summary>章の名前（画面に出す。名前は仮。作ってから決める）。</summary>
         public static string ChapterTitle(int chapter) =>
-            chapter == 0 ? "序章「夜の霧坂」" : chapter == 1 ? "1 章「走り屋」" : $"{chapter} 章";
+            chapter == 0 ? "序章「夜の霧坂」" : chapter == 1 ? "1 章「走り屋」" : chapter == 2 ? "2 章「埠頭」" : $"{chapter} 章";
 
         /// <summary>いま作ってある章を、すべて終えたか。</summary>
         public static bool Finished(Mocer.Save.StoryState s) =>

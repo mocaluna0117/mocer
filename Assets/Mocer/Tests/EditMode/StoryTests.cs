@@ -224,6 +224,9 @@ namespace Mocer.Tests
             Assert.AreEqual(0, p.story.step);
             Assert.IsFalse(StoryChapters.AdvanceChapter(p.story), "章の途中では進まない");
             p.story.step = StoryChapters.Chapter1.Length;
+            Assert.IsTrue(StoryChapters.AdvanceChapter(p.story), "1 章を終えたら 2 章へ進む");
+            Assert.AreEqual(2, p.story.chapter);
+            p.story.step = StoryChapters.Chapter2.Length;
             Assert.IsFalse(StoryChapters.AdvanceChapter(p.story), "作ってある最後の章のあとは進まない");
             Assert.IsTrue(StoryChapters.Finished(p.story), "作ってある章をすべて終えた");
         }
@@ -354,6 +357,88 @@ namespace Mocer.Tests
             Assert.Greater(StoryChapters.Mido2.playerWear, 0.5f, "2 回目の御堂は、減ったタイヤで走る");
             Assert.IsTrue(StoryChapters.Nishina.rain, "仁科は雨の峠");
             Assert.AreEqual("1 章「走り屋」", StoryChapters.ChapterTitle(1));
+        }
+
+        [Test]
+        public void 二章で使う場面が台詞のファイルにすべてあり_賭けのゼロヨンは3つ()
+        {
+            StoryScript s = StoryScript.Load(StoryChapters.Chapter2Script);
+            Assert.Greater(s.Sections.Count, 0, "chapter2.txt を読める");
+            int drags = 0, repays = 0;
+            foreach (StoryStep step in StoryChapters.Chapter2)
+            {
+                Assert.IsNotEmpty(step.Label, "開発用の一覧に出す説明がある");
+                if (step.kind == StepKind.Talk) Assert.IsNotNull(s.Get(step.section), $"会話の場面「{step.section}」がある");
+                if (step.kind == StepKind.Repay) repays++;
+                if (step.kind != StepKind.Drag) continue;
+                drags++;
+                StoryDragSpec d = step.drag;
+                foreach (string end in new[] { "_はじめ", "_勝ち", "_負け" })
+                    Assert.IsNotNull(s.Get(d.lines + end), $"ゼロヨンの台詞「{d.lines + end}」がある");
+                Assert.AreEqual("DragRace", step.Scene);
+                Assert.IsTrue(d.mustWin, $"{d.opponent} は勝たないと進めない勝負");
+                Assert.IsNotNull(d.skill, $"{d.opponent} の腕がある");
+                string carId = d.ResolveCarId("kazahana");
+                Assert.IsNotNull(CarCatalog.Find(carId), $"{d.opponent} の車 {carId} がある");
+                StringAssert.Contains(d.opponent, d.Skill().name, "相手の名前が、画面に出る腕の名前に入る");
+                Assert.AreNotSame(d.skill, d.Skill(), "腕は写しを渡す（元の決まりを書き換えない）");
+            }
+            Assert.AreEqual(3, drags, "沢井・坂巻・黒田");
+            Assert.AreEqual(1, repays, "借りを返す画面が 1 回");
+            foreach (string sec in new[] { "返す_半分", "返す_全部", "返す_返さない" })
+                Assert.IsNotNull(s.Get(sec), $"借りを返す画面の鷲尾のひとこと「{sec}」がある");
+            // 黒田は、プレイヤーと同じ車で走る（「同じ車でいい。腕の差を見せてやる」）。賭けるのは戸川の車なので、お金は動かない
+            Assert.AreEqual("murakumo", StoryChapters.Kuroda.ResolveCarId("murakumo"));
+            Assert.AreEqual("nowaki", StoryChapters.Kuroda.ResolveCarId("nowaki"));
+            Assert.AreEqual(0, StoryChapters.Kuroda.stake);
+            Assert.Greater(StoryChapters.Sakamaki.stake, StoryChapters.Sawai.stake, "2 本目の方が賭け金が大きい");
+            // 線（走行ライン）の話は人物に言わせない（1 章と同じ決まり）
+            foreach (StorySection sec in s.Sections.Values)
+                foreach (StoryLine l in sec.lines)
+                    StringAssert.DoesNotMatch("(?<!直)線", l.text, $"「{sec.name}」: 走行ラインの話を人物の台詞で言わない");
+            StringAssert.Contains("ゼロヨン", s.Get("3_埠頭_黒田と灯").guide, "ゼロヨンの走り方はガイドで出す");
+            Assert.AreEqual("2 章「埠頭」", StoryChapters.ChapterTitle(2));
+            Assert.AreEqual(2, StoryChapters.LastChapter);
+        }
+
+        [Test]
+        public void 賭けに負けたら持っているお金から払い_足りない分は鷲尾への借りになる()
+        {
+            var p = new PlayerProfile { money = 15000 };
+            p.story.debt = 60000;
+            Assert.AreEqual(5000, StoryLogic.PayStake(p, 20000), "足りない 5000 円は借りに");
+            Assert.AreEqual(0, p.money);
+            Assert.AreEqual(65000, p.story.debt);
+            Assert.AreEqual(20000, StoryLogic.PayStake(p, 20000), "お金が無くても走れて、全部が借りになる");
+            Assert.AreEqual(0, p.money);
+            Assert.AreEqual(85000, p.story.debt);
+            p.money = 50000;
+            Assert.AreEqual(0, StoryLogic.PayStake(p, 30000), "足りていれば借りは増えない");
+            Assert.AreEqual(20000, p.money);
+            Assert.AreEqual(85000, p.story.debt);
+            Assert.AreEqual(0, StoryLogic.PayStake(p, 0), "賭け金 0（黒田との勝負）なら何も動かない");
+            Assert.AreEqual(20000, p.money);
+        }
+
+        [Test]
+        public void 借りを返す_半分は1000円単位で_返せるのは持っているお金と借りの少ない方まで()
+        {
+            var p = new PlayerProfile { money = 87500 };
+            p.story.debt = 60000;
+            Assert.AreEqual(43000, StoryLogic.HalfRepayment(p), "87500 の半分 43750 → 1000 円単位で 43000");
+            Assert.AreEqual(43000, StoryLogic.Repay(p, StoryLogic.HalfRepayment(p)));
+            Assert.AreEqual(44500, p.money);
+            Assert.AreEqual(17000, p.story.debt);
+            Assert.AreEqual(17000, StoryLogic.HalfRepayment(p), "借りより多くは返さない");
+            Assert.AreEqual(17000, StoryLogic.Repay(p, 999999), "多く言っても、借りの分だけ");
+            Assert.AreEqual(27500, p.money);
+            Assert.AreEqual(0, p.story.debt);
+            Assert.AreEqual(0, StoryLogic.Repay(p, 1000), "借りが無ければ返さない");
+            Assert.AreEqual(0, StoryLogic.HalfRepayment(p));
+            var poor = new PlayerProfile { money = 0 };
+            poor.story.debt = 60000;
+            Assert.AreEqual(0, StoryLogic.Repay(poor, 10000), "お金が無ければ返せない");
+            Assert.AreEqual(60000, poor.story.debt);
         }
     }
 }

@@ -22,6 +22,9 @@ namespace Mocer.Hud
     {
         public DragRace race;
 
+        /// <summary>ストーリーの勝負で、結果の欄のいちばん下に出す案内（StoryDrag が入れる。「まもなく次へ進みます」など）。</summary>
+        public string StoryResultHint;
+
         static readonly Color Green = new Color(0.35f, 1f, 0.45f);
         static readonly Color Red = new Color(1f, 0.3f, 0.25f);
         static readonly Color Amber = new Color(1f, 0.68f, 0.1f);
@@ -59,7 +62,9 @@ namespace Mocer.Hud
             if (input == null && race.player != null) input = race.player.GetComponent<PlayerDriverInput>();
             DragRace.Phase state = race.State;
 
-            title.text = $"ゼロヨン  vs {race.Skill.name}   {(race.Format == DragFormat.Single ? "1本勝負" : "3本勝負")}（勝ち {race.Wins}回）";
+            title.text = race.storyMode
+                ? $"ゼロヨン  vs {race.Skill.name}   1本勝負" + (race.storyStake > 0 ? $"   賭け金 ¥{race.storyStake:N0}" : "")
+                : $"ゼロヨン  vs {race.Skill.name}   {(race.Format == DragFormat.Single ? "1本勝負" : "3本勝負")}（勝ち {race.Wins}回）";
             string score = race.Format == DragFormat.BestOfThree ? $"   {race.PlayerWins} - {race.OpponentWins}" : "";
             heatLine.text = $"{race.Heat + 1}本目   あなた: {(race.PlayerOnLeft ? "左" : "右")}の車線{score}";
 
@@ -71,7 +76,8 @@ namespace Mocer.Hud
             if (me.finished) timer.text = $"ET {me.Elapsed:0.000}秒";
             else if (me.started && running) timer.text = Mocer.Race.LapTimer.Format(race.SinceGo - me.startTime);
             else timer.text = "スタート前";
-            hint.text = $"Enter=やり直し   Tab=相手の強さ   {ToggleKey}=AT/MT   G=ガレージ";
+            hint.text = race.storyMode ? $"Enter=やり直し   {ToggleKey}=AT/MT   Esc=一時停止"
+                                       : $"Enter=やり直し   Tab=相手の強さ   {ToggleKey}=AT/MT   G=ガレージ";
 
             RefreshSignal(state);
             RefreshShiftLight(state);
@@ -239,10 +245,19 @@ namespace Mocer.Hud
             for (int i = 0; i < race.Heats.Count; i++)
                 body.Append($"{(race.Heats[i].playerWon ? "○" : "×")} {i + 1}本目  {race.Heats[i].reason}\n");
             float best = race.BestEt;
-            if (best > 0f) body.Append($"この車のいちばん速いタイム: {best:0.000}秒");
+            if (best > 0f && !race.storyMode) body.Append($"この車のいちばん速いタイム: {best:0.000}秒");
             resultBody.text = body.ToString();
-            resultPrize.text = $"賞金 ¥{race.Prize:N0}" + (race.Bonus > 0 ? $"  ＋ 初勝利ボーナス ¥{race.Bonus:N0}" : "");
-            resultHint.text = "Enter=もう一度   Tab=相手の強さを変える   G=ガレージ";
+            if (race.storyMode)
+            {
+                // 賭けのゼロヨン: 勝てば相手の賭け金をもらい、負ければ払う（足りない分は鷲尾への借り。StoryLogic.PayStake）
+                resultPrize.text = race.storyStake <= 0 ? "" : won ? $"賭け金 ＋¥{race.storyStake:N0}" : $"賭け金 −¥{race.storyStake:N0}";
+                resultHint.text = StoryResultHint ?? "";
+            }
+            else
+            {
+                resultPrize.text = $"賞金 ¥{race.Prize:N0}" + (race.Bonus > 0 ? $"  ＋ 初勝利ボーナス ¥{race.Bonus:N0}" : "");
+                resultHint.text = "Enter=もう一度   Tab=相手の強さを変える   G=ガレージ";
+            }
             RefreshReview(race.LastHeat?.review);
             LayoutResult();
         }

@@ -1,10 +1,8 @@
-using System.Collections.Generic;
 using Mocer.Environment;
 using Mocer.Hud;
 using Mocer.Race;
 using Mocer.Vehicle;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace Mocer.Story
 {
@@ -45,12 +43,8 @@ namespace Mocer.Story
         float afterResult;
         bool finished;
 
-        // 画面の下の台詞
-        readonly Queue<StoryLine> lines = new Queue<StoryLine>();
-        StoryLine showing;
-        float lineLeft;
-        RectTransform lineBox;
-        Text lineName, lineText;
+        // 画面の下の台詞（StoryLineBox。ゼロヨンの StoryDrag と同じ）
+        readonly StoryLineBox lineBox = new StoryLineBox();
 
         /// <summary>勝負の決まりと台詞を渡す（StoryDirector が、シーンを読み込んだすぐあと＝ほかの物の Start より前に呼ぶ）。</summary>
         public void Setup(StoryBattleSpec spec, StoryScript script, StoryDirector director)
@@ -129,7 +123,7 @@ namespace Mocer.Story
                 tele.hideTirePanel = true;
                 tele.showHelp = false;
             }
-            BuildUI();
+            lineBox.Build(transform, "StoryBattleCanvas");
             Say(spec.lines + "_はじめ");
             // BeginBattle は TougeBattle.Start で呼ばれる。ここより先に呼ばれていても、タイヤを合わせ直す
             OnBattleBegan();
@@ -166,7 +160,7 @@ namespace Mocer.Story
 
         void Update()
         {
-            UpdateLines(Time.deltaTime);
+            lineBox.Update(Time.deltaTime);
             if (battle == null || finished) return;
 
             // 2 本目（相手が先行）が始まったら、2 本目の台詞（<頭>_2本目。無ければ出さない）
@@ -193,7 +187,7 @@ namespace Mocer.Story
             if (Leaving)
             {
                 afterResult += Time.deltaTime;
-                if (afterResult >= AfterResultSeconds && showing == null && lines.Count == 0)
+                if (afterResult >= AfterResultSeconds && lineBox.Idle)
                 {
                     finished = true;
                     if (director != null) director.DriveFinished();
@@ -201,61 +195,11 @@ namespace Mocer.Story
             }
         }
 
-        // ---- 画面の下の台詞（StoryDrive と同じ見た目） ----------------------------------
+        // ---- 画面の下の台詞 ----------------------------------------------------------
 
-        void Say(string section)
-        {
-            StorySection s = script.Get(section);
-            if (s == null)
-            {
-                Debug.LogWarning($"[Story] 台詞の場面「{section}」がありません");
-                return;
-            }
-            foreach (StoryLine l in s.lines) lines.Enqueue(l);
-        }
+        void Say(string section) => lineBox.Say(script, section);
 
         /// <summary>いま画面の下に出している台詞（テスト用。無ければ null）。</summary>
-        public StoryLine Showing => showing;
-
-        void UpdateLines(float dt)
-        {
-            if (lineBox == null) return;
-            if (showing != null)
-            {
-                lineLeft -= dt;
-                if (lineLeft > 0f) return;
-                showing = null;
-            }
-            if (lines.Count == 0)
-            {
-                lineBox.gameObject.SetActive(false);
-                return;
-            }
-            showing = lines.Dequeue();
-            lineLeft = Mathf.Max(2.5f, showing.text.Length * 0.11f); // 1 文字 0.11 秒、短くても 2.5 秒
-            lineBox.gameObject.SetActive(true);
-            lineName.text = showing.IsNarration ? "" : showing.speaker;
-            lineText.text = showing.text;
-        }
-
-        void BuildUI()
-        {
-            RectTransform root = MenuKit.CreateCanvas(transform, "StoryBattleCanvas", 150, out _);
-            var go = new GameObject("Line", typeof(RectTransform)) { layer = 5 };
-            lineBox = (RectTransform)go.transform;
-            lineBox.SetParent(root, false);
-            lineBox.anchorMin = lineBox.anchorMax = lineBox.pivot = new Vector2(0.5f, 0f);
-            lineBox.anchoredPosition = new Vector2(0f, 24f);
-            lineBox.sizeDelta = new Vector2(760f, 74f);
-            go.AddComponent<Image>().color = StoryStyle.PanelColor;
-            RectTransform edge = MenuKit.Place(new GameObject("Edge", typeof(RectTransform)), lineBox, 0, 0, 4, 74);
-            edge.gameObject.AddComponent<Image>().color = StoryStyle.Accent;
-            lineName = MenuKit.Label(lineBox, 20, 6, 300, 24, 16, FontStyle.Bold);
-            lineName.color = StoryStyle.Accent;
-            lineText = MenuKit.Label(lineBox, 20, 30, 724, 40, 19);
-            lineText.color = StoryStyle.TextColor;
-            lineText.alignment = TextAnchor.UpperLeft;
-            lineBox.gameObject.SetActive(false);
-        }
+        public StoryLine Showing => lineBox.Showing;
     }
 }
