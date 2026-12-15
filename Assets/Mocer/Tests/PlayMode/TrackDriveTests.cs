@@ -776,9 +776,9 @@ namespace Mocer.Tests
             TrackPath path = session.track.Path;
             TrackDefinition def = session.track.definition;
 
-            // 2本目の長い区間（600m地点）で、右のガードレールへ浅い角度(8°)で向かって60km/hで走っている状態にする
-            // （2026-12-11 に 1本目をドリフトのコーナーに変えたので、150m 地点から移した）
-            const float at = 600f;
+            // 2本目のはじめの直線（550m地点。そのあとはゆるい「く」の字）で、右のガードレールへ浅い角度(8°)で向かって60km/hで走っている状態にする
+            // （2026-12-11 に 1本目をドリフトのコーナーに変えたので 150m → 600m、2026-12-16 に 2本目にもコーナーを入れたので 600m → 550m）
+            const float at = 550f;
             TrackFrame f = path.Evaluate(at);
             Quaternion heading = Quaternion.AngleAxis(8f, Vector3.up) * f.Rotation;
             car.Teleport(f.position + Vector3.up * 0.05f, heading);

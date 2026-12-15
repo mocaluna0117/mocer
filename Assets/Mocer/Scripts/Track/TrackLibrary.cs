@@ -12,8 +12,9 @@ namespace Mocer.Tracks
         /// 峠「霧坂」の識別名（記録の名前に使う）。
         /// 2026-12-02 にコースを約1.8km → 約3.5km（スタートからゴールまで）に延ばしたので、記録が混ざらないように名前を変えた。
         /// 2026-12-11 に、ゆるい高速コーナーをドリフトして抜けるコーナーに変えたので、もう一度変えた（v2 → v3）。
+        /// 2026-12-16 に、2〜4本目と後半の直線をコーナーに変えたので、もう一度変えた（v3 → v4）。
         /// </summary>
-        public const string TougeId = "touge_kirizaka_v3";
+        public const string TougeId = "touge_kirizaka_v4";
 
         /// <summary>延ばす前の峠の識別名（作り直していない古いシーンが使う）。</summary>
         public const string OldTougeId = "touge_kirizaka";
@@ -22,8 +23,8 @@ namespace Mocer.Tracks
         /// 峠「霧坂（きりざか）」: 山の斜面を下る約3.8kmの1本道（スタートからゴールまで約3.5km。ゴールのあとに止まるための直線が250m）。
         /// 道幅9m、両側にガードレール。高低差は約155m。
         ///
-        ///  前半（約1.55km、延ばす前と同じ）: ジグザグに下りるヘアピン3つと、そのあいだの速いS字。
-        ///  後半（約2.1km）: 高速コーナー → 急ブレーキの直角 → だんだんきつくなる左 → トンネル →
+        ///  前半（約1.6km）: ジグザグに下りるヘアピン3つ。あいだの各本に「く」の字のコーナー（ゆるいものときついもの）。
+        ///  後半（約2.0km）: 左右のコーナー → ゆるい S 字からブレーキの直線 → 直角 → だんだんきつくなる左 → 曲がったトンネル →
         ///        上り坂と見通しの悪い頂上 → 連続ヘアピン（つづら折り）→ 谷を渡る橋 → 小さな上りのS字 → 最後の高速コーナー。
         /// （はじめは道幅7m・ヘアピンの円弧の半径20mだったが、狭くてヘアピンで壁に当たりやすいとの声で、9m・28mに広げた）
         /// </summary>
@@ -33,29 +34,46 @@ namespace Mocer.Tracks
             // 1本目（北へ）: ドリフトして抜ける「く」の字のコーナーを 2 つ（西へふくらむ。西側は空いている）。
             // 2026-12-11 までは、ゆるい S 字だった。ユーザーの試走: 「ドリフトしなくても走れてしまうようなゆるい高速コーナーで AI の走りに
             // 追いついてしまうので、ドリフトせざるをえないコーナーを増やす」（車の力より腕で差がつくように）
-            var leg1 = new List<Vector2> { new Vector2(0, 0) };
-            var pen = new PlanPen(leg1, Vector2.zero, 0f);
+            var planList = new List<Vector2> { new Vector2(0, 0) };
+            var pen = new PlanPen(planList, Vector2.zero, 0f);
             pen.Line(60);                                          // スタートの直線
             pen.Arc(35, -45); pen.Line(8); pen.Arc(35, 90); pen.Line(8); pen.Arc(35, -45); // 「く」の字 1（小さい）
             pen.Line(30);
             pen.Arc(40, -60); pen.Line(10); pen.Arc(40, 120); pen.Line(10); pen.Arc(40, -60); // 「く」の字 2（大きい。真ん中は 120° の右）
-            pen.LineTo(new Vector2(2, 365));                       // ヘアピン1 の手前へ
-            var planList = new List<Vector2>(leg1);
-            planList.AddRange(new[]
-            {
-                // ヘアピン1（右）: 半径28mの円弧に沿って点を置く（頂点だけ急にきつくならないように）
-                new Vector2(2, 388), new Vector2(10.2f, 407.8f), new Vector2(30, 416), new Vector2(49.8f, 407.8f), new Vector2(58, 388),
-                // 2本目（南へ）: 速いS字
-                new Vector2(57, 330), new Vector2(67, 260), new Vector2(53, 190), new Vector2(63, 120), new Vector2(59, 72),
-                // ヘアピン2（左）
-                new Vector2(60, 48), new Vector2(68.2f, 28.2f), new Vector2(88, 20), new Vector2(107.8f, 28.2f), new Vector2(116, 48),
-                // 3本目（北へ）
-                new Vector2(118, 85), new Vector2(111, 150), new Vector2(125, 220), new Vector2(115, 290), new Vector2(120, 350),
-                // ヘアピン3（右）
-                new Vector2(120, 372), new Vector2(128.2f, 391.8f), new Vector2(148, 400), new Vector2(167.8f, 391.8f), new Vector2(176, 372),
-                // 4本目（南へ）。ここから後半へ続く
-                new Vector2(177, 330), new Vector2(170, 260), new Vector2(182, 200), new Vector2(174, 148)
-            });
+            pen.LineTo(new Vector2(2, 388));                       // ヘアピン1 の手前へ
+            pen.Face(0f);                                          // ヘアピンには真北を向いて入る
+
+            // ヘアピンも、ペンの円弧（半径 28m）で描く（2026-12-16）。
+            // それまではヘアピンだけ点を 45° おきに置いていたが、隣の本を 8m おきの点にしたら、つなぎ目で向きが急に
+            // 変わって、半径 17m のきつい所ができた。ぜんぶ同じペンで描けば、つなぎ目もなめらかになる。
+            pen.Arc(28, 180);                                      // ヘアピン1（右）
+
+            // ---- 2〜4本目: 「く」の字のコーナー（2026-12-16） ----
+            // ユーザーの試走: 「最初のヘアピンまでのところしか増えていないです。他のところももう少し直線を減らして、
+            // ゆるくてもいいので、コーナーを増やして欲しい」。
+            // それまでの「速いS字」は、道の真ん中の線が左右に約7mゆれるだけで、道幅12mの中をほぼまっすぐ走り抜けられた。
+            // 各本に、ゆるい（半径70〜80m）ものと、きつい（半径35〜45m）ものを 1 つずつ入れる。
+            // 隣の本と近づきすぎないように、2〜4本目は同じ高さ（z）で同じ向きにふくらませる（z≈280 で東、z≈125 で西）。
+            // 半径は 50m（坂をゆるくする境目。IsSharpTurn）からはっきり離す。
+            // 2本目（南へ）: ゆるく東へ → きつく西へ
+            pen.Line(40);
+            pen.Bulge(70, 25, 8, -1);
+            pen.Line(36);
+            pen.Bulge(40, 35, 6, +1);
+            pen.Line(pen.Position.y - 48f);                        // z = 48 まで
+            pen.Arc(28, -180);                                     // ヘアピン2（左）
+            // 3本目（北へ）: きつく西へ → ゆるく東へ
+            pen.Line(26);
+            pen.Bulge(40, 35, 6, -1);
+            pen.Line(34);
+            pen.Bulge(80, 22, 8, +1);
+            pen.Line(372f - pen.Position.y);                       // z = 372 まで
+            pen.Arc(28, 180);                                      // ヘアピン3（右）
+            // 4本目（南へ）: 東へ → 小さく西へ → 短い直線（後半の向きをはっきりさせる）。ここから後半へ続く
+            pen.Line(20);
+            pen.Bulge(45, 40, 6, -1);
+            pen.Bulge(35, 26, 4, +1);
+            pen.Line(8);
             Vector2[] plan = planList.ToArray();
 
             // 前半の高さ: スタート直後は平ら、そのあとは約7.5%の下り。ヘアピンの前後はゆるくする
@@ -84,8 +102,11 @@ namespace Mocer.Tracks
             t.Curve(55, -60, -0.05f, 12);
             t.Straight(30, -0.06f);
             t.Curve(50, 55, -0.05f, 12);
-            // B: 直線で速度が乗ったところで急ブレーキ → 直角の左
-            t.Straight(100, -0.05f);
+            // B: ゆるい S 字のあと、直線で速度が乗ったところで急ブレーキ → 直角の左
+            // （2026-12-16 までは 100m の直線だった。直線を減らしてコーナーを増やす。ブレーキと、直線で力のある車が迫る場所として 72m は残す）
+            t.Curve(110, -22, -0.05f, 15);
+            t.Curve(110, 22, -0.05f, 15);
+            t.Straight(72, -0.05f);
             t.Curve(30, -92, -0.03f, 12);
             // C: だんだんきつくなる左（入口はゆるく見えて、奥で曲がりこむ）
             t.Straight(30, -0.04f);
@@ -93,15 +114,15 @@ namespace Mocer.Tracks
             t.Curve(55, -32, -0.035f, 0.01f);
             t.Curve(34, -48, -0.03f, 0.01f);
             t.Straight(35, 0f);
-            // D: トンネル（ゆるい右、少し上り）
+            // D: トンネル（右に曲がっていて先が見えない、少し上り）。2026-12-16 までは半径 400m のほぼまっすぐだった
             Vector3 tunnelIn = t.Position;
-            t.Curve(400, 22, 0.025f, 20);
+            t.Curve(230, 38, 0.025f, 20);
             Vector3 tunnelOut = t.Position;
             t.Straight(20, 0.03f);
             // E: 上り坂 → 見通しの悪い頂上 → すぐ右
             t.Curve(120, 30, 0.05f, 20);
-            t.Straight(50, 0.06f);
-            t.Straight(30, -0.01f);
+            t.Curve(110, -28, 0.06f, 15); // 上りながら左（2026-12-16 までは 50m の直線。上りの勾配はそのまま）
+            t.Straight(30, -0.01f);       // 見通しの悪い頂上
             t.Curve(60, 60, -0.045f, 15);
             // F: つづら折り（ヘアピンの連続）
             t.Straight(40, -0.08f);
@@ -152,7 +173,8 @@ namespace Mocer.Tracks
                 finishDistance = -1f,
                 sectors = 3,
                 offTrackMargin = 1.5f,
-                puddleZones = new List<PuddleZone> { new PuddleZone { from = 700f, to = 800f, waterFactor = 2f } }
+                // 水たまり: 2本目のゆるい「く」の字（速いコーナー）。2026-12-16 までは 700〜800m の速い S 字だった
+                puddleZones = new List<PuddleZone> { new PuddleZone { from = 620f, to = 720f, waterFactor = 2f } }
             };
 
             // 名所の区間: 亀が通った位置を、できあがった曲線の上の距離に直す
@@ -371,6 +393,12 @@ namespace Mocer.Tracks
 
             Vector2 Forward => new Vector2(Mathf.Sin(heading * Mathf.Deg2Rad), Mathf.Cos(heading * Mathf.Deg2Rad));
 
+            /// <summary>いまの位置 (x, z)。</summary>
+            public Vector2 Position => position;
+
+            /// <summary>向きだけを変える（点は足さない）。LineTo のあとの小さな向きのずれを直すため。</summary>
+            public void Face(float headingDeg) => heading = headingDeg;
+
             public void Line(float length)
             {
                 int n = Mathf.Max(1, Mathf.CeilToInt(length / Step));
@@ -396,6 +424,20 @@ namespace Mocer.Tracks
                 }
                 heading = start + angleDeg;
                 position = points[points.Count - 1];
+            }
+
+            /// <summary>
+            /// 「く」の字のコーナー: 円弧で side の側へ angle 度曲がり、反対へ 2×angle 度、もう一度 side の側へ angle 度。
+            /// 入る前と同じ向き・同じ横の位置に戻り、真ん中で side の側へふくらむ。side は +1 = 進む向きの右、-1 = 左。
+            /// 前に進む長さは 4R·sin(angle) + 2·line·cos(angle)、ふくらみは 2R(1−cos(angle)) + line·sin(angle)。
+            /// </summary>
+            public void Bulge(float radius, float angleDeg, float line, int side)
+            {
+                Arc(radius, side * angleDeg);
+                Line(line);
+                Arc(radius, -side * 2f * angleDeg);
+                Line(line);
+                Arc(radius, side * angleDeg);
             }
 
             /// <summary>いまの位置から target までまっすぐ（向きはそちらへ変わる。少しずれを直すため）。</summary>

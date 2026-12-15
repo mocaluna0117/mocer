@@ -87,7 +87,8 @@ namespace Mocer.Race
         // AI の単独走行から決めた（S = 走り屋より約3秒速い、A = 中級より約3秒速い、B = ルーキーと同じくらい）。
         // 2026-12-02: 走り屋 2:24.3 / 中級 2:32.9 / ルーキー 2:44.6 → S 141 / A 150 / B 165。
         // 2026-12-05: 駆動ロスを入れて AI が約 1.3 秒遅くなった（走り屋 2:25.7 / 中級 2:34.2 / ルーキー 2:45.7）ので、それぞれ 1 秒ゆるめた
-        const float TougeThresholdS = 142f, TougeThresholdA = 151f, TougeThresholdB = 166f;
+        // 2026-12-16: 霧坂にコーナーを足した（v4）。走り屋 2:28.5 / 中級 2:34.5 / ルーキー 2:43.9 → 同じ決まりで S 146 / A 152 / B 164
+        const float TougeThresholdS = 146f, TougeThresholdA = 152f, TougeThresholdB = 164f;
 
         /// <summary>
         /// そのコースのイベント（タイムアタックとドリフト）。

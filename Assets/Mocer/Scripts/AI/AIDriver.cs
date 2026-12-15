@@ -586,7 +586,7 @@ namespace Mocer.AI
             {
                 float here = Mathf.Abs(path.Evaluate(p.distance).curvature);
                 float soon = MaxCurvature(path, p.distance + v * 0.5f);
-                if (soon > 1f / 22f && here < soon * 0.7f && Mathf.Abs(Car.BodySlipAngleDeg) < 5f) // ヘアピン（半径22m未満）だけ
+                if (soon > HairpinCurvature && here < soon * 0.7f && Mathf.Abs(Car.BodySlipAngleDeg) < 5f) // ヘアピンだけ
                 {
                     flickLeft = 0.3f;
                     sinceFlick = 0f;
@@ -632,7 +632,7 @@ namespace Mocer.AI
             // 雨やすり減ったタイヤのときも除く（グリップが低いと、ブレーキで速さを落とさないとはみ出すため）
             // ドリフトで回るヘアピンの手前も除く（しっかり速さを落としてから、サイドブレーキで向きを変えるため）
             bool recovering = sinceFlick < driftHoldSeconds + 1.2f;
-            bool hairpinAhead = skill.driftHairpins && MaxCurvature(path, p.distance + v * 1.5f) > 1f / 22f;
+            bool hairpinAhead = skill.driftHairpins && MaxCurvature(path, p.distance + v * 1.5f) > HairpinCurvature;
             if (!recovering && !hairpinAhead && goodGrip && v > 5f && slide > 4f) cmd.brake *= Mathf.Clamp01(1f - (slide - 4f) / 6f);
 
             // ---- すぐ前の車にふさがれて動けない: バックして、空いている側から抜ける ----
@@ -787,6 +787,13 @@ namespace Mocer.AI
             }
             return true;
         }
+
+        /// <summary>
+        /// ヘアピンとみなす曲がり具合（半径 30m 未満）。峠のヘアピンは半径 28m で作ってある。
+        /// 2026-12-16 までは半径 22m 未満だった（前半のヘアピンを点で置いていたころは、つなぎ目が 22m 未満になっていた。
+        /// なめらかな円弧で描き直したら見つからなくなった）。
+        /// </summary>
+        const float HairpinCurvature = 1f / 30f;
 
         static float MaxCurvature(TrackPath path, float at)
         {

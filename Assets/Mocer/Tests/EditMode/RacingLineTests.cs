@@ -27,9 +27,39 @@ namespace Mocer.Tests
                     widest = Mathf.Max(widest, Mathf.Abs(l));
                 }
                 Debug.Log($"[LINE] {def.displayName}: 一番きつい半径 ライン {line.MinRadius():0.0}m / 中心線 {path.MinRadius():0.0}m、横へ最大 {widest:0.0}m（限界 {line.limit:0.0}m）");
+                // ラインのきつい所を 5 つ、場所と中心線の半径と並べて出す（コースを変えたときに確かめるため）
+                var order = new System.Collections.Generic.List<int>();
+                for (int i = 0; i < line.Count; i++) order.Add(i);
+                order.Sort((a, b) => line.radius[a].CompareTo(line.radius[b]));
+                var sb = new System.Text.StringBuilder();
+                int shown = 0; float lastD = -1000f;
+                foreach (int i in order)
+                {
+                    float d = path.frames[i].distance;
+                    if (Mathf.Abs(d - lastD) < 30f) continue;
+                    sb.Append($" {d:0}m ライン{line.radius[i]:0.0}/中心線{1f / Mathf.Max(Mathf.Abs(path.frames[i].curvature), 1e-4f):0.0}");
+                    lastD = d;
+                    if (++shown >= 5) break;
+                }
+                Debug.Log($"[LINE] {def.displayName}: きつい所{sb}");
                 Assert.Greater(widest, line.limit * 0.8f, $"{def.displayName}: 道幅を使ってアウト・イン・アウトに走る");
-                // 2026-12-08 に峠を 12m に広げてからは、ヘアピンで内側いっぱいを通るので、いちばんきつい所は中心線より 3% ほどゆるいだけ（前は 1 割以上）
-                Assert.Greater(line.MinRadius(), path.MinRadius() * 1.02f, $"{def.displayName}: 中心線よりゆるく曲がれる");
+
+                // コース全体で、ラインの曲がり具合（曲率の 2 乗の合計）が中心線より小さい = 全体として中心線よりゆるく曲がれる。
+                // 2026-12-16 までは「ラインのいちばんきつい所が、中心線のいちばんきつい所より 2% ゆるい」で比べていた。
+                // ところが 180° のヘアピンでは、ラインは内側いっぱい（半径 28m − 4.3m ≈ 23.6m）を回るので、その場所だけは
+                // 中心線よりきつい（後半のヘアピン 4・5 は前からそうだった）。前半のヘアピンを点で置いていたころは、中心線のほうに
+                // もっときつい所があったので通っていたが、ヘアピンもなめらかな円弧で描いたら比べ方が成り立たなくなった。
+                float lineEnergy = 0f, centerEnergy = 0f;
+                for (int i = 0; i < line.Count; i++)
+                {
+                    float kl = 1f / line.radius[i];
+                    float kc = path.frames[i].curvature;
+                    lineEnergy += kl * kl;
+                    centerEnergy += kc * kc;
+                }
+                Debug.Log($"[LINE] {def.displayName}: 曲がり具合の合計 ライン {lineEnergy:0.000} / 中心線 {centerEnergy:0.000}（{lineEnergy / centerEnergy:0.00} 倍）");
+                Assert.Less(lineEnergy, centerEnergy * 0.8f, $"{def.displayName}: 全体として中心線よりゆるく曲がれる");
+                Assert.Greater(line.MinRadius(), path.MinRadius() * 0.9f, $"{def.displayName}: いちばんきつい所も、中心線より大きくきつくはならない");
             }
         }
 
