@@ -98,6 +98,44 @@ namespace Mocer.AI
         /// <summary>シフトダウンが回りすぎで断られたとき、次に試すまでの秒数（ふつうは 0.4 秒ごと）。</summary>
         public float shiftRetrySeconds = 0.4f;
 
+        /// <summary>操作の遅れ [秒]。ドリフト中（補助を通す間）のキーの直しを、決めてからこの秒数のあいだ変えずに押し続ける（人の反応の遅さの代わり。0 = 遅れなし）。</summary>
+        public float reactionSeconds;
+
+        /// <summary>腕前の段階（E〜SS。空ならいまの設定のまま）。</summary>
+        public string Tier { get; private set; } = "";
+
+        /// <summary>
+        /// 腕前の段階（レースの AI の AISkill.Tiers と同じ E〜SS）に合わせて、走り方を決める（2026-12-17、Claude の案。ユーザーの確かめ待ち）。
+        /// 低い段階ほど角度が浅い（採点は 35° までは深いほど点が高く、浅いとドリフトが途中で抜けやすい）。A は出口の見張りを、S と SS は
+        /// 反対向きのコーナーへのつなぎ（振り返し）も覚えている。S と SS は同じ（いまの AI の上限。上の差は車で付ける）。
+        /// 湾岸 1 周を 16 通りずつ走らせた中央（Yogiri 280R）: E 約 2,300・D 約 4,400・C 約 10,600・B 約 13,700・A 約 15,000・S/SS 約 14,800〜15,200 点。
+        /// 試して外したもの: 操作の遅れ（reactionSeconds）は 0.05 秒で約 16,000 → 2,600 点に崩れた。入る速さを ×1.0 にすると、目標の速さを
+        /// 上からなぞるので入る条件をほとんど満たさない。急なコーナーだけドリフトさせると、いちばん点の取れる 642m の左 R68 を外して点が崩れる。
+        /// SS をさらに上げる案（入る速さ ×1.15・見込む横の力 0.9）は、どちらも悪くなった。
+        /// </summary>
+        public void ApplyTier(string tier)
+        {
+            Tier = tier;
+            switch (tier)
+            {
+                case "E": Set(22f, 100f, false, 0f); break;
+                case "D": Set(26f, 100f, false, 0f); break;
+                case "C": Set(30f, 100f, false, 0f); break;
+                case "B": Set(33f, 100f, false, 0f); break;
+                case "A": Set(35f, 100f, true, 0f); break;
+                case "S": Set(35f, 100f, true, 1.8f); break;
+                default: Set(35f, 100f, true, 1.8f); Tier = "SS"; break;
+            }
+
+            void Set(float angle, float maxRadius, bool guard, float link)
+            {
+                targetAngle = angle;
+                minDriftCurvature = 1f / maxRadius;
+                exitLateralGuard = guard;
+                linkSeconds = link;
+            }
+        }
+
         public enum Phase { Grip, Entry, Hold, Exit, Recover, Link }
 
         /// <summary>いまの走り方。</summary>
@@ -136,6 +174,10 @@ namespace Mocer.AI
         float angleRate, lastAngle, lastAngleSign;
         float stuckTime, reverseLeft;
         int stuckAttempts;
+        RawInput heldRaw;          // 操作の遅れ: いま押し続けているキー
+        Phase heldPhase;
+        bool heldValid;
+        float sinceDecision = 9f;
 
         const float Gravity = 9.81f;
         const float EntrySeconds = 0.3f;
@@ -381,6 +423,21 @@ namespace Mocer.AI
                     break;
                 }
             }
+            // 操作の遅れ: 同じ走り方のあいだは、決めてから reactionSeconds が経つまで、前に決めたキーを押し続ける
+            // （走り方が変わったとき（サイドブレーキで入る・出口など）は、すぐに新しいキーにする）
+            if (!direct && reactionSeconds > 0f)
+            {
+                sinceDecision += dt;
+                if (heldValid && heldPhase == State && sinceDecision < reactionSeconds) raw = heldRaw;
+                else
+                {
+                    heldRaw = raw;
+                    heldPhase = State;
+                    heldValid = true;
+                    sinceDecision = 0f;
+                }
+            }
+            else heldValid = false;
             LastInput = raw;
             if (direct)
             {

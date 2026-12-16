@@ -227,6 +227,14 @@ namespace Mocer.Tests
                 ("つながない", a => a.linkSeconds = 0f),
                 ("見張りなし", a => a.exitLateralGuard = false),
                 ("速いシフト", a => a.shiftRetrySeconds = 0.1f),
+                // 腕前の段階（ApplyTier）
+                ("段階E", a => a.ApplyTier("E")),
+                ("段階D", a => a.ApplyTier("D")),
+                ("段階C", a => a.ApplyTier("C")),
+                ("段階B", a => a.ApplyTier("B")),
+                ("段階A", a => a.ApplyTier("A")),
+                ("段階S", a => a.ApplyTier("S")),
+                ("段階SS", a => a.ApplyTier("SS")),
             };
             string only = System.Environment.GetEnvironmentVariable("MOCER_DRIFT_CONFIGS"); // 例: "基本,押し上限なし"
             float[] jitter = { 0f, 0.3f, -0.3f, 0.6f, -0.6f, 0.9f, -0.9f, 1.2f, -1.2f, 1.5f, -1.5f, 1.8f, -1.8f, 2.1f, -2.1f, 2.4f };
@@ -287,6 +295,42 @@ namespace Mocer.Tests
                 }
             }
             Debug.Log("[SCENARIO] " + log);
+        }
+
+        /// <summary>
+        /// 腕前の段階（ApplyTier）は、上の段階ほど点が高い（湾岸 1 周を 8 通りずつ。中央の値で E < C < A、C < SS）。
+        /// A・S・SS の差は誤差の内（上の差は車で付ける）ので、そこは比べない。
+        /// </summary>
+        [UnityTest]
+        [Timeout(3600000)]
+        public IEnumerator 試作_ドリフトのAIの段階は_上ほど点が高い()
+        {
+            SkipUnlessTrial();
+            Mocer.Save.GameProfile.Current.money = 999999;
+            Mocer.Save.GameProfile.Current.story.cleared = true;
+            Mocer.Garage.GarageLogic.BuyCar(Mocer.Save.GameProfile.Current, "yogiri");
+            Mocer.Save.GameProfile.Save();
+            yield return RunOneLap(a => { }, new List<CornerStats>(), new RunResult(), 1); // 最初の 1 回は捨てる
+            float[] jitter = { 0f, 0.3f, -0.3f, 0.6f, -0.6f, 0.9f, -0.9f, 1.2f };
+            var medians = new Dictionary<string, long>();
+            var log = new StringBuilder("ドリフトの AI の段階（Yogiri 280R・湾岸 1 周・8 通りずつの中央）:");
+            foreach (string tier in new[] { "E", "C", "A", "SS" })
+            {
+                var scores = new List<long>();
+                foreach (float j in jitter)
+                {
+                    var r = new RunResult();
+                    yield return RunOneLap(a => { a.ApplyTier(tier); a.targetAngle += j; }, new List<CornerStats>(), r, 1);
+                    scores.Add(r.score);
+                }
+                scores.Sort();
+                medians[tier] = (scores[3] + scores[4]) / 2;
+                log.Append($" {tier} {medians[tier]:N0}");
+            }
+            Debug.Log("[SCENARIO] " + log);
+            Assert.Less(medians["E"], medians["C"], "E より C が高い");
+            Assert.Less(medians["C"], medians["A"], "C より A が高い");
+            Assert.Less(medians["C"], medians["SS"], "C より SS が高い");
         }
 
         [UnityTest]
