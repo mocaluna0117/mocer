@@ -53,10 +53,13 @@ namespace Mocer.Tests
             public string slides = "";
             public float wallClock;
             public float driftTime;
+            public long driftScore, bestChain;
+            public int chainsBanked, chainsFailed;
+            public string chains = "";
         }
 
         /// <summary>峠のシーンの車をAIに運転させて、ゴールまで走らせる（物理はテストから進める）。</summary>
-        static SoloResult SoloRun(AISkill skill, float maxSeconds = 400f)
+        static SoloResult SoloRun(AISkill skill, float maxSeconds = 400f, bool driftEvent = false)
         {
             var session = Object.FindAnyObjectByType<CourseSession>();
             var car = Object.FindAnyObjectByType<VehicleController>();
@@ -65,6 +68,8 @@ namespace Mocer.Tests
             car.externalStepping = true;
             session.externalStepping = true;
             session.Initialize();
+            // ドリフトの採点の走り（driftEvent）: モードをドリフトに切り替える
+            for (int i = 0; driftEvent && session.Mode != EventMode.Drift && i < 5; i++) session.SwitchMode();
             session.Restart();
             Physics.SyncTransforms();
             car.Powertrain.AutoShift = true;
@@ -83,6 +88,8 @@ namespace Mocer.Tests
             car.WallHit += impulse => r.slides += $"\n    壁: {clockForWall:0.0}s 距離{session.Progress.Distance:0}m 横{session.Progress.Lateral:+0.0;-0.0} {car.SpeedKmh:0}km/h 角度{car.BodySlipAngleDeg:0}° 舵{car.SteerAngleDeg:0}° 力{impulse:0}";
             float clock0 = Time.realtimeSinceStartup;
             float lastSlideLog = -9f;
+            bool chainWas = false;
+            long totalWas = 0;
             for (float t = 0f; t < maxSeconds; t += Dt)
             {
                 clockForWall = t;
@@ -90,6 +97,19 @@ namespace Mocer.Tests
                 car.Step(Dt);
                 Physics.Simulate(Dt);
                 session.Tick(Dt);
+                // ドリフトの連続（チェーン）が終わったら、点が入ったか（確定）・0 点になったか（失敗）を数える
+                DriftScorer drift = session.Drift;
+                if (driftEvent && drift != null)
+                {
+                    if (chainWas && !drift.ChainActive)
+                    {
+                        if (drift.Total > totalWas) { r.chainsBanked++; if (r.chains.Length < 1200) r.chains += $"\n    確定: {t:0.0}s 距離{session.Progress.Distance:0}m +{drift.Total - totalWas}点"; }
+                        else if (drift.LastBanked == 0 && drift.LastFailReason == "") { if (r.chains.Length < 1200) r.chains += $"\n    0 点で確定（短すぎた）: {t:0.0}s 距離{session.Progress.Distance:0}m"; }
+                        else { r.chainsFailed++; if (r.chains.Length < 1200) r.chains += $"\n    失敗: {t:0.0}s 距離{session.Progress.Distance:0}m {drift.LastFailReason}"; }
+                    }
+                    chainWas = drift.ChainActive;
+                    totalWas = drift.Total;
+                }
                 Vector3 local = car.transform.InverseTransformDirection(car.Body.linearVelocity);
                 float angle = Mathf.Atan2(-local.x, local.z) * Mathf.Rad2Deg;
                 if (Mathf.Abs(angle) > 110f && car.SpeedKmh > 10f) r.spun = true;
@@ -114,6 +134,11 @@ namespace Mocer.Tests
                 }
             }
             r.wallClock = Time.realtimeSinceStartup - clock0;
+            if (driftEvent && session.Drift != null)
+            {
+                r.driftScore = session.Result != null ? session.Result.score : session.Drift.Total;
+                r.bestChain = session.Drift.BestChain;
+            }
             r.recoveries = ai.Recoveries;
             r.flicks = ai.Flicks;
             foreach (float f in ai.FlickPlaces) r.slides += $"\n    サイドブレーキ: {f:0}m";
@@ -220,6 +245,40 @@ namespace Mocer.Tests
             Assert.Greater(drifting.flicks, 0, "（参考）ドリフトを使う設定にすれば、ヘアピンでサイドブレーキを使う");
             Assert.IsTrue(rain.finished && !rain.spun, "大雨でもスピンせずに走りきる");
             Assert.Greater(rain.time, results[2].time + 3f, "大雨では自分で速さを落とす");
+        }
+
+        /// <summary>
+        /// 調査（3 章の公式のドリフト大会の準備。2026-12-16）: いまの AI で、湾岸サーキットのドリフト（2 周・採点）を走ると何点か。
+        /// 御堂の車（Yogiri 280R）・SS の腕で、①ヘアピンのドリフト（driftHairpins。いまはどの強さでも使っていない）あり ②なし（グリップ）。
+        /// 湾岸のドリフトのランクの基準は S = 30 万点・A = 18 万点・B = 8 万点（CourseEvent）。数字はログ（[SCENARIO]）に出す。
+        /// 走りきることだけを確かめる（点の多い少ないは、ドリフトして点を出す AI を作るときの出発点として見る）。
+        /// </summary>
+        [UnityTest]
+        [Timeout(900000)]
+        public IEnumerator 調査_湾岸のドリフトの採点で_いまのAIは何点出るか()
+        {
+            var log = new StringBuilder("湾岸のドリフト（2 周・採点）を、いまの AI で（Yogiri 280R・SS）:");
+            var runs = new (string label, bool hairpins)[] { ("ヘアピンのドリフトあり", true), ("グリップだけ", false) };
+            var finished = new System.Collections.Generic.List<bool>();
+            foreach ((string label, bool hairpins) in runs)
+            {
+                TestProfileIsolation.ClearSave();
+                Mocer.Save.GameProfile.Current.money = 999999;
+                Mocer.Save.GameProfile.Current.story.cleared = true; // 御堂の車を買えるように
+                Mocer.Garage.GarageLogic.BuyCar(Mocer.Save.GameProfile.Current, "yogiri");
+                Mocer.Save.GameProfile.Save();
+                yield return Load("Circuit");
+                yield return null;
+                AISkill skill = AISkill.Tier("SS");
+                skill.driftHairpins = hairpins;
+                SoloResult r = SoloRun(skill, 500f, true);
+                string carName = Object.FindAnyObjectByType<VehicleController>().spec.displayName;
+                log.Append($"\n  {label}（{carName}）: {r.driftScore:N0} 点（いちばん長い連続 {r.bestChain:N0} 点・確定 {r.chainsBanked} 回・失敗 {r.chainsFailed} 回） {Describe(r)}{r.chains}{r.slides}");
+                finished.Add(r.finished);
+                yield return Unload();
+            }
+            Debug.Log("[SCENARIO] " + log);
+            CollectionAssert.DoesNotContain(finished, false, "走りきる");
         }
     }
 }
