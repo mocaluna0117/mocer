@@ -42,6 +42,20 @@ namespace Mocer.AI
         public float maxSpeed = 160f / 3.6f;
         /// <summary>ドリフトに入ってよい速さ（ドリフトで回れる速さの何倍まで）。</summary>
         public float entrySpeedFactor = 1.1f;
+        /// <summary>入ってよい速さを、何 m 先までのいちばん急な所で決めるか（短いと、奥で急になるコーナーに速すぎて入る）。</summary>
+        public float entryLookMeters = 40f;
+        /// <summary>直線で目標の速さを超えたとき、1 m/s ごとにどれだけブレーキを踏むか。</summary>
+        public float brakeGain = 0.4f;
+        /// <summary>コーナーの手前で、道の真ん中から外側へ何 m 寄るか。</summary>
+        public float entryLateral = 3f;
+        /// <summary>もうコーナーの中にいる（グリップのまま、ドリフトに入る速さまで落ちるのを待っている）ときは、外ではなく少し内を狙うか。
+        /// 外を狙い続けると、入る前に外の縁まで流れていた。湾岸 1 周を 8 通りずつ 2 回走り比べて、点は同じくらい（中央 13,413・13,728 点、
+        /// 切は 13,640・14,164 点）だが、1 周が約 12 秒速く、失敗・立て直しが 2 割減った（2026-12-17）。</summary>
+        public bool gripCornerAware = true;
+        /// <summary>ドリフトに入ってよいギアは、driftGear から何段上まで（0 = driftGear のときだけ）。</summary>
+        public int entryGearsAbove = 1;
+        /// <summary>直線で寄るとき、横に流れる勢いを何秒ぶん見込むか（外へ寄りすぎない。0 = 見込まない）。</summary>
+        public float gripLateralDamp = 0f;
         /// <summary>コーナーの中で、曲がるキーをどれだけ押すか（1 = いっぱい）。</summary>
         public float holdSteer = 0.8f;
         /// <summary>内側へ 1m 寄りすぎるごとに、曲がるキーをどれだけゆるめるか。</summary>
@@ -50,10 +64,29 @@ namespace Mocer.AI
         public float angleSteerGain = 0.02f;
         /// <summary>コーナーの手前で、このギアまで落とす。</summary>
         public int driftGear = 2;
+        /// <summary>これより遅いときは、ドリフトに入らずグリップで回る [m/s]（ユーザーの記録のドリフトは 42km/h から。
+        /// 立て直しのあとの 1 速・30km/h で入ると、すぐ反対側の外へ出ていた。2026-12-17）。</summary>
+        public float minEntrySpeed = 40f / 3.6f;
         /// <summary>コーナーの終わりを、何秒先の道で見るか（早めに車をまっすぐへ戻し始める）。</summary>
         public float exitLookSeconds = 0.4f;
         /// <summary>内側へのずれを、何秒先まで見込むか。</summary>
         public float inwardPredictSeconds = 1.2f;
+        /// <summary>ドリフト中に目指す横の位置（道の真ん中から内側へ何 m）。</summary>
+        public float holdLateral = 2f;
+        /// <summary>外へふくらんだとき、曲がるキーを押し足す量の上限（押し足しすぎて回らないように。大きい = 上限なし。
+        /// 湾岸 1 周を 4 通りずつ走り比べて、上限なしは中央 913 点、0.4 は 8,303 点。0.25 は 0.4 より少し悪かった。2026-12-17）。
+        /// 内側へ寄りすぎたときにゆるめる量には、上限を付けない（付けると、内へ切れ込んで道の外へ出た。2026-12-17）。</summary>
+        public float outwardLimit = 0.4f;
+        /// <summary>角度の勢い（増える速さ）を何秒ぶん見込むか（回りすぎる前に、曲がるキーをゆるめる。0 = 見込まない）。
+        /// 湾岸 1 周を 8 通りずつ走り比べて、0 → 0.25 で中央 13,168 → 14,164 点・平均 12,071 → 14,733 点（2026-12-17）。</summary>
+        public float anglePredictSeconds = 0.25f;
+        /// <summary>ドリフト中、少し先の道で回れる速さの何倍を超えたら、アクセルを戻すか（大きい = 戻さない）。</summary>
+        public float holdSpeedFactor = 99f;
+        /// <summary>ドリフト中の速さを決める「少し先」を、何秒先まで見るか（その間のいちばん急な所で決める）。</summary>
+        public float holdLookSeconds = 0.5f;
+        /// <summary>立て直し中、滑りが小さいうちは道へ戻る向きにハンドルを切るか（切 = 前輪を進む向きにそろえるだけ。
+        /// 切のときは、外へ流れながら芝まで出ていた。湾岸 1 周を 4 通りずつ走り比べて、切は中央 3,056 点、入は 8,303 点。2026-12-17）。</summary>
+        public bool recoverTowardTrack = true;
         /// <summary>道がゆるくなるほど、曲がるキーをゆるめるか。</summary>
         public bool useTaper = true;
 
@@ -71,6 +104,10 @@ namespace Mocer.AI
         public int Transitions { get; private set; }
         /// <summary>立て直した回数（コースの外へ出た・回った）。</summary>
         public int Recoveries { get; private set; }
+        /// <summary>止まって動けず、バックした回数。</summary>
+        public int Reversals { get; private set; }
+        /// <summary>バックしても抜けられず、コースへ戻した回数（人の R と同じ）。</summary>
+        public int Resets { get; private set; }
         /// <summary>いま目指している速さ [m/s]。</summary>
         public float TargetSpeed { get; private set; }
         /// <summary>直前に押したキー（テスト・調べ用）。</summary>
@@ -83,6 +120,9 @@ namespace Mocer.AI
         readonly DriveAssist assist = new DriveAssist();
         readonly ControlProfile profile;
         float phaseTime, lowAngleTime, latVel, lastLat, sinceShift = 9f;
+        float angleRate, lastAngle, lastAngleSign;
+        float stuckTime, reverseLeft;
+        int stuckAttempts;
 
         const float Gravity = 9.81f;
         const float EntrySeconds = 0.3f;
@@ -119,7 +159,19 @@ namespace Mocer.AI
             float aheadSign = Mathf.Sign(ahead);
             bool cornerAhead = Mathf.Abs(ahead) > minDriftCurvature;
             float slip = car.BodySlipAngleDeg;
-            DriftAngle = -slip * (State == Phase.Grip || State == Phase.Recover ? aheadSign : Direction);
+            float angleSign = State == Phase.Grip || State == Phase.Recover ? aheadSign : Direction;
+            DriftAngle = -slip * angleSign;
+            if (angleSign != lastAngleSign)
+            {
+                // 角度を測る向きが変わった: 勢いを 0 から測り直す（符号が変わったぶんを、勢いと見間違えない）
+                lastAngleSign = angleSign;
+                lastAngle = DriftAngle;
+                angleRate = 0f;
+            }
+            // 角度の勢い [度/秒]（なめらかにする）
+            float rawRate = dt > 0f ? (DriftAngle - lastAngle) / dt : 0f;
+            angleRate = Mathf.Lerp(angleRate, Mathf.Clamp(rawRate, -400f, 400f), Mathf.Clamp01(dt * 15f));
+            lastAngle = DriftAngle;
             TargetSpeed = PlanSpeed(d, v);
 
             // コースの外へ大きく出た・回った: 立て直す
@@ -131,24 +183,33 @@ namespace Mocer.AI
 
             var raw = new RawInput();
             bool direct = false; // true = 補助を通さず、そのまま車へ渡す
+            bool recoverSteer = false; // true = 立て直し中（滑りが小さいうちは、道へ戻る向きを優先する）
             switch (State)
             {
                 case Phase.Grip:
                 {
                     // コーナーが近いときは外側へ寄る（ドリフトで回る弧を大きく取る）
                     float soon = Curvature(d + Mathf.Max(20f, v * 2f));
-                    float latTarget = Mathf.Abs(soon) > minDriftCurvature ? -Mathf.Sign(soon) * (halfWidth - 3f) : 0f;
+                    float latTarget = Mathf.Abs(soon) > minDriftCurvature ? -Mathf.Sign(soon) * entryLateral : 0f;
+                    float hereK = Curvature(d);
+                    if (gripCornerAware && Mathf.Abs(hereK) > minDriftCurvature) latTarget = Mathf.Sign(hereK) * 1f; // もうコーナーの中: 少し内へ
+                    // 横へ流れているぶんだけ、狙う所を反対へずらす（前のコーナーの勢いで、外へ行き過ぎない）
+                    latTarget = Mathf.Clamp(latTarget - latVel * gripLateralDamp, -(halfWidth - 1.5f), halfWidth - 1.5f);
                     raw.steer = Pursuit(d, v, latTarget);
                     SpeedControl(ref raw, v, TargetSpeed);
                     direct = true; // 直線は、ハンドルを直接切る（補助を通すと、道に沿う細かいハンドルが効きにくい）
                     // コーナーの手前の減速中に、2 速まで 1 段ずつ落とす（人の Q と同じ。回りすぎるギアは車のほうが受け付けない）
-                    if (raw.brake > 0.1f && car.Powertrain.Gear > driftGear && sinceShift > 0.4f && Mathf.Abs(soon) > minDriftCurvature)
+                    // （ブレーキの量では決めない。目標の速さに遅れずに落とせているときは、踏む量が小さく、落とし忘れた。2026-12-17）
+                    bool slowing = raw.brake > 0.02f || raw.throttle < 0.35f;
+                    if (slowing && car.Powertrain.Gear > driftGear && sinceShift > 0.4f && Mathf.Abs(soon) > minDriftCurvature)
                     {
                         car.ShiftDown();
                         sinceShift = 0f;
                     }
                     // ドリフトで回れる速さまで落ちてから入る（速すぎるとサイドブレーキで回ってしまう）
-                    if (cornerAhead && v > 30f / 3.6f && v < CornerSpeed(d) * entrySpeedFactor && Mathf.Abs(slip) < 8f)
+                    int gear = car.Powertrain.Gear;
+                    bool gearOk = gear >= driftGear && gear <= driftGear + entryGearsAbove;
+                    if (cornerAhead && v >= minEntrySpeed && gearOk && v < CornerSpeed(d, entryLookMeters) * entrySpeedFactor && Mathf.Abs(slip) < 8f)
                     {
                         Direction = aheadSign;
                         SetState(Phase.Entry);
@@ -175,6 +236,8 @@ namespace Mocer.AI
                         Transitions++;
                         SetState(Phase.Hold);
                         DriftAngle = -slip * Direction;
+                        lastAngle = DriftAngle;
+                        angleRate = 0f;
                     }
                     // コーナーが終わる: まっすぐに戻す
                     float exitCheck = Curvature(d + Mathf.Max(4f, v * exitLookSeconds));
@@ -184,7 +247,7 @@ namespace Mocer.AI
                         goto case Phase.Exit;
                     }
                     // 内側へ寄りすぎていれば +（いまの横の動きから、少し先の位置を見込む）。目標は内側へ 2m
-                    float inward = Direction * (lat + latVel * inwardPredictSeconds - Direction * 2f);
+                    float inward = Direction * (lat + latVel * inwardPredictSeconds - Direction * holdLateral);
                     float taper = 1f;
                     if (useTaper)
                     {
@@ -192,12 +255,21 @@ namespace Mocer.AI
                         float k = Mathf.Abs(Curvature(d + Mathf.Max(8f, v * 0.6f)));
                         taper = Mathf.Clamp01((k - 0.5f * minDriftCurvature) / (1.5f * minDriftCurvature));
                     }
-                    float key = holdSteer * taper - inwardGain * inward + angleSteerGain * (targetAngle - DriftAngle);
+                    // 角度は、勢いを見込んだ少し先の角度で見る（勢いよく増えているときは、深くなる前にゆるめる）
+                    float angleSoon = DriftAngle + angleRate * anglePredictSeconds;
+                    float lateralTerm = Mathf.Max(inwardGain * inward, -outwardLimit);
+                    float key = holdSteer * taper - lateralTerm + angleSteerGain * (targetAngle - angleSoon);
+                    if (angleSoon > targetAngle + 15f) key = Mathf.Min(key, 0f); // 回りすぎ: 押さずに、補助のカウンターに任せる
                     raw.steer = Direction * Mathf.Clamp(key, -0.5f, 1f);
-                    raw.throttle = DriftAngle > targetAngle + 15f ? 0.6f : 1f; // 深すぎたら少し戻す
+                    raw.throttle = angleSoon > targetAngle + 15f ? 0.6f : 1f; // 深すぎたら少し戻す
+                    // いまの道で回れる速さより速い（外へふくらむ）: アクセルを戻して速さを落とす
+                    float holdK = 0f;
+                    for (float x = 6f; x <= Mathf.Max(6f, v * holdLookSeconds); x += 4f) holdK = Mathf.Max(holdK, Mathf.Abs(Curvature(d + x)));
+                    float holdSpeed = Mathf.Sqrt(driftMu * Gravity / Mathf.Max(holdK, 1e-4f));
+                    if (v > holdSpeed * holdSpeedFactor) raw.throttle = Mathf.Min(raw.throttle, 0.5f);
                     // 角度が抜けてしまった（グリップが戻った）: まだコーナーの中なら、もう一度サイドブレーキで入る
                     lowAngleTime = Mathf.Abs(DriftAngle) < 6f && cornerAhead ? lowAngleTime + dt : 0f;
-                    if (lowAngleTime > 0.5f && v > 30f / 3.6f)
+                    if (lowAngleTime > 0.5f && v >= minEntrySpeed)
                     {
                         SetState(Phase.Entry);
                         Entries++;
@@ -220,12 +292,52 @@ namespace Mocer.AI
                 }
                 case Phase.Recover:
                 {
-                    // ゆっくり道の真ん中へ戻る
-                    raw.steer = Pursuit(d, v, 0f);
+                    // 止まったまま動けない（壁やタイヤバリアに押し付けている）: バックして離れる。同じ所で 3 回バックしても抜けなければ、
+                    // 人の R と同じく道の上へ戻す（車を戻し、補助を最初の状態にする。PlayerDriverInput の R と同じ）
+                    if (car.SpeedKmh > 10f) stuckAttempts = 0;
+                    stuckTime = car.SpeedKmh < 3f && reverseLeft <= 0f ? stuckTime + dt : 0f;
+                    if (stuckTime > 1.5f)
+                    {
+                        stuckTime = 0f;
+                        stuckAttempts++;
+                        if (stuckAttempts >= 3)
+                        {
+                            car.ResetInPlace();
+                            assist.Reset();
+                            stuckAttempts = 0;
+                            Resets++;
+                        }
+                        else
+                        {
+                            reverseLeft = 3f; // AT がバックに入るまでに約 1 秒かかるので、長めに
+                            Reversals++;
+                        }
+                    }
+                    if (reverseLeft > 0f)
+                    {
+                        // AT は、止まってブレーキを踏み続けるとバックに入り、バック中はブレーキがアクセルになる（人と同じ操作）。
+                        // バックすると、切った向きと逆へ前が向くので、道の真ん中へ向けたい向きと逆へ切る
+                        reverseLeft -= dt;
+                        float toCenter = -Mathf.Sign(lat);
+                        float facing = Mathf.Sign(Vector3.Dot(car.transform.forward, path.Evaluate(path.WrapDistance(d)).forward));
+                        LastInput = raw;
+                        return new DriverCommand { brake = car.ForwardSpeed < -2.5f ? 0f : 0.8f, steer = -toCenter * facing };
+                    }
+                    // 道へ戻る。道の外にいるときは、真ん中ではなく近い側の車線を、離れているほど遠くに狙う
+                    // （真ん中の 8m 先を狙うと、道を真横に横切って、そのまま反対側の外へ出ていた。2026-12-17）
+                    float back = Mathf.Abs(lat) > halfWidth - 2.5f ? Mathf.Sign(lat) * (halfWidth - 2.5f) : lat;
+                    raw.steer = Pursuit(d, v, back, 1.5f * Mathf.Abs(lat - back));
                     if (v > 30f / 3.6f) raw.brake = 0.5f;
                     else raw.throttle = 0.5f;
                     direct = true;
-                    if (Mathf.Abs(lat) < halfWidth - 1f && Mathf.Abs(slip) < 10f && phaseTime > 0.5f) SetState(Phase.Grip);
+                    recoverSteer = true;
+                    // 終えるのは、道の上で、車が道に沿って向き、横へ流れていないとき
+                    float heading = Vector3.SignedAngle(path.Evaluate(path.WrapDistance(d)).forward, Vector3.ProjectOnPlane(car.transform.forward, Vector3.up), Vector3.up);
+                    if (Mathf.Abs(lat) < halfWidth - 1f && Mathf.Abs(slip) < 10f && phaseTime > 0.5f && Mathf.Abs(heading) < 20f && Mathf.Abs(latVel) < 3f)
+                    {
+                        stuckAttempts = 0;
+                        SetState(Phase.Grip);
+                    }
                     break;
                 }
             }
@@ -236,7 +348,10 @@ namespace Mocer.AI
                 var cmd = new DriverCommand { steer = raw.steer, throttle = raw.throttle, brake = raw.brake, handbrake = raw.handbrake };
                 if (Mathf.Abs(slip) > 6f)
                 {
-                    cmd.steer = Mathf.Clamp(car.FrontAxleSlipAngleDeg / MaxSteer, -1f, 1f);
+                    // 前輪を進む向きにそろえる（カウンター）。立て直し中で滑りが小さいうちは、道へ戻る向きも混ぜる
+                    float align = Mathf.Clamp(car.FrontAxleSlipAngleDeg / MaxSteer, -1f, 1f);
+                    float mix = recoverSteer && recoverTowardTrack ? Mathf.Clamp01((25f - Mathf.Abs(slip)) / 15f) * 0.6f : 0f;
+                    cmd.steer = Mathf.Clamp(Mathf.Lerp(align, raw.steer, mix), -1f, 1f);
                     cmd.throttle = Mathf.Min(cmd.throttle, 0.3f);
                 }
                 return cmd;
@@ -271,28 +386,28 @@ namespace Mocer.AI
             return target;
         }
 
-        /// <summary>すぐ先（40m）のコーナーを、ドリフトで回れる速さ [m/s]。</summary>
-        float CornerSpeed(float d)
+        /// <summary>すぐ先（meters m まで）のいちばん急な所を、ドリフトで回れる速さ [m/s]。</summary>
+        float CornerSpeed(float d, float meters)
         {
             float k = 0f;
-            for (float x = 0f; x <= 40f; x += 4f) k = Mathf.Max(k, Mathf.Abs(Curvature(d + x)));
+            for (float x = 0f; x <= meters; x += 4f) k = Mathf.Max(k, Mathf.Abs(Curvature(d + x)));
             return Mathf.Sqrt(driftMu * Gravity / Mathf.Max(k, 1e-4f));
         }
 
-        static void SpeedControl(ref RawInput raw, float v, float target)
+        void SpeedControl(ref RawInput raw, float v, float target)
         {
             if (v > target)
             {
-                raw.brake = Mathf.Clamp((v - target) * 0.4f, 0f, 1f);
+                raw.brake = Mathf.Clamp((v - target) * brakeGain, 0f, 1f);
                 raw.throttle = 0f;
             }
             else raw.throttle = Mathf.Clamp((target - v) * 0.3f + 0.3f, 0f, 1f);
         }
 
-        /// <summary>先の点（横に latTarget ずらした所）へ向かう、曲がるキーの押し方（-1〜1。追いかけ方式）。</summary>
-        float Pursuit(float d, float v, float latTarget)
+        /// <summary>先の点（横に latTarget ずらした所）へ向かう、曲がるキーの押し方（-1〜1。追いかけ方式）。extraLook だけ遠くを見る。</summary>
+        float Pursuit(float d, float v, float latTarget, float extraLook = 0f)
         {
-            float look = Mathf.Max(8f, v * 0.9f);
+            float look = Mathf.Max(8f, v * 0.9f) + extraLook;
             TrackFrame f = path.Evaluate(path.WrapDistance(d + look));
             Vector3 local = car.transform.InverseTransformPoint(f.position + f.right * latTarget);
             float alpha = Mathf.Atan2(local.x, Mathf.Max(local.z, 0.1f));
