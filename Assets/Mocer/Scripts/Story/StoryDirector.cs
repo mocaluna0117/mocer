@@ -15,6 +15,7 @@ namespace Mocer.Story
     ///   賭けのゼロヨン（2 章）: ゼロヨンのシーンを読み込み、StoryDrag を付ける（相手の車・腕・賭け金・台詞）
     ///   借りを返す（2 章）: 舞台のシーンで StoryRepayView を出す
     ///   サーキットの公式戦（3 章）: サーキットレースのシーンを読み込み、StoryRace を付ける（相手 5 台の車・腕・罰則・台詞）
+    ///   公式のドリフト大会（3 章）: サーキット（湾岸）のシーンを読み込み、StoryContest を付ける（相手の点・1 周を 2 本・罰則・台詞）
     ///   章を終えたら、次の章があればそのまま続ける（章の名前を出して、次の章の最初から）
     /// 進みは出来事の最初でセーブする。途中でタイトルへ戻ったら、次はその出来事の最初から。
     /// </summary>
@@ -43,6 +44,8 @@ namespace Mocer.Story
         public StoryBattle Battle { get; private set; }
         public StoryDrag Drag { get; private set; }
         public StoryRace Race { get; private set; }
+        /// <summary>いま動いている公式のドリフト大会（3 章。無ければ null）。</summary>
+        public StoryContest Contest { get; private set; }
         public StoryRepayView Repay { get; private set; }
 
         /// <summary>この章の台詞。</summary>
@@ -192,7 +195,8 @@ namespace Mocer.Story
                     case StepKind.Drive:
                     case StepKind.Battle:
                     case StepKind.Drag:
-                    case StepKind.Race: yield return RunDrive(CurrentStep); break;
+                    case StepKind.Race:
+                    case StepKind.Contest: yield return RunDrive(CurrentStep); break;
                     case StepKind.ChooseCar: yield return RunChooseCar(); break;
                 }
                 if (aborted) yield break;
@@ -222,7 +226,7 @@ namespace Mocer.Story
         IEnumerator RunTune()
         {
             yield return EnsureStage();
-            Tune = StoryTuneView.Show(Script);
+            Tune = StoryTuneView.Show(Script, CurrentStep != null ? CurrentStep.tuneParts : null);
             while (!Tune.Done && !aborted)
             {
                 if (AutoSkipTalk) break; // テスト: 何も買わずに進む
@@ -286,12 +290,14 @@ namespace Mocer.Story
             Battle = null;
             Drag = null;
             Race = null;
+            Contest = null;
             SceneManager.LoadScene(step.Scene);
             while (!driveDone && !aborted) yield return null;
             Drive = null;
             Battle = null;
             Drag = null;
             Race = null;
+            Contest = null;
         }
 
         /// <summary>走る出来事の目標を、すべてこなした（StoryDrive が呼ぶ）。</summary>
@@ -337,6 +343,16 @@ namespace Mocer.Story
                 SceneManager.MoveGameObjectToScene(go, scene);
                 Race = go.AddComponent<StoryRace>();
                 Race.Setup(CurrentStep.race, Script, this);
+                if (AutoFinishDrive) driveDone = true;
+                return;
+            }
+            if (CurrentStep != null && CurrentStep.kind == StepKind.Contest && scene.name == CurrentStep.Scene)
+            {
+                // 公式のドリフト大会（やり直しで読み込み直したときも）→ 相手の点・罰則・天気・1 周を入れる（シーンの物の Start より前）
+                var go = new GameObject("StoryContest");
+                SceneManager.MoveGameObjectToScene(go, scene);
+                Contest = go.AddComponent<StoryContest>();
+                Contest.Setup(CurrentStep.contest, Script, this);
                 if (AutoFinishDrive) driveDone = true;
                 return;
             }

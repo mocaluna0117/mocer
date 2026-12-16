@@ -31,16 +31,19 @@ namespace Mocer.Story
         }
 
         StoryScript script;
+        string[] partIds; // 並べる中古の部品（null なら StoryChapters.TuneParts）
         readonly List<Item> parts = new List<Item>();
         readonly List<Button> buttons = new List<Button>();
         Text moneyText, descText, commentText;
         int selected;
 
-        public static StoryTuneView Show(StoryScript script)
+        /// <param name="partIds">並べる中古の部品（null なら 1 章からの StoryChapters.TuneParts。3 章の大会の前は ContestTuneParts）</param>
+        public static StoryTuneView Show(StoryScript script, string[] partIds = null)
         {
             var go = new GameObject("StoryTuneView");
             var view = go.AddComponent<StoryTuneView>();
             view.script = script ?? new StoryScript();
+            view.partIds = partIds;
             view.Build();
             return view;
         }
@@ -83,7 +86,7 @@ namespace Mocer.Story
 
         void Build()
         {
-            foreach (string id in StoryChapters.TuneParts)
+            foreach (string id in partIds ?? StoryChapters.TuneParts)
             {
                 TireCompound t = TireFor(id);
                 if (t != null) { parts.Add(new Item { id = t.id, name = "タイヤ（" + t.name + "）", description = t.description, price = t.price, tire = true }); continue; }

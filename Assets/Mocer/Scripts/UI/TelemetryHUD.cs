@@ -36,6 +36,15 @@ namespace Mocer.Hud
         [System.NonSerialized] public bool hideMoneyAndWeather;
 
         /// <summary>
+        /// 上の中央のタイムの欄の、自己ベストの行に代わりに出す文（null ならふだんどおり）。ストーリーのドリフト大会（StoryContest）が
+        /// 「1 本目 / 2 本・コースアウト 0 回」を出す（大会は自己ベストと関係が無いため）。
+        /// </summary>
+        [System.NonSerialized] public string storyNote;
+
+        /// <summary>ストーリーの走りで、タイムの欄のいちばん下に出す知らせ（null なら「R=コースに戻る」）。大会は R が罰則になることを出す。</summary>
+        [System.NonSerialized] public string storyStatus;
+
+        /// <summary>
         /// ゼロヨンの並べ方（2026-12-16。DragHUD が入れる）。左上の細かい計器（速度・回転・ブースト・入力など）と左下のタイヤの欄を隠し、
         /// 天気とお金の欄を左上へ移して、ゼロヨンの板の色（裏の暖かい黒）にする。速度・回転・ギアは、ゼロヨンの針の回転計が出す。
         /// </summary>
@@ -277,7 +286,7 @@ namespace Mocer.Hud
             bool loop = session.Definition.closed;
             bool running = timer.Phase == TimingPhase.Running && session.Result == null;
             string place = !running ? ""
-                : loop ? $"LAP {Mathf.Min(timer.Lap, ev.laps)}/{ev.laps}"
+                : loop ? $"LAP {Mathf.Min(timer.Lap, session.Laps)}/{session.Laps}"
                 : $"ゴールまで {session.RemainingDistance / 1000f:0.00}km";
             timingTitle.text = $"{ev.displayName}  {place}";
 
@@ -298,6 +307,8 @@ namespace Mocer.Hud
                 timingBest.text = loop ? $"自己ベスト {best}  前回 {last}" : $"自己ベスト {best}";
             }
 
+            if (storyNote != null) timingBest.text = storyNote; // ストーリーのドリフト大会: 何本目と、コースアウトの回数
+
             // いちばん大事な知らせを1つだけ出す
             string status;
             Color color = Color.white;
@@ -312,7 +323,7 @@ namespace Mocer.Hud
                 status = $"{label}  {(delta <= 0f ? "-" : "+")}{Mathf.Abs(delta):0.000}（今日のベスト比）";
                 color = delta <= 0f ? Green : Yellow;
             }
-            else status = session.storyMode ? "R=コースに戻る" : "R=コースに戻る  Enter=やり直し  Tab=モード";
+            else status = session.storyMode ? storyStatus ?? "R=コースに戻る" : "R=コースに戻る  Enter=やり直し  Tab=モード";
             timingStatus.text = status;
             timingStatus.color = color;
 

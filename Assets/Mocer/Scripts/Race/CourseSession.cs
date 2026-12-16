@@ -14,6 +14,8 @@ namespace Mocer.Race
         public CourseEvent courseEvent;
         public float time;            // タイムアタック: タイム [秒]（周回コースはこの走行のベストラップ）
         public long score;            // ドリフト: 得点
+        public int offTracks;         // 計測中のコースアウトの回数（CourseSession.OffTrackCount）
+        public int resets;            // 計測中に R（道に戻す）を使った回数（CourseSession.ResetCount）
         public bool valid;            // 記録として有効か（タイムアタックでコースアウトした周しかない、などは無効）
         public Rank rank;
         public long prize;            // 賞金
@@ -54,6 +56,21 @@ namespace Mocer.Race
         /// やり直しは一時停止メニューの「やり直す」で、ストーリーの出来事ごと最初から（StoryDrive.Restart）。
         /// </summary>
         [System.NonSerialized] public bool storyMode;
+
+        /// <summary>周回コースの周の数の上書き（0 = イベントの周の数。ストーリーのドリフト大会は 1 周で 1 本）。</summary>
+        [System.NonSerialized] public int lapsOverride;
+
+        /// <summary>周回コースで走る周の数（上書きが無ければ、いまのイベントの周の数）。</summary>
+        public int Laps => lapsOverride > 0 ? lapsOverride : CurrentEvent.laps;
+
+        /// <summary>
+        /// 計測中のコースアウトの回数（道の縁から offTrackMargin より外に、offTrackSeconds より長くいた回数。
+        /// ドリフトの採点が連続を失うのと同じ決まり）。ドリフト大会の罰則に使う。やり直すと 0 に戻る。
+        /// </summary>
+        public int OffTrackCount { get; private set; }
+
+        /// <summary>計測中に R（道に戻す。VehicleController.ResetInPlace）を使った回数。やり直すと 0 に戻る。</summary>
+        public int ResetCount { get; private set; }
 
         public LapTimer Timer { get; private set; }
         public TrackProgress Progress { get; private set; }
@@ -186,7 +203,9 @@ namespace Mocer.Race
 
             // コースアウト: 路面の端からはみ出した距離で判定する
             OffTrack = Mathf.Abs(Progress.Lateral) > def.HalfWidth + def.offTrackMargin;
+            float offBefore = offTrackTimer;
             offTrackTimer = OffTrack ? offTrackTimer + dt : 0f;
+            bool wentOff = offBefore <= offTrackSeconds && offTrackTimer > offTrackSeconds; // いま、コースアウトになった
 
             // 逆走: コースの進む向きと反対に走り続けている
             TrackFrame frame = path.Evaluate(Progress.Distance);
@@ -211,6 +230,7 @@ namespace Mocer.Race
                 SinceLastEvent += dt;
             }
             if (e == TimingEvent.Lap || e == TimingEvent.Finished) lapTimes.Add((Timer.LastLap.Value, Timer.LastLapValid));
+            if (wentOff && Timer.Phase != TimingPhase.WaitingForStart) OffTrackCount++; // 計測中のコースアウトだけ数える
             UpdateReview(e, dt);
 
             // ドリフトの採点（計測中だけ）
@@ -233,7 +253,7 @@ namespace Mocer.Race
                 }
             }
 
-            bool complete = def.closed ? e == TimingEvent.Lap && Timer.Lap > CurrentEvent.laps : e == TimingEvent.Finished;
+            bool complete = def.closed ? e == TimingEvent.Lap && Timer.Lap > Laps : e == TimingEvent.Finished;
             if (complete) FinishRun();
         }
 
@@ -241,12 +261,14 @@ namespace Mocer.Race
         void FinishRun()
         {
             Drift.Finish();
-            var result = new RunResult { courseEvent = CurrentEvent };
+            var result = new RunResult { courseEvent = CurrentEvent, offTracks = OffTrackCount, resets = ResetCount };
             if (storyMode)
             {
-                // ストーリーの走りは、記録と賞金を付けない（走り終えたことだけを伝える）
+                // ストーリーの走りは、記録と賞金を付けない（走り終えたことだけを伝える）。
+                // ドリフトの点は入れる（ストーリーのドリフト大会が使う）
                 result.valid = true;
                 result.time = Timer.Time;
+                if (Mode == EventMode.Drift) result.score = Drift.Total;
                 result.moneyAfter = GameProfile.Current.money;
                 Result = result;
                 return;
@@ -415,6 +437,7 @@ namespace Mocer.Race
             RestartReview = before;
             Timer.Reset();
             Drift.Reset();
+            OffTrackCount = ResetCount = 0;
             Result = null;
             Review = null;
             lapTimes.Clear();
@@ -439,6 +462,8 @@ namespace Mocer.Race
         /// <summary>いまいる場所の、コースの中心の位置と向き（R でリセットしたときの置き場所）。</summary>
         Pose NearestPose()
         {
+            // R で戻した（計測中だけ数える。ドリフト大会の罰則に使う）
+            if (Timer != null && Timer.Phase != TimingPhase.WaitingForStart && Result == null) ResetCount++;
             TrackFrame f = path.Evaluate(Progress.Distance);
             return new Pose(f.position + f.up * 0.3f, f.Rotation);
         }

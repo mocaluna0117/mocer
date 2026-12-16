@@ -56,6 +56,8 @@ namespace Mocer.Save
         public static string BlockedReason =>
             Mocer.Story.StoryDirector.Current != null && Mocer.Story.StoryDirector.Current.Race != null
                 ? "公式戦の途中は、タイヤを替えられません（スタートのたびに、チームが新品を用意します）"
+                : Mocer.Story.StoryDirector.Current != null && Mocer.Story.StoryDirector.Current.Contest != null
+                ? "大会の途中は、タイヤを替えられません（1 本ごとに、チームが新品を用意します）"
                 : null;
 
         /// <summary>プレイヤーが買うとき（お知らせを出して、セーブする）。</summary>

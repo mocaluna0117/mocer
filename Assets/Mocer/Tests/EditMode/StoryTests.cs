@@ -448,6 +448,73 @@ namespace Mocer.Tests
         }
 
         [Test]
+        public void 三章のドリフト大会は_1周を2本で良いほう_1位で先へ_コースアウトは1回ごとに1割引き()
+        {
+            StoryScript s = StoryScript.Load(StoryChapters.Chapter3Script);
+            int at = System.Array.FindIndex(StoryChapters.Chapter3, x => x.kind == StepKind.Contest);
+            Assert.GreaterOrEqual(at, 0, "3 章にドリフト大会がある");
+            StoryStep step = StoryChapters.Chapter3[at];
+            StoryContestSpec c = step.contest;
+            Assert.AreEqual("Circuit", step.Scene, "湾岸サーキットのコース（1 台ずつ走るので、サーキットレースのシーンではない）");
+            StringAssert.Contains("ドリフト大会", step.Label);
+            foreach (string end in new[] { "_はじめ", "_1本目", "_勝ち", "_負け" })
+                Assert.IsNotNull(s.Get(c.lines + end), $"大会の台詞「{c.lines + end}」がある");
+            Assert.AreEqual(2, c.runs, "2 本走る");
+            Assert.AreEqual(1, c.laps, "1 本 = 湾岸 1 周");
+            Assert.AreEqual(1, c.needPosition, "1 位（御堂に勝つ）で先へ");
+
+            // 大会の前に、ドリフト向けの中古の部品を選ぶ。部品ごとの鷲尾のひとことがある
+            StoryStep tune = StoryChapters.Chapter3[at - 2];
+            Assert.AreEqual(StepKind.Tune, tune.kind, "大会の前に部品を付ける");
+            CollectionAssert.AreEqual(StoryChapters.ContestTuneParts, tune.tuneParts);
+            foreach (string id in StoryChapters.ContestTuneParts)
+            {
+                Assert.IsTrue(Mocer.Garage.PartCatalog.Find(id) != null || Mocer.Garage.PartCatalog.Tires.Exists(t => t.id == id), $"部品 {id} がある");
+                Assert.IsNotNull(s.Get("部品_" + id), $"部品の場面「部品_{id}」がある");
+            }
+            // 大会のあと: 御堂がアメリカへ・鷲尾がお金を受け取らない
+            Assert.AreEqual("6_湾岸_大会のあと", StoryChapters.Chapter3[at + 1].section);
+            Assert.AreEqual("7_工場_おわり", StoryChapters.Chapter3[at + 2].section);
+            Assert.AreEqual(at + 3, StoryChapters.Chapter3.Length, "3 章はここで終わる");
+            StringAssert.Contains("お前の金は、お前の夢に使え", string.Join("\n", s.Get("7_工場_おわり").lines.ConvertAll(l => l.text)));
+            StringAssert.Contains("1 割", s.Get("5_湾岸_大会").guide, "大会の罰則はガイドで出す");
+
+            // 罰則: コースアウト（と R）1 回ごとに、その走りの点から 1 割引く
+            Assert.AreEqual(10000, c.Final(10000, 0));
+            Assert.AreEqual(9000, c.Final(10000, 1));
+            Assert.AreEqual(8100, c.Final(10000, 2));
+            Assert.Greater(c.Final(10000, 20), 0, "何回出ても 0 点にはならない");
+
+            // 相手: 名前は重ならず、車と腕がある。点は AI が本当に走った点（2 本とも 0 より大きい）。2 本目は 1 本目より良い（測り方の決まり）
+            var names = new System.Collections.Generic.HashSet<string>();
+            StoryContestEntrant top = null;
+            foreach (StoryContestEntrant e in c.entrants)
+            {
+                Assert.IsTrue(names.Add(e.name), $"名前 {e.name} は重ならない");
+                Assert.IsNotNull(CarCatalog.Find(e.carId), $"{e.name} の車 {e.carId} がある");
+                Assert.AreEqual(2, e.runs.Length, $"{e.name} は 2 本走る");
+                Assert.Greater(e.runs[0].raw, 0, $"{e.name} の 1 本目の点がある（測った点を書く）");
+                Assert.GreaterOrEqual(c.Final(e.runs[1]), c.Final(e.runs[0]), $"{e.name}: 2 本目は、16 本の低い順に 12 番目（1 本目は 5 番目）");
+                if (top == null || c.BestOf(e, 2) > c.BestOf(top, 2)) top = e;
+            }
+            Assert.AreEqual("御堂", top.name, "いちばん点の高い相手は御堂（御堂に勝てば 1 位）");
+            StoryContestEntrant mido = System.Array.Find(c.entrants, e => e.name == "御堂");
+            Assert.AreEqual(MidoCar.CarId, mido.carId);
+            Assert.AreEqual("SS", mido.tier, "御堂はいちばん上の腕");
+            CollectionAssert.AreEqual(StoryChapters.MidoParts3, mido.parts);
+            Assert.AreEqual(1f, mido.powerScale, "3 章の御堂の車は、力を元に戻した（1 章は ×0.6）");
+
+            // 順位: プレイヤーのいちばん良い点で比べる。同じ点ならプレイヤーが上
+            long best = c.BestOf(mido, 2);
+            Assert.AreEqual(1, c.PlayerPosition(best + 1));
+            Assert.AreEqual(1, c.PlayerPosition(best), "同じ点ならプレイヤーが上");
+            Assert.AreEqual(2, c.PlayerPosition(best - 1), "御堂より低ければ 2 位以下");
+            Assert.IsTrue(c.Passed(1));
+            Assert.IsFalse(c.Passed(2), "2 位では進めない");
+            Assert.AreEqual(c.entrants.Length + 1, c.PlayerPosition(0), "点が無ければ最下位");
+        }
+
+        [Test]
         public void 賭けに負けたら持っているお金から払い_足りない分は鷲尾への借りになる()
         {
             var p = new PlayerProfile { money = 15000 };

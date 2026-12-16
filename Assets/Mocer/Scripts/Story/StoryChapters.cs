@@ -11,6 +11,7 @@ namespace Mocer.Story
         Drag,      // 夜の埠頭の賭けのゼロヨン（2 章。相手の人・車・腕・賭け金を決めて、1 本勝負。StoryDrag）
         Repay,     // 鷲尾への借金を返す（2 章。返す額を選ぶ。StoryRepayView）
         Race,      // 湾岸サーキットの公式戦（3 章。相手 5 台の人・車・腕を決めて、3 周。コースアウトは罰則。StoryRace）
+        Contest,   // 湾岸サーキットの公式のドリフト大会（3 章。1 台ずつ 1 周を 2 本走り、良いほうの点で順位。コースアウトは罰則。StoryContest）
     }
 
     /// <summary>
@@ -138,6 +139,88 @@ namespace Mocer.Story
         public bool Passed(int position) => needPosition <= 0 || (position >= 1 && position <= needPosition);
     }
 
+    /// <summary>
+    /// ドリフト大会の相手の 1 本。相手の点は、相手の AI（DriftDriver）が本当に走って出した点を、ここに書いておく
+    /// （7 節の決まり: 相手を遅くして勝たせない。点は作らない）。測り方は PlayMode の DriftDriverTests
+    /// 「試作_大会の相手の点を測る」: 目標の角度を少しずつずらして 16 本走らせ、罰則のあとの点の低い順に並べて、
+    /// 5 番目を 1 本目、12 番目を 2 本目にする（2 本走ったときの、ふつうの悪いほうと良いほう）。同じ設定なら毎回同じ点になる。
+    /// </summary>
+    public struct ContestRun
+    {
+        public long raw;       // 採点の点（罰則の前。CourseSession の走り終わりの点）
+        public int offTracks;  // コースアウトと R（道に戻す）の回数（罰則に使う）
+        public float jitter;   // この走りの、目標の角度のずらし [度]（測り直すときに使う）
+
+        public ContestRun(long raw, int offTracks, float jitter)
+        {
+            this.raw = raw;
+            this.offTracks = offTracks;
+            this.jitter = jitter;
+        }
+    }
+
+    /// <summary>ストーリーのドリフト大会の出場者 1 人（3 章の公式のドリフト大会）。</summary>
+    public class StoryContestEntrant
+    {
+        public string name;          // 名前（画面の順位表に出す）
+        public string carId;         // 車（CarCatalog の id）
+        public string[] parts;       // 車に付いている部品（無ければ null）
+        public string tire;          // 車のタイヤ（null ならはじめのタイヤ）
+        public string tier;          // 腕前の段階（DriftDriver.ApplyTier の E〜SS）
+        public float powerScale = 1f; // 車の力の倍率（StoryBattleSpec と同じ）
+        public ContestRun[] runs;    // 1 本目・2 本目（AI が本当に走った点。上の ContestRun の説明）
+
+        /// <summary>車の性能データ（公式戦の相手と同じ作り方）。</summary>
+        public Mocer.Vehicle.CarSpec BuildCar() => StoryBattleSpec.BuildStoryCar(carId, parts, tire, powerScale);
+    }
+
+    /// <summary>
+    /// ストーリーのドリフト大会の決まり（3 章「表の扉」。湾岸サーキットの公式のドリフト大会。docs/story.md の 18 節）。
+    /// 1 台ずつ走る。1 本 = 湾岸 laps 周。runs 本走って、いちばん良い点で順位を決める。
+    /// 表の勝負なので、コースアウトは罰則（7 節の決まり）: コースアウトと R（道に戻す）1 回ごとに、その走りの点から offTrackCut の割合を引く。
+    /// コースアウトは、ドリフトの採点が連続を失うのと同じ決まり（道の縁から 2.5m より外に 0.4 秒より長くいた）。
+    /// </summary>
+    public class StoryContestSpec
+    {
+        public string title;                   // 画面の上に出す大会の名前
+        public StoryContestEntrant[] entrants; // 相手（プレイヤーより先に走る順）
+        public int runs = 2;                   // 何本走るか（いちばん良い点で順位）
+        public int laps = 1;                   // 1 本で何周走るか
+        public int needPosition = 1;           // この順位までに入ると先へ進める（届かなければ Enter でもう一度）
+        public float offTrackCut = 0.1f;       // コースアウト（と R）1 回ごとに、その走りの点から引く割合
+        public string lines;                   // 台詞のファイルの場面の名前の頭（<頭>_はじめ・_1本目・_勝ち・_負け）
+        public int prizeLevel;                 // 賞金の段階（RaceRules.Prize のクラス: 0 ルーキー・1 中級・2 走り屋）
+
+        /// <summary>罰則のあとの点（コースアウトと R 1 回ごとに offTrackCut の割合を引く。何回でも 0 点にはならない）。</summary>
+        public long Final(long raw, int offTracks) =>
+            (long)System.Math.Round(raw * System.Math.Pow(1.0 - offTrackCut, System.Math.Max(0, offTracks)));
+
+        /// <summary>相手の 1 本の、罰則のあとの点。</summary>
+        public long Final(ContestRun run) => Final(run.raw, run.offTracks);
+
+        /// <summary>相手の、shown 本目までのいちばん良い点（まだ走っていなければ 0）。</summary>
+        public long BestOf(StoryContestEntrant e, int shown)
+        {
+            long best = 0;
+            if (e?.runs == null) return 0;
+            for (int i = 0; i < e.runs.Length && i < shown; i++) best = System.Math.Max(best, Final(e.runs[i]));
+            return best;
+        }
+
+        /// <summary>プレイヤーのいちばん良い点で何位か（相手は全部の本数のいちばん良い点で比べる。同じ点ならプレイヤーが上）。</summary>
+        public int PlayerPosition(long playerBest)
+        {
+            int position = 1;
+            if (entrants != null)
+                foreach (StoryContestEntrant e in entrants)
+                    if (BestOf(e, runs) > playerBest) position++;
+            return position;
+        }
+
+        /// <summary>先へ進める順位か。</summary>
+        public bool Passed(int position) => needPosition <= 0 || (position >= 1 && position <= needPosition);
+    }
+
     /// <summary>走る出来事の種類（StoryDrive が、種類ごとに目標と台詞を出す）。</summary>
     public enum DriveKind
     {
@@ -155,10 +238,13 @@ namespace Mocer.Story
         public StoryBattleSpec battle; // Battle: 相手と決まり
         public StoryDragSpec drag;     // Drag: 相手と決まり
         public StoryRaceSpec race;     // Race: 相手と決まり
+        public StoryContestSpec contest; // Contest: 相手と決まり
+        public string[] tuneParts;     // Tune: 並べる中古の部品（null なら StoryChapters.TuneParts）
 
         public static StoryStep Talk(string section) => new StoryStep { kind = StepKind.Talk, section = section };
         public static StoryStep Talk(string section, string ifWon) => new StoryStep { kind = StepKind.Talk, section = section, sectionIfWon = ifWon };
         public static StoryStep Tune() => new StoryStep { kind = StepKind.Tune };
+        public static StoryStep Tune(string[] parts) => new StoryStep { kind = StepKind.Tune, tuneParts = parts };
 
         /// <summary>出来事の短い説明（開発用の「途中から」の一覧に出す）。</summary>
         public string Label
@@ -179,6 +265,8 @@ namespace Mocer.Story
                     case StepKind.Repay: return "借金を返す";
                     case StepKind.Race:
                         return $"サーキット  {race.title}" + (race.needPosition > 0 ? $"・{race.needPosition} 位まで" : "");
+                    case StepKind.Contest:
+                        return $"ドリフト大会  {contest.title}" + (contest.needPosition > 0 ? $"・{contest.needPosition} 位まで" : "");
                     default: return kind.ToString();
                 }
             }
@@ -192,10 +280,11 @@ namespace Mocer.Story
         public static StoryStep Drag(StoryDragSpec spec) => new StoryStep { kind = StepKind.Drag, drag = spec };
         public static StoryStep Repay() => new StoryStep { kind = StepKind.Repay };
         public static StoryStep Race(StoryRaceSpec spec) => new StoryStep { kind = StepKind.Race, race = spec };
+        public static StoryStep Contest(StoryContestSpec spec) => new StoryStep { kind = StepKind.Contest, contest = spec };
 
         /// <summary>走る出来事・峠バトル・ゼロヨン・サーキットレースで読み込むシーン。</summary>
         public string Scene => kind == StepKind.Battle ? "TougeBattle" : kind == StepKind.Drag ? "DragRace"
-                             : kind == StepKind.Race ? "CircuitRace"
+                             : kind == StepKind.Race ? "CircuitRace" : kind == StepKind.Contest ? "Circuit"
                              : drive == DriveKind.ParkingLot ? "SkidPad" : "Touge";
     }
 
@@ -409,12 +498,48 @@ namespace Mocer.Story
             laps = 3, needPosition = 3, lines = "湾岸1", prizeLevel = 1,
         };
 
+        /// <summary>
+        /// 3 章の公式のドリフト大会の前に、鷲尾の工場で買える中古の部品（「角度を保てる足にする」）。値段は半値（StoryTuneView.PriceRate）。
+        /// 切れ角を増やすナックル・2way LSD・ドリフト用のタイヤ（滑ってもグリップが残る）と、1 章からある足・軽さ・吸排気。
+        /// </summary>
+        public static readonly string[] ContestTuneParts = { "steer1", "lsd2", "drift", "susp1", "weight1", "engine1" };
+
+        /// <summary>3 章の御堂の車（Yogiri 280R）に付いている部品。1 章の仕上げ前（力 ×0.6）から、力を元の約 320 馬力に戻し、2way LSD を足した。</summary>
+        public static readonly string[] MidoParts3 = { "weight2", "susp2", "lsd2" };
+
+        /// <summary>
+        /// 3 章の公式のドリフト大会「湾岸ドリフトカップ」（湾岸サーキット・昼・1 台ずつ・1 周を 2 本・良いほうの点で順位。1 位で先へ）。
+        /// 相手の点は、相手の AI（DriftDriver）が本当に走って出した点（ContestRun の説明。PlayMode DriftDriverTests の
+        /// 「試作_大会の相手の点を測る」で測り、同じ値になることを確かめる）。名前は 御堂・白石 のほかは Claude の仮の名前。
+        /// </summary>
+        public static readonly StoryContestSpec WanganDrift = new StoryContestSpec
+        {
+            title = "湾岸ドリフトカップ",
+            entrants = new[]
+            {
+                // 走る順（最後が御堂）。点は、ContestRun(AI が出した点, コースアウトと R の回数, 目標の角度のずらし)。
+                // 2026-12-17 に測った。AI・物理・湾岸のコースを変えたら測り直す（大会の御堂の点は_AIが本当に走った点 のテストが落ちる）。
+                // 車と腕は Claude の案。白石（1 章の MISTLINE のドリフトの人）が御堂の次になるようにした
+                // （有馬をはじめ Kazakiri 16M の D にしたら、白石より点が高かった。Kazakiri 16M は AI でもコースアウトが少ない）
+                new StoryContestEntrant { name = "有馬", carId = "nowaki", tier = "B",
+                    runs = new[] { new ContestRun(4213, 6, 2.1f), new ContestRun(4998, 5, 0.3f) } },
+                new StoryContestEntrant { name = "野口", carId = "kogarashi", tier = "C",
+                    runs = new[] { new ContestRun(3138, 6, 1.8f), new ContestRun(4749, 5, 2.4f) } },
+                new StoryContestEntrant { name = "長谷川", carId = "hibari", tier = "B",
+                    runs = new[] { new ContestRun(4033, 7, 1.2f), new ContestRun(4762, 7, 0.9f) } },
+                new StoryContestEntrant { name = "白石", carId = "kaze200t", tier = "A",
+                    runs = new[] { new ContestRun(9177, 6, -1.5f), new ContestRun(12084, 5, 2.4f) } },
+                new StoryContestEntrant { name = "御堂", carId = MidoCar.CarId, parts = MidoParts3, tire = "semislick", tier = "SS",
+                    runs = new[] { new ContestRun(15523, 4, 2.1f), new ContestRun(18970, 3, -0.6f) } },
+            },
+            runs = 2, laps = 1, needPosition = 1, offTrackCut = 0.1f, lines = "大会1", prizeLevel = 1,
+        };
+
         /// <summary>3 章「表の扉」の台詞のファイル（Resources/Story/chapter3.txt）。</summary>
         public const string Chapter3Script = "chapter3";
 
         /// <summary>
-        /// 3 章の流れ（docs/story.md の 4 節。作っている途中）。公式のドリフト大会（御堂との決着）・御堂がアメリカへ・
-        /// 鷲尾がお金を受け取らない場面は、ドリフトして点を出す相手の AI ができてから足す。
+        /// 3 章の流れ（docs/story.md の 4 節・18 節）。公式戦 → 公式のドリフト大会（御堂との決着）→ 御堂がアメリカへ → 鷲尾がお金を受け取らない。
         /// </summary>
         public static readonly StoryStep[] Chapter3 =
         {
@@ -423,7 +548,12 @@ namespace Mocer.Story
             StoryStep.Talk("2_湾岸_早乙女"),         // 2. 湾岸サーキット。早乙女がデータと公式戦の決まりを教える
             StoryStep.Race(WanganCup),              //    公式戦（3 周・6 台・いちばん後ろから。3 位までに入ると先へ）
             StoryStep.Talk("3_湾岸_表彰台"),         //    表彰台。御堂が、公式のドリフト大会に出ると言う
-            StoryStep.Talk("4_工場_大会へ"),         //    工場。ドリフト大会へ（ここまで作ってある）
+            StoryStep.Talk("4_工場_大会へ"),         // 3. 工場。灯からのメッセージ。ドリフト大会に出ると決める
+            StoryStep.Tune(ContestTuneParts),       //    「角度を保てる足にする」: ドリフト向けの中古の部品を半値で
+            StoryStep.Talk("5_湾岸_大会"),           // 4. 湾岸サーキットの公式のドリフト大会。早乙女が決まりを教える。御堂と灯
+            StoryStep.Contest(WanganDrift),         //    大会（1 周を 2 本・良いほう・1 位で先へ）
+            StoryStep.Talk("6_湾岸_大会のあと"),     //    御堂がアメリカへ渡ると言う
+            StoryStep.Talk("7_工場_おわり"),         // 5. 工場。鷲尾が賞金を受け取らない（「お前の金は、お前の夢に使え」）
         };
 
         /// <summary>いま作ってある、いちばん後ろの章。</summary>

@@ -10,6 +10,7 @@ using Mocer.Vehicle;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using ContestRun = Mocer.Story.ContestRun;
 
 namespace Mocer.Tests
 {
@@ -118,6 +119,9 @@ namespace Mocer.Tests
             // プレイヤーが 3 章で付けられる、鷲尾の中古の部品を全部付けた最初の車（StoryChapters.TuneParts）
             ["kazahana+中古"] = new Mocer.Story.StoryRival { carId = "kazahana", parts = new[] { "engine1", "weight1", "brake1", "lsd1", "susp1" }, tire = "highgrip" },
             ["murakumo+中古"] = new Mocer.Story.StoryRival { carId = "murakumo", parts = new[] { "engine1", "weight1", "brake1", "lsd1", "susp1" }, tire = "highgrip" },
+            // 大会の前の棚（StoryChapters.ContestTuneParts）まで付けた最初の車: 中古の部品に、切れ角アップ・2way LSD を足し、タイヤはドリフト用（またはハイグリップのまま）
+            ["kazahana+大会"] = new Mocer.Story.StoryRival { carId = "kazahana", parts = new[] { "engine1", "weight1", "brake1", "lsd2", "susp1", "steer1" }, tire = "drift" },
+            ["kazahana+大会・ハイグリップ"] = new Mocer.Story.StoryRival { carId = "kazahana", parts = new[] { "engine1", "weight1", "brake1", "lsd2", "susp1", "steer1" }, tire = "highgrip" },
         };
 
         /// <summary>コースの上の距離が、どのコーナー（の少し手前〜少しあと）にあるか。無ければ -1。</summary>
@@ -155,6 +159,7 @@ namespace Mocer.Tests
             session.externalStepping = true;
             session.Initialize();
             for (int i = 0; session.Mode != EventMode.Drift && i < 5; i++) session.SwitchMode();
+            session.lapsOverride = laps; // 大会と同じく、決めた周の数で、ゲームと同じ所（スタートラインを越えた所）で終わる
             session.Restart();
             // タイヤの減りはセーブに残り、シーンを読み込み直しても戻る（ProfileTireLink）。毎回、新品にする
             // （入れ忘れると、後から走る設定ほど減ったタイヤで走り、回って止まってばかりになった）
@@ -188,7 +193,6 @@ namespace Mocer.Tests
                 offTime = session.OffTrack ? offTime + Dt : 0f;
                 if (offBefore <= session.offTrackSeconds && offTime > session.offTrackSeconds)
                 {
-                    result.offTracks++;
                     // 内か外か: 近いコーナーの曲がる向きと、はみ出した側で決める（コーナーの外でなければ「直線」）
                     string side = c < 0 ? "直線" : Mathf.Sign(session.Progress.Lateral) == corners[c].sign ? "内" : "外";
                     // 走り方は、立て直しに入る前のもの（7m で立て直しに切り替わるので、8.5m の線を越えるときはいつも立て直し）
@@ -230,14 +234,25 @@ namespace Mocer.Tests
                 }
                 chainWas = drift.ChainActive;
                 totalWas = drift.Total;
-                if (session.Progress.Progress - startProgress > lap * laps + 30f) { result.finished = true; break; } // スタートの手前から laps 周
+                if (session.Result != null) { result.finished = true; break; } // ゲームと同じく、laps 周してスタートラインを越えたら終わり
             }
-            drift.Finish();
-            result.score = drift.Total;
+            if (result.finished)
+            {
+                // 点とコースアウト・R の回数は、ゲームと同じ所（CourseSession の走り終わり）で決まったものを使う
+                result.score = session.Result.score;
+                result.offTracks = session.Result.offTracks;
+                result.resets = session.Result.resets;
+            }
+            else
+            {
+                drift.Finish(); // 回りきれなかった: そこまでの点
+                result.score = drift.Total;
+                result.offTracks = session.OffTrackCount;
+                result.resets = session.ResetCount;
+            }
             result.seconds = t;
             result.walls = car.WallHitCount;
             result.reversals = ai.Reversals;
-            result.resets = ai.Resets;
             result.shiftTries = ai.ShiftDownTries;
             result.shiftRefused = ai.ShiftDownRefused;
             System.Array.Copy(ai.EntriesByGear, result.entriesByGear, 8);
@@ -264,7 +279,12 @@ namespace Mocer.Tests
             int total = 0, clean = 0;
             var counts = new StringBuilder();
             foreach (var r in runs) { total += r.off; if (r.off == 0) clean++; counts.Append($" {r.off}"); }
-            return $"コースアウト 1 回 平均 {(float)total / Mathf.Max(1, runs.Count):0.0} 回（{counts.ToString().Trim()}）・0 回の走り {clean}/{runs.Count}"
+            // 大会の相手の点の決め方（1 割引きの点の低い順に 5 番目と 12 番目）で、この設定なら何点になるか
+            var finals = new List<double>();
+            foreach (var r in runs) finals.Add(r.score * System.Math.Pow(0.9, r.off));
+            finals.Sort();
+            string contest = finals.Count >= 12 ? $"・大会の決め方（1 割引きの 5 番目 / 12 番目）: {finals[4]:N0} / {finals[11]:N0}" : "";
+            return $"コースアウト 1 回 平均 {(float)total / Mathf.Max(1, runs.Count):0.0} 回（{counts.ToString().Trim()}）・0 回の走り {clean}/{runs.Count}{contest}"
                  + $"・罰則の案ごとの中央: A なし {Median(r => r.score):N0}・B 1 割引き {Median(r => r.score * System.Math.Pow(0.9, r.off)):N0}"
                  + $"・C 半分 {Median(r => r.score * System.Math.Pow(0.5, r.off)):N0}・D 0 点 {Median(r => r.off > 0 ? 0 : r.score):N0}";
         }
@@ -335,9 +355,24 @@ namespace Mocer.Tests
                 ("御堂3・戻す", a => { a.ApplyTier("SS"); a.exitGuardLift = true; }, "御堂3"),
                 ("御堂3・もう一度", a => a.ApplyTier("SS"), "御堂3"), // 「御堂3」と同じ。同じ点になるか（走りが毎回同じか）を確かめる
                 ("中古SS・Kazahana 160・見張り中", a => { a.ApplyTier("SS"); a.exitGuardLook = 1f; a.exitGuardMargin = 2f; a.exitGuardGain = 0.5f; }, "kazahana+中古"),
+                // 大会の出場者の車と腕の候補（2026-12-17。罰則のあとの点で、白石が御堂の次になる組み合わせを探す）
+                ("候補・Kaze 200T S", a => a.ApplyTier("S"), "kaze200t"),
+                ("候補・Kazakiri 16M A", a => a.ApplyTier("A"), "kazakiri"),
+                ("候補・Kazakiri 16M S", a => a.ApplyTier("S"), "kazakiri"),
+                ("候補・Kazakiri 16M C", a => a.ApplyTier("C"), "kazakiri"),
+                ("候補・Kazahana 160 S", a => a.ApplyTier("S"), "kazahana"),
+                ("候補・Kazahana 160 B", a => a.ApplyTier("B"), "kazahana"),
+                ("候補・Kazahana 160 C", a => a.ApplyTier("C"), "kazahana"),
+                ("候補・Murakumo 250 C", a => a.ApplyTier("C"), "murakumo"),
+                ("候補・Tsumuji 16V C", a => a.ApplyTier("C"), "tsumuji16v"),
+                ("候補・Nowaki AWD B", a => a.ApplyTier("B"), "nowaki"),
+                // 大会のプレイヤーの見込み（AI を乗せた目安。人の点ではない）
+                ("見込み・Kazahana 160＋大会の部品 SS", a => a.ApplyTier("SS"), "kazahana+大会"),
+                ("見込み・Kazahana 160＋大会の部品・ハイグリップ SS", a => a.ApplyTier("SS"), "kazahana+大会・ハイグリップ"),
+                ("見込み・Kazahana 160＋中古 SS", a => a.ApplyTier("SS"), "kazahana+中古"),
             };
             string only = System.Environment.GetEnvironmentVariable("MOCER_DRIFT_CONFIGS"); // 例: "基本,押し上限なし"
-            float[] jitter = { 0f, 0.3f, -0.3f, 0.6f, -0.6f, 0.9f, -0.9f, 1.2f, -1.2f, 1.5f, -1.5f, 1.8f, -1.8f, 2.1f, -2.1f, 2.4f };
+            float[] jitter = Jitter16;
             int laps = int.TryParse(System.Environment.GetEnvironmentVariable("MOCER_DRIFT_LAPS"), out int l) ? Mathf.Max(1, l) : 1; // 例: 2 = 大会と同じ 2 周
 
             var log = new StringBuilder($"ドリフトの AI の設定の比べ（車の指定が無いものは Yogiri 280R・湾岸 {laps} 周・{jitter.Length} 通りずつ）:");
@@ -351,10 +386,17 @@ namespace Mocer.Tests
                 {
                     UseCar(carId);
                     carNow = carId;
-                    // テストの最初の 2〜3 回は、同じ設定でも点が変わる（4 回目からは毎回同じ）。車を変えたら最初に 3 回走って捨てる
-                    // （1 回だけ捨てたときは、テストを流し直すと最初の 2 本の点が変わった。2026-12-17）
-                    for (int warm = 0; warm < 3; warm++)
-                        yield return RunOneLap(a => { }, new List<CornerStats>(), new RunResult(), 1, BuiltCars.TryGetValue(carId, out var w) ? w : null);
+                    // 車を変えたら最初に 1 回走って捨てる（走りが前と同じかの印。前は、テストの最初の 2〜3 回で点が変わったので 3 回捨てていた）
+                    var warmLine = new StringBuilder();
+                    for (int warm = 0; warm < 1; warm++)
+                    {
+                        var wr = new RunResult();
+                        yield return RunOneLap(a => set(a), new List<CornerStats>(), wr, 1, BuiltCars.TryGetValue(carId, out var w) ? w : null);
+                        warmLine.Append($" {wr.score:N0}");
+                    }
+                    // 捨てた 1 本（この設定・ずらし 0・1 周）。あとの「ずらし 0」の 1 周と同じなら、テストを始めたばかりでも走りは同じ
+                    // （読み込みの間に時間を止めるようにしてから、捨てなくても同じ点になった。2026-12-17。前は 3 本捨てていた）
+                    log.Append($"\n  （{carId} に乗り換えて捨てた 1 本・{name} の設定・ずらし 0・1 周:{warmLine}）");
                 }
                 BuiltCars.TryGetValue(carId, out Mocer.Story.StoryRival build);
                 string carText = "";
@@ -378,7 +420,7 @@ namespace Mocer.Tests
                     shiftRefused += r.shiftRefused;
                     for (int g = 0; g < 8; g++) gears[g] += r.entriesByGear[g];
                     scores.Add(r.score);
-                    runs.Add((r.score, r.offTracks));
+                    runs.Add((r.score, r.offTracks + r.resets)); // R で戻したのも、コースアウト 1 回と数える（大会の決まりの案）
                     foreach (string at in r.offTrackAt) offPlaces[at] = offPlaces.TryGetValue(at, out int n) ? n + 1 : 1;
                     fails += r.fails;
                     recoveries += r.recoveries;
@@ -418,6 +460,78 @@ namespace Mocer.Tests
             Debug.Log("[SCENARIO] " + log);
         }
 
+        /// <summary>目標の角度のずらし [度]（16 通り。設定の比べと、大会の相手の点の測り方で使う）。</summary>
+        static readonly float[] Jitter16 = { 0f, 0.3f, -0.3f, 0.6f, -0.6f, 0.9f, -0.9f, 1.2f, -1.2f, 1.5f, -1.5f, 1.8f, -1.8f, 2.1f, -2.1f, 2.4f };
+
+        /// <summary>大会の出場者の車（StoryContestEntrant と同じ作り方）。</summary>
+        static Mocer.Story.StoryRival CarOf(Mocer.Story.StoryContestEntrant e) =>
+            new Mocer.Story.StoryRival { carId = e.carId, parts = e.parts, tire = e.tire, powerScale = e.powerScale };
+
+        /// <summary>
+        /// 3 章のドリフト大会の相手の点を測り、StoryChapters.WanganDrift に書いてある点と同じかを確かめる（重いので MOCER_DRIFT_TRIAL=1 のときだけ）。
+        /// 決まり（数字を見る前に決めた。2026-12-17）: 出場者ごとに、目標の角度を 16 通りにずらして湾岸 1 周を走らせ、罰則のあとの点の低い順に並べて、
+        /// 5 番目を 1 本目、12 番目を 2 本目にする（2 本走ったときの、ふつうの悪いほうと良いほう）。同じ点なら、ずらしの一覧の前のものを先にする。
+        /// 違っていたら、ログに出る ContestRun の行に書き直す（AI や物理を変えたら、測り直す）。
+        /// </summary>
+        [UnityTest]
+        [Timeout(7200000)]
+        public IEnumerator 試作_大会の相手の点を測る()
+        {
+            SkipUnlessTrial();
+            var spec = Mocer.Story.StoryChapters.WanganDrift;
+            var log = new StringBuilder($"ドリフト大会「{spec.title}」の相手の点（湾岸 {spec.laps} 周・16 本・罰則のあとの点の低い順に 5 番目と 12 番目）:");
+            bool allMatch = true;
+            foreach (var e in spec.entrants)
+            {
+                UseCar(e.carId);
+                var runs = new List<(long final, long raw, int off, float j, int index)>();
+                for (int k = 0; k < Jitter16.Length; k++)
+                {
+                    float j = Jitter16[k];
+                    var r = new RunResult();
+                    yield return RunOneLap(a => { a.ApplyTier(e.tier); a.targetAngle += j; }, new List<CornerStats>(), r, spec.laps, CarOf(e));
+                    int off = r.offTracks + r.resets;
+                    runs.Add((spec.Final(r.score, off), r.score, off, j, k));
+                }
+                runs.Sort((x, y) => x.final != y.final ? x.final.CompareTo(y.final) : x.index.CompareTo(y.index));
+                var first = runs[4];
+                var second = runs[11];
+                var all = new StringBuilder();
+                foreach (var r in runs) all.Append($" {r.final:N0}");
+                bool match = e.runs != null && e.runs.Length >= 2
+                             && e.runs[0].raw == first.raw && e.runs[0].offTracks == first.off && Mathf.Approximately(e.runs[0].jitter, first.j)
+                             && e.runs[1].raw == second.raw && e.runs[1].offTracks == second.off && Mathf.Approximately(e.runs[1].jitter, second.j);
+                allMatch &= match;
+                log.Append($"\n  {e.name}（{e.carId}・{e.tier}）{(match ? "同じ" : "違う")}: 1 本目 {first.final:N0}（{first.raw:N0} 点・コースアウト {first.off}）"
+                         + $"・2 本目 {second.final:N0}（{second.raw:N0} 点・コースアウト {second.off}）・16 本（低い順）:{all}");
+                log.Append($"\n    runs = new[] {{ new ContestRun({first.raw}, {first.off}, {first.j:0.0}f), new ContestRun({second.raw}, {second.off}, {second.j:0.0}f) }} }},");
+            }
+            Debug.Log("[SCENARIO] " + log);
+            Assert.IsTrue(allMatch, "書いてある相手の点が、AI が本当に走った点と違う（ログの runs の行に書き直す）");
+        }
+
+        /// <summary>
+        /// 3 章のドリフト大会の御堂の点は、御堂の AI が本当に走った点（書いてある 2 本を走り直して、点とコースアウトの回数が同じ）。
+        /// ふだんのテストでも流す（2 本だけなので軽い）。AI や物理を変えて点が変わったら、ここで気づく → 「試作_大会の相手の点を測る」で測り直す。
+        /// </summary>
+        [UnityTest]
+        public IEnumerator 大会の御堂の点は_AIが本当に走った点()
+        {
+            var spec = Mocer.Story.StoryChapters.WanganDrift;
+            var mido = System.Array.Find(spec.entrants, e => e.name == "御堂");
+            Assert.IsNotNull(mido, "大会に御堂がいる");
+            UseCar(mido.carId);
+            for (int k = 0; k < mido.runs.Length; k++)
+            {
+                ContestRun stored = mido.runs[k];
+                var r = new RunResult();
+                yield return RunOneLap(a => { a.ApplyTier(mido.tier); a.targetAngle += stored.jitter; }, new List<CornerStats>(), r, spec.laps, CarOf(mido));
+                Assert.IsTrue(r.finished, $"{k + 1} 本目を走りきる");
+                Assert.AreEqual(stored.raw, r.score, $"{k + 1} 本目の点（ずらし {stored.jitter}°）が、書いてある点と同じ");
+                Assert.AreEqual(stored.offTracks, r.offTracks + r.resets, $"{k + 1} 本目のコースアウトと R の回数が、書いてある回数と同じ");
+            }
+        }
+
         /// <summary>
         /// 腕前の段階（ApplyTier）は、上の段階ほど点が高い（湾岸 1 周を 8 通りずつ。中央の値で E < C < A、C < SS）。
         /// A・S・SS の差は誤差の内（上の差は車で付ける）ので、そこは比べない。
@@ -427,11 +541,8 @@ namespace Mocer.Tests
         public IEnumerator 試作_ドリフトのAIの段階は_上ほど点が高い()
         {
             SkipUnlessTrial();
-            Mocer.Save.GameProfile.Current.money = 999999;
-            Mocer.Save.GameProfile.Current.story.cleared = true;
-            Mocer.Garage.GarageLogic.BuyCar(Mocer.Save.GameProfile.Current, "yogiri");
-            Mocer.Save.GameProfile.Save();
-            yield return RunOneLap(a => { }, new List<CornerStats>(), new RunResult(), 1); // 最初の 1 回は捨てる
+            UseCar("yogiri");
+            for (int warm = 0; warm < 3; warm++) yield return RunOneLap(a => { }, new List<CornerStats>(), new RunResult(), 1); // 最初の 3 回は捨てる
             float[] jitter = { 0f, 0.3f, -0.3f, 0.6f, -0.6f, 0.9f, -0.9f, 1.2f };
             var medians = new Dictionary<string, long>();
             var log = new StringBuilder("ドリフトの AI の段階（Yogiri 280R・湾岸 1 周・8 通りずつの中央）:");
