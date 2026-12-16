@@ -48,9 +48,24 @@ namespace Mocer.Save
             return true;
         }
 
+        /// <summary>
+        /// いまタイヤを買えないときの理由（買えるときは null）。
+        /// ストーリーの公式戦（StoryRace）の途中は買えない: 3 周のタイヤの持ちも勝負のうちで、
+        /// スタートとやり直しのたびに、チームが新品を用意するため（2026-12-16）。
+        /// </summary>
+        public static string BlockedReason =>
+            Mocer.Story.StoryDirector.Current != null && Mocer.Story.StoryDirector.Current.Race != null
+                ? "公式戦の途中は、タイヤを替えられません（スタートのたびに、チームが新品を用意します）"
+                : null;
+
         /// <summary>プレイヤーが買うとき（お知らせを出して、セーブする）。</summary>
         public static void BuyFromPlayer(VehicleController car)
         {
+            if (BlockedReason != null)
+            {
+                GameMessages.Post(BlockedReason, 3f);
+                return;
+            }
             PlayerProfile profile = GameProfile.Current;
             long price = PartCatalog.FindTire(profile.tireCompound).price;
             if (TryBuy(car, profile))

@@ -29,6 +29,13 @@ namespace Mocer.Hud
         [System.NonSerialized] public bool hideTirePanel;
 
         /// <summary>
+        /// 右下のお金と天気の欄を隠す（2026-12-16。ストーリーの公式戦 StoryRace が入れる）。
+        /// 公式戦は天気が決まっていて、途中でタイヤを買えず、ガレージへも行けないので、欄の中身が使えない。
+        /// 画面の下の台詞の箱とも重なるため。
+        /// </summary>
+        [System.NonSerialized] public bool hideMoneyAndWeather;
+
+        /// <summary>
         /// ゼロヨンの並べ方（2026-12-16。DragHUD が入れる）。左上の細かい計器（速度・回転・ブースト・入力など）と左下のタイヤの欄を隠し、
         /// 天気とお金の欄を左上へ移して、ゼロヨンの板の色（裏の暖かい黒）にする。速度・回転・ギアは、ゼロヨンの針の回転計が出す。
         /// </summary>
@@ -224,7 +231,7 @@ namespace Mocer.Hud
                 weather = FindAnyObjectByType<WeatherSystem>();
                 weatherSearched = true;
             }
-            weatherPanel.SetActive(weather != null && weather.Simulation != null);
+            weatherPanel.SetActive(weather != null && weather.Simulation != null && !hideMoneyAndWeather);
             if (!weatherPanel.activeSelf) return;
 
             WeatherSimulation sim = weather.Simulation;
@@ -487,7 +494,9 @@ namespace Mocer.Hud
 
             int remaining = Mathf.RoundToInt((1f - wear) * 100f); // 左下のタイヤ欄と同じ丸め方
             string key = playerInput == null || playerInput.UsingKeyboard ? "N" : "十字キー上";
-            moneyText.text = $"所持金 ¥{profile.money:N0}    タイヤ残り {remaining}% → 交換({key}) ¥{TireShop.Price:N0}";
+            bool canBuy = TireShop.BlockedReason == null; // ストーリーの公式戦の途中は買えない
+            moneyText.text = canBuy ? $"所持金 ¥{profile.money:N0}    タイヤ残り {remaining}% → 交換({key}) ¥{TireShop.Price:N0}"
+                                    : $"所持金 ¥{profile.money:N0}    タイヤ残り {remaining}%";
             moneyText.color = Red;
 
             if (!tireWarned)
@@ -496,8 +505,10 @@ namespace Mocer.Hud
                 // グリップがどれだけ落ちているか（摩耗だけの分。温度や雨の分は入れない）
                 float loss = 1f - TireModel.WearGripFactor(vehicle.Wheels[worst].tire, wear);
                 string where = worst >= 2 ? "後ろ" : "前";
-                GameMessages.Post($"{where}のタイヤが残り {remaining}%（グリップ -{loss * 100f:0}%）。" +
-                                  $"とても滑りやすいので、{key} で新品に交換しよう（¥{TireShop.Price:N0}）",
+                // 買えないとき（公式戦の途中）は、交換をすすめず、走り方で気をつけることだけ言う
+                string advice = canBuy ? $"とても滑りやすいので、{key} で新品に交換しよう（¥{TireShop.Price:N0}）"
+                                       : "とても滑りやすいので、ブレーキは早めに、アクセルはていねいに";
+                GameMessages.Post($"{where}のタイヤが残り {remaining}%（グリップ -{loss * 100f:0}%）。{advice}",
                                   new Color(1f, 0.55f, 0.45f), 8f);
             }
         }
@@ -516,7 +527,7 @@ namespace Mocer.Hud
             if (showingResult || reviewPanel.activeSelf) LayoutResult();
             // 振り返りを出している間は、右下のお金と天気の欄を隠す（振り返りの欄を画面の下まで使うため）
             bool reviewShown = reviewPanel.activeSelf;
-            moneyPanel.SetActive(!reviewShown);
+            moneyPanel.SetActive(!reviewShown && !hideMoneyAndWeather);
             if (reviewShown) weatherPanel.SetActive(false);
             if (GameMessages.Visible && !showingResult)
             {

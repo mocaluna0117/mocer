@@ -38,6 +38,7 @@ namespace Mocer.Tests
             StoryDirector.AutoSkipTalk = false;
             StoryDirector.AutoFinishDrive = false;
             StoryDirector.AutoChooseCar = null;
+            GameMessages.Post("", 0f); // 前のテストのお知らせを消す（撮る画面に残らないように）
         }
 
         [TearDown]
@@ -121,6 +122,59 @@ namespace Mocer.Tests
             race.Tick(Dt);
         }
 
+        /// <summary>相手をコースの外に置いて動かさない（プレイヤーだけが走る）。止めた車の組を返す。</summary>
+        static HashSet<VehicleController> FreezeRivals(CircuitRace race)
+        {
+            var frozen = new HashSet<VehicleController>();
+            foreach (RaceEntrant e in race.Entrants)
+            {
+                if (e.isPlayer) continue;
+                frozen.Add(e.car);
+                e.car.Teleport(e.car.Body.position + Vector3.up * 0.2f + e.car.transform.right * -40f - e.car.transform.forward * 30f, e.car.Body.rotation);
+                e.car.Body.isKinematic = true;
+            }
+            Physics.SyncTransforms();
+            return frozen;
+        }
+
+        /// <summary>名前で子を探す（孫より下も）。</summary>
+        static Transform FindChild(Transform root, string name)
+        {
+            foreach (Transform t in root.GetComponentsInChildren<Transform>(true)) if (t.name == name) return t;
+            return null;
+        }
+
+        /// <summary>地面に沿った速さ [m/s]（車の向きに関係なく）。</summary>
+        static float GroundSpeed(VehicleController car)
+        {
+            Vector3 v = car.Body.linearVelocity;
+            return new Vector2(v.x, v.z).magnitude;
+        }
+
+        /// <summary>distance から len m 先まで、ほぼまっすぐか（半径 400m より緩い）。</summary>
+        static bool Straight(TrackPath path, float distance, float len)
+        {
+            for (float x = 0f; x <= len; x += 10f)
+                if (Mathf.Abs(path.Evaluate(path.WrapDistance(distance + x)).curvature) > 1f / 400f) return false;
+            return true;
+        }
+
+        /// <summary>画面を撮る（レースの画面・共通の計器・台詞の箱の Canvas を、カメラに写るようにしてから）。</summary>
+        static void Capture(string path)
+        {
+            foreach (Canvas c in Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+            {
+                if (!c.isRootCanvas) continue;
+                c.renderMode = RenderMode.ScreenSpaceCamera;
+                c.worldCamera = Camera.main;
+                c.planeDistance = 0.5f;
+            }
+            Object.FindAnyObjectByType<RaceHUD>()?.Refresh();
+            Object.FindAnyObjectByType<TelemetryHUD>()?.Refresh();
+            Canvas.ForceUpdateCanvases();
+            SkidPadSceneTestsCapture.Save(Camera.main, path, 1280, 720);
+        }
+
         [UnityTest]
         [Timeout(600000)]
         public IEnumerator 開発用の途中からで_三章の公式戦が始まり_相手と罰則が入り_3位までなら次の会話へ()
@@ -155,6 +209,24 @@ namespace Mocer.Tests
             Assert.AreEqual(level, race.Level, "ストーリーでは相手の強さを変えられない");
             RaceHUD hud = Object.FindAnyObjectByType<RaceHUD>();
             hud.Refresh();
+            TelemetryHUD tele = Object.FindAnyObjectByType<TelemetryHUD>();
+            Assert.IsTrue(tele.hideTirePanel, "台詞を出している間は、左下のタイヤの欄を隠す（台詞の箱と重なるため）");
+            tele.Refresh();
+            foreach (string panel in new[] { "Money", "Weather" })
+            {
+                Transform t = FindChild(tele.Canvas.transform, panel);
+                Assert.IsNotNull(t, panel);
+                Assert.IsFalse(t.gameObject.activeSelf, $"右下の {panel} の欄は隠す（公式戦では使えず、台詞の箱と重なる）");
+            }
+            Capture("Logs/story_race_start.png");
+
+            // 公式戦の途中は、N でタイヤを買えない（お金は減らない）
+            long money = GameProfile.Current.money;
+            Assert.IsNotNull(TireShop.BlockedReason, "公式戦の途中は、タイヤを買えない");
+            TireShop.BuyFromPlayer(race.player);
+            Assert.AreEqual(money, GameProfile.Current.money, "買えないので、お金は減らない");
+            StringAssert.Contains("タイヤを替えられません", GameMessages.Text);
+            GameMessages.Post("", 0f);
 
             // 1 回目: 速く走れない（相手が先に行ってから走り出す）→ 3 位までに入れず、先へ進めない
             race.laps = 1; // テストを短くするため 1 周にする
@@ -179,17 +251,9 @@ namespace Mocer.Tests
             race.BeginRace();
             yield return null;
             Assert.IsFalse(story.ResultShown, "やり直したら、結果の表示は消える");
-            frozen.Clear();
-            for (int i = 0; i < race.Entrants.Count; i++)
-            {
-                RaceEntrant e = race.Entrants[i];
-                if (e.isPlayer) continue;
-                frozen.Add(e.car);
-                e.car.Teleport(e.car.Body.position + Vector3.up * 0.2f + e.car.transform.right * -40f - e.car.transform.forward * 30f, e.car.Body.rotation);
-                e.car.Body.isKinematic = true;
-            }
-            Physics.SyncTransforms();
-            bool injected = false;
+            frozen = FreezeRivals(race);
+            bool injected = false, shotRunning = false;
+            float penaltyAt = 0f;
             TrackPath path = race.track.Path;
             float half = race.Definition.HalfWidth;
             for (float t = 0f; t < 400f && race.State != CircuitRace.Phase.Finished; t += Dt)
@@ -217,10 +281,24 @@ namespace Mocer.Tests
                     Assert.AreEqual(1, me.limits.Penalties, "速さを保って戻ったので罰則");
                     Assert.AreEqual(TrackLimits.PenaltySeconds, me.Penalty, 1e-4f);
                     Assert.IsTrue(story.SaidPenaltyLine, "罰則の無線（_罰則）を、画面の下の台詞の順番待ちに入れた");
+                    penaltyAt = race.RaceTime;
+                }
+                if (injected && !shotRunning && race.RaceTime > penaltyAt + 1.5f)
+                {
+                    // 走っている画面（上の欄のタイムの横に「罰則 +3 秒」、画面の下に罰則の無線）
+                    shotRunning = true;
+                    yield return null;
+                    Capture("Logs/story_race_running.png");
+                    // 台詞が終わるまで待つ（物理は止めたまま）と、左下のタイヤの欄が出る（3 周のタイヤの持ちを見られる）
+                    yield return WaitUntil(() => story.LinesIdle, 60f, "台詞が終わる");
+                    yield return null;
+                    Assert.IsFalse(tele.hideTirePanel, "台詞を出していない間は、タイヤの欄を出す");
+                    Capture("Logs/story_race_tires.png");
                 }
             }
             yield return null;
             Assert.IsTrue(injected, "罰則を確かめられた");
+            Assert.IsTrue(shotRunning, "走っている画面を撮った");
             Assert.AreEqual(CircuitRace.Phase.Finished, race.State);
             RaceEntrant mine = race.PlayerEntrant;
             Assert.AreEqual(1, mine.position, "相手が動かなければ 1 位");
@@ -229,9 +307,117 @@ namespace Mocer.Tests
             Assert.IsTrue(GameProfile.Current.story.lastWon);
             Assert.Greater(race.Prize, 0, "賞金が出る");
             hud.Refresh();
+            yield return null;
+            Assert.IsTrue(tele.hideTirePanel, "結果を出したら、タイヤの欄は隠す");
+            Capture("Logs/story_race_result.png"); // 結果の表（罰則の行）と、先へ進む案内
             yield return WaitUntil(() => director.Conversation != null, StoryRace.AfterResultSeconds + 20f, "次の会話へ進む");
             Assert.AreEqual("3_湾岸_表彰台", director.CurrentStep.section);
             Assert.AreEqual(RaceStep + 1, GameProfile.Current.story.step);
+            Assert.IsNull(TireShop.BlockedReason, "公式戦が終われば、また買える");
+        }
+
+        /// <summary>
+        /// 本当にコースの外へはみ出す（位置を動かすのではなく、ハンドルで）:
+        /// まっすぐな所で、AI の運転のハンドルだけを外へ向けて 4 輪とも白線の外へ出し、1 秒走ってから AI に戻らせる。
+        ///  ・1 回目: 外でもアクセルはそのまま → 速さを保って戻るので罰則（得をした）
+        ///  ・2 回目: 外でブレーキを踏む → 大きく減速して戻るので罰則なし
+        /// 白線の外の路面が芝（グリップ 0.6）であることも確かめる。出たときの速さ・外でいちばん遅い速さ・結果はログ（[SCENARIO]）に出る。
+        /// </summary>
+        [UnityTest]
+        [Timeout(600000)]
+        public IEnumerator 本当に芝へはみ出すと_出たのが分かり_速さを保てば罰則_減速すれば罰則なし()
+        {
+            StoryDirector director = null;
+            yield return BeginRace("murakumo", d => director = d);
+            CircuitRace race = director.Race.Race;
+            race.laps = 1;
+            List<AIDriver> ais = TakeOver(race, "A");
+            HashSet<VehicleController> frozen = FreezeRivals(race);
+            RaceEntrant me = race.PlayerEntrant;
+            int mine = race.Entrants.IndexOf(me);
+            VehicleController car = me.car;
+            TrackPath path = race.track.Path;
+            float half = race.Definition.HalfWidth;
+
+            var log = new StringBuilder();
+            var results = new List<TrackLimits.Result>();
+            float lowest = float.MaxValue, entry = 0f; // 外へ出たときの速さ・外でいちばん遅い速さ
+            race.TrackLimitEvent += (e, r) =>
+            {
+                if (!e.isPlayer) return;
+                log.Append($"\n   {race.RaceTime:0.0} 秒 {r}  速さ {GroundSpeed(e.car) * 3.6f:0} km/h  横 {e.progress.Lateral:0.0}m");
+                if (r == TrackLimits.Result.Left) return;
+                results.Add(r);
+                log.Append($"  （{results.Count} 回目: 出たとき {entry * 3.6f:0} km/h・外でいちばん遅い {lowest * 3.6f:0} km/h = {lowest / Mathf.Max(entry, 0.1f) * 100f:0}%）");
+            };
+
+            // 0 = AI が走る（まっすぐで速い所を待つ）、1 = 外へ向かう、2 = 外で 1 秒走る、3 = AI が戻す
+            int phase = 0, tries = 0;
+            float phaseTime = 0f, side = 1f, prevLat = me.progress.Lateral;
+            float grassGrip = -1f;
+            for (float t = 0f; t < 400f && race.State != CircuitRace.Phase.Finished && results.Count < 2; t += Dt)
+            {
+                for (int i = 0; i < race.Entrants.Count; i++)
+                    if (i != mine) race.Entrants[i].car.command = new DriverCommand { brake = 1f };
+                DriverCommand cmd = ais[mine].Drive(Dt);
+                float lat = me.progress.Lateral;
+                float latVel = (lat - prevLat) / Dt;
+                prevLat = lat;
+                float v = GroundSpeed(car);
+
+                if (phase == 0 && results.Count == tries && race.State == CircuitRace.Phase.Running && race.RaceTime > 6f
+                    && v > 22f && Straight(path, me.progress.Distance, 160f) && Mathf.Abs(lat) < half - 1f)
+                {
+                    phase = 1;
+                    phaseTime = 0f;
+                    side = lat >= 0f ? 1f : -1f; // いま寄っている側へ出る
+                    lowest = float.MaxValue;
+                }
+                if (phase == 1 || phase == 2)
+                {
+                    // 白線の 3m 外を目指す（横の速さ → 横の加速 → ハンドル。カーブの曲がりの分も足す）
+                    float target = side * (half + 3f);
+                    float wantVel = Mathf.Clamp(0.8f * (target - lat), -4f, 4f);
+                    float wantAcc = Mathf.Clamp(2f * (wantVel - latVel), -5f, 5f);
+                    float kappa = path.Evaluate(me.progress.Distance).curvature;
+                    float delta = car.spec.body.wheelbase * (kappa + wantAcc / Mathf.Max(v * v, 25f));
+                    cmd.steer = Mathf.Clamp(delta * Mathf.Rad2Deg / car.spec.steering.maxAngleDeg, -0.3f, 0.3f);
+                    if (tries == 1 && phase == 2) { cmd.throttle = 0f; cmd.brake = 0.8f; } // 2 回目は外でブレーキ
+                    phaseTime += Dt;
+                    if (phase == 1)
+                    {
+                        Assert.Less(phaseTime, 10f, "外へ出られない");
+                        if (me.limits.Off) { phase = 2; phaseTime = 0f; entry = v; }
+                    }
+                    else if (phaseTime > 1f) { phase = 3; }
+                }
+                if (me.limits.Off)
+                {
+                    lowest = Mathf.Min(lowest, v);
+                    // 4 輪とも接地していて、いちばんグリップの高い車輪でも芝なら、4 輪とも芝の上
+                    bool grounded = true;
+                    float g = 0f;
+                    foreach (WheelState w in car.Wheels) { grounded &= w.grounded; g = Mathf.Max(g, w.conditions.surfaceGrip); }
+                    if (grounded && phase == 2) grassGrip = grassGrip < 0f ? g : Mathf.Min(grassGrip, g);
+                }
+                if (phase == 3 && results.Count > tries)
+                {
+                    tries++;
+                    phase = 0;
+                }
+                car.command = cmd;
+                foreach (RaceEntrant e in race.Entrants) if (!e.car.Body.isKinematic) e.car.Step(Dt);
+                Physics.Simulate(Dt);
+                race.Tick(Dt);
+            }
+            yield return null;
+            Debug.Log("[SCENARIO] 3 章の公式戦で、本当に芝へはみ出す（白線の外 3m を目指して 1 秒）:" + log);
+            Assert.AreEqual(2, results.Count, "2 回とも、出て戻ったのが分かる" + log);
+            Assert.AreEqual(0.6f, grassGrip, 0.01f, "白線の外は芝（グリップ 0.6）");
+            Assert.AreEqual(TrackLimits.Result.Penalty, results[0], "外でもアクセルを踏み続けて速さを保った → 罰則" + log);
+            Assert.AreEqual(TrackLimits.Result.NoPenalty, results[1], "外でブレーキを踏んで減速した → 罰則なし" + log);
+            Assert.AreEqual(2, me.limits.Excursions);
+            Assert.AreEqual(1, me.limits.Penalties);
         }
 
         /// <summary>

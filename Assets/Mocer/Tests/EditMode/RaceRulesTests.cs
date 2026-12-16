@@ -41,7 +41,7 @@ namespace Mocer.Tests
 
             // 左側（- の向き）でも同じ。外で大きく減速した → 罰則なし
             Assert.AreEqual(TrackLimits.Result.Left, limits.Update(-(half + 1.5f), half, 30f, false));
-            limits.Update(-(half + 2f), half, 12f, false); // 砂利で減速
+            limits.Update(-(half + 2f), half, 12f, false); // 芝で減速
             Assert.AreEqual(TrackLimits.Result.NoPenalty, limits.Update(-(half - 1f), half, 15f, false));
             Assert.AreEqual(2, limits.Excursions);
             Assert.AreEqual(1, limits.Penalties, "減速したときは数えない");
@@ -52,9 +52,22 @@ namespace Mocer.Tests
             Assert.IsFalse(limits.Off);
             Assert.AreEqual(1, limits.Penalties);
 
-            // 止まりかけの車が、ゆっくり外を通ったときは数えない
-            Assert.AreEqual(TrackLimits.Result.None, limits.Update(half + 1.5f, half, 3f, false));
+            // 止まりかけの車（回ったあと・ヘアピンをゆっくり）が外へ出たときは数えない。
+            // 出たあとに外で加速して、速さを保って戻っても、罰則にしない（出た瞬間の速さで決める）
+            Assert.AreEqual(TrackLimits.Result.None, limits.Update(half + 1.5f, half, 3f, false), "遅く出たので知らせない");
+            Assert.AreEqual(TrackLimits.Result.None, limits.Update(half + 1.5f, half, 12f, false), "外で加速した");
+            Assert.AreEqual(TrackLimits.Result.None, limits.Update(half - 1f, half, 15f, false), "戻っても罰則にしない");
             Assert.IsFalse(limits.Off);
+            Assert.AreEqual(3, limits.Excursions, "遅く出た 1 回は、コースアウトの回数にも入れない（ここまでは、右・左・R で戻した 1 回の 3 回）");
+            Assert.AreEqual(1, limits.Penalties);
+            // そのあと、速く出た 1 回はふつうに数える（遅く出たときの覚えが残らない）
+            Assert.AreEqual(TrackLimits.Result.Left, limits.Update(half + 1.5f, half, 30f, false));
+            Assert.AreEqual(TrackLimits.Result.Penalty, limits.Update(half - 1f, half, 29f, false));
+            Assert.AreEqual(2, limits.Penalties);
+            // R で戻した直後に遅く出ても、覚えが残らない
+            limits.Update(half + 1.5f, half, 3f, false);
+            limits.Update(0f, half, 0f, true);
+            Assert.AreEqual(TrackLimits.Result.Left, limits.Update(half + 1.5f, half, 30f, false), "R のあと、速く出た 1 回は数える");
 
             limits.Reset();
             Assert.AreEqual(0, limits.Penalties);

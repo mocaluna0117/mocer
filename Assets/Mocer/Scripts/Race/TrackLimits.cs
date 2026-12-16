@@ -10,8 +10,11 @@ namespace Mocer.Race
     ///  ・4 輪とも白線（路面の端）の外へ出たら「コースアウト」
     ///  ・コースに戻ったとき、出ていた間に速さをあまり落としていなければ（出たときの KeepSpeedRatio 以上を保った）、
     ///    近道をしたか、はみ出して速さを保った＝得をしたとみなして、ゴールのタイムに PenaltySeconds 秒を足す
-    ///  ・大きく速さを落としていれば（砂利や芝で減速した・回った）、もう損をしているので罰則なし
+    ///  ・大きく速さを落としていれば（芝で減速した・回った）、もう損をしているので罰則なし
+    ///  ・出たときがもう遅かったら（MinSpeed 未満。回って止まりかけ・ヘアピンをゆっくり、など）、その 1 回は数えない
+    ///    （出たあとに外で加速して戻っても、罰則にしない。2026-12-16 に直した）
     ///  ・R でコースに戻したとき（位置が大きく飛んだとき）は、数えない
+    /// 速さは、車の向きに関係のない「動いている速さ」（横向きに滑っていても、その速さ）を渡す。
     /// 実物のレースの「コースの外で得をしたら罰則」に近い形。裏の勝負（峠・埠頭）では使わない。
     /// 1 台に 1 つ持ち、毎フレーム Update を呼ぶ。物理には触らない（タイムを足すだけ）。
     /// </summary>
@@ -25,7 +28,7 @@ namespace Mocer.Race
         public const float CarHalfWidth = 0.85f;
         /// <summary>戻ったとみなすのは、外へ出たときの位置からこれだけ内側へ入ったとき [m]（出入りの境目でばたつかないため）。</summary>
         public const float ReturnMargin = 0.3f;
-        /// <summary>この速さより遅いときに出たものは数えない [m/s]（止まりかけの車が、ゆっくり外を通ったとき）。</summary>
+        /// <summary>白線を越えたときの速さがこれより遅ければ、その 1 回は数えない [m/s]（止まりかけ・回ったあとの車が、ゆっくり外を通ったとき）。</summary>
         public const float MinSpeed = 8f;
 
         public enum Result
@@ -46,11 +49,12 @@ namespace Mocer.Race
         public float PenaltyTime => Penalties * PenaltySeconds;
 
         float entrySpeed, minSpeed;
+        bool ignored; // いまの 1 回は、出たときが遅かったので数えない
 
         /// <summary>はじめから（レースのやり直し）。</summary>
         public void Reset()
         {
-            Off = false;
+            Off = ignored = false;
             Excursions = Penalties = 0;
             entrySpeed = minSpeed = 0f;
         }
@@ -67,25 +71,31 @@ namespace Mocer.Race
             if (jumped)
             {
                 // R で戻した: 出ていた分は数えない
-                Off = false;
+                Off = ignored = false;
                 return Result.None;
             }
             float outside = Mathf.Abs(lateral) - halfWidth; // 白線から外へ出ている長さ（車の真ん中で）
             if (!Off)
             {
-                if (outside > CarHalfWidth && speed >= MinSpeed)
-                {
-                    Off = true;
-                    Excursions++;
-                    entrySpeed = minSpeed = speed;
-                    return Result.Left;
-                }
-                return Result.None;
+                if (outside <= CarHalfWidth) return Result.None;
+                // 4 輪とも外へ出た。出た瞬間の速さを覚える（遅ければ、この 1 回は数えない）
+                Off = true;
+                entrySpeed = minSpeed = speed;
+                ignored = speed < MinSpeed;
+                if (ignored) return Result.None;
+                Excursions++;
+                return Result.Left;
             }
 
             minSpeed = Mathf.Min(minSpeed, speed);
             if (outside > CarHalfWidth - ReturnMargin) return Result.None; // まだ外
             Off = false;
+            if (ignored)
+            {
+                // 遅く出た 1 回: 外で加速して戻っても数えない
+                ignored = false;
+                return Result.None;
+            }
             if (minSpeed >= entrySpeed * KeepSpeedRatio)
             {
                 Penalties++;

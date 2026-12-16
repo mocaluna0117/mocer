@@ -29,6 +29,7 @@ namespace Mocer.Story
         StoryDirector director;
         CircuitRace race;
         RaceHUD hud;
+        TelemetryHUD tele;
 
         /// <summary>相手の腕・車を入れたサーキットレース（テスト用）。</summary>
         public CircuitRace Race => race;
@@ -120,12 +121,16 @@ namespace Mocer.Story
 
         void Start()
         {
-            TelemetryHUD tele = FindAnyObjectByType<TelemetryHUD>();
+            tele = FindAnyObjectByType<TelemetryHUD>();
             if (tele != null)
             {
-                // 画面の下に台詞を出すので、左下のタイヤの欄と操作説明を隠す
+                // 画面の下に台詞を出すので、操作説明は隠す。
+                // 左下のタイヤの欄は、台詞を出している間だけ隠す（台詞の箱と重なるため。Update）。
+                // 3 周のタイヤの持ちを教える章なので、ふだんは見えるようにしておく
                 tele.hideTirePanel = true;
                 tele.showHelp = false;
+                // 右下のお金と天気の欄も隠す（天気は決まっていて、途中でタイヤを買えず、ガレージへも行けない。台詞の箱とも重なる）
+                tele.hideMoneyAndWeather = true;
             }
             lineBox.Build(transform, "StoryRaceCanvas");
             Say(spec.lines + "_はじめ");
@@ -156,6 +161,8 @@ namespace Mocer.Story
         void Update()
         {
             lineBox.Update(Time.deltaTime);
+            // タイヤの欄: 台詞を出している間と、結果を出したあとは隠す（台詞の箱と重なるため）
+            if (tele != null) tele.hideTirePanel = !lineBox.Idle || ResultShown;
             if (race == null || finished || race.PlayerEntrant == null) return;
 
             // 最終周に入ったら、無線でひとこと（_最終周。無ければ出さない）
@@ -198,5 +205,8 @@ namespace Mocer.Story
 
         /// <summary>いま画面の下に出している台詞（テスト用。無ければ null）。</summary>
         public StoryLine Showing => lineBox.Showing;
+
+        /// <summary>画面の下の台詞を出し終わったか（順番待ちも無い。テスト用）。</summary>
+        public bool LinesIdle => lineBox.Idle;
     }
 }

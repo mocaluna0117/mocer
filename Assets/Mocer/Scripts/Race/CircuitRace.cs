@@ -307,7 +307,10 @@ namespace Mocer.Race
         void CheckTrackLimits(RaceEntrant e)
         {
             if (e.car.Body == null) return;
-            TrackLimits.Result r = e.limits.Update(e.progress.Lateral, def.HalfWidth, Mathf.Abs(e.car.ForwardSpeed), e.progress.Jumped);
+            // 速さは、車の向きに関係のない、地面に沿った動きの速さ（横向きに滑っていても、その速さで比べる）
+            Vector3 v = e.car.Body.linearVelocity;
+            float speed = new Vector2(v.x, v.z).magnitude;
+            TrackLimits.Result r = e.limits.Update(e.progress.Lateral, def.HalfWidth, speed, e.progress.Jumped);
             if (r == TrackLimits.Result.None) return;
             TrackLimitEvent?.Invoke(e, r);
             if (!e.isPlayer) return;

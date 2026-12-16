@@ -226,7 +226,7 @@ namespace Mocer.Controls
             if (toggleAbs) vehicle.ToggleAbs();
             if (toggleTcs) vehicle.ToggleTcs();
             if (toggleDrift) ToggleDriftAssist();
-            if (newTires) TireShop.BuyFromPlayer(vehicle);
+            if (newTires) TireShop.BuyFromPlayer(vehicle); // ストーリーの公式戦の途中は買えない（TireShop.BlockedReason）
             if (toGarage) GoToGarage();
             if (shiftUp)
             {
