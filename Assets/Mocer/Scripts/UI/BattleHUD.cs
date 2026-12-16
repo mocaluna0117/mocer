@@ -16,7 +16,6 @@ namespace Mocer.Hud
         static readonly Color Red = new Color(1f, 0.45f, 0.4f);
         static readonly Color Yellow = new Color(1f, 0.85f, 0.3f);
 
-        Font font;
         Canvas canvas;
         Text title, role, gap, timer, hint, countdown, bannerTitle, bannerText, resultTitle, resultBody, resultPrize, resultHint;
         GameObject countdownObject, bannerPanel, resultPanel;
@@ -110,7 +109,6 @@ namespace Mocer.Hud
 
         void Build()
         {
-            font = Font.CreateDynamicFontFromOSFont(new[] { "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Arial" }, 16);
             var canvasObject = new GameObject("BattleCanvas");
             canvasObject.transform.SetParent(transform, false);
             canvasObject.layer = 5;
@@ -139,12 +137,14 @@ namespace Mocer.Hud
             RectTransform banner = Panel(root, new Vector2(0.5f, 0.5f), new Vector2(0f, 40f), new Vector2(520f, 120f), 0.78f);
             bannerPanel = banner.gameObject;
             bannerTitle = Label(banner, 0, 12, 520, 40, 28, FontStyle.Bold, TextAnchor.MiddleCenter);
+            GameFonts.ApplyHeading(bannerTitle); // 見出しの字（Dela Gothic One）
             bannerText = Label(banner, 10, 58, 500, 54, 14, FontStyle.Normal, TextAnchor.UpperCenter);
             bannerText.horizontalOverflow = HorizontalWrapMode.Wrap;
 
             RectTransform result = Panel(root, new Vector2(0.5f, 0.5f), new Vector2(0f, -20f), new Vector2(560f, 300f), 0.82f);
             resultPanel = result.gameObject;
             resultTitle = Label(result, 0, 12, 560, 60, 48, FontStyle.Bold, TextAnchor.MiddleCenter);
+            GameFonts.ApplyHeading(resultTitle); // 見出しの字（Dela Gothic One）
             resultBody = Label(result, 20, 84, 520, 120, 14, FontStyle.Normal, TextAnchor.UpperLeft);
             resultBody.horizontalOverflow = HorizontalWrapMode.Wrap;
             resultBody.lineSpacing = 1.2f;
@@ -184,9 +184,8 @@ namespace Mocer.Hud
             rt.anchoredPosition = new Vector2(x, -y);
             rt.sizeDelta = new Vector2(width, height);
             var text = go.AddComponent<Text>();
-            text.font = font;
             text.fontSize = size;
-            text.fontStyle = style;
+            GameFonts.Apply(text, style); // 字（Noto Sans JP）。太字は太字のファイルを使う
             text.alignment = anchor;
             text.color = Color.white;
             text.raycastTarget = false;

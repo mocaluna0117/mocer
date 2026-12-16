@@ -27,7 +27,6 @@ namespace Mocer.Garage
         static readonly Color Green = new Color(0.45f, 0.95f, 0.55f);
         static readonly Color Grey = new Color(0.55f, 0.57f, 0.6f);
 
-        Font font;
         Canvas canvas;
         RectTransform contentPanel;
         RectTransform content; // 中身の欄の「いまのページ」。切り替えるたびに作り直す
@@ -186,7 +185,8 @@ namespace Mocer.Garage
             if (spec == null) return "";
             float power = CarStats.PeakPower(spec, out float atRpm);
             TireCompound tire = PartCatalog.FindTire(garage.Profile.tireCompound);
-            return $"<b>{spec.displayName}</b>（{spec.drivetrain?.LayoutName ?? "FR"}）\n" +
+            // 車の名前は、太字の指定（<b>）ではなく大きさで目立たせる（Unity が字を太く描くと、にじんで見えるため。GameFonts）
+            return $"<size=17>{spec.displayName}</size>（{spec.drivetrain?.LayoutName ?? "FR"}）\n" +
                    $"最高出力  {power:0} PS（{atRpm:0} rpm）\n" +
                    $"最大トルク  {CarStats.PeakTorque(spec):0} N·m\n" +
                    $"車重  {spec.body.mass:0} kg（{CarStats.PowerToWeight(spec):0.00} kg/PS）\n" +
@@ -579,7 +579,6 @@ namespace Mocer.Garage
 
         void Build()
         {
-            font = Font.CreateDynamicFontFromOSFont(new[] { "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Arial" }, 16);
             var canvasObject = new GameObject("GarageCanvas");
             canvasObject.transform.SetParent(transform, false);
             canvasObject.layer = 5;
@@ -674,9 +673,8 @@ namespace Mocer.Garage
         {
             RectTransform rt = Place(new GameObject("Label", typeof(RectTransform)), parent, x, y, width, height);
             var text = rt.gameObject.AddComponent<Text>();
-            text.font = font;
             text.fontSize = size;
-            text.fontStyle = style;
+            GameFonts.Apply(text, style); // 字（Noto Sans JP）。太字は太字のファイルを使う
             text.alignment = anchor;
             text.color = Color.white;
             text.raycastTarget = false;

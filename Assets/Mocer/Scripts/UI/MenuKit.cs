@@ -16,18 +16,8 @@ namespace Mocer.Hud
         public static readonly Color AccentColor = new Color(0.85f, 0.25f, 0.2f, 1f);
         public static readonly Color Grey = new Color(0.6f, 0.62f, 0.66f);
 
-        static Font sharedFont;
-
-        /// <summary>日本語を表示できるOSのフォント（Mac → Windows の順に探す）。</summary>
-        public static Font JapaneseFont
-        {
-            get
-            {
-                if (sharedFont == null)
-                    sharedFont = Font.CreateDynamicFontFromOSFont(new[] { "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Arial" }, 16);
-                return sharedFont;
-            }
-        }
+        /// <summary>日本語の字（ゲームに入れた Noto Sans JP。読めなければ OS の字。GameFonts）。</summary>
+        public static Font JapaneseFont => GameFonts.Body;
 
         /// <summary>クリックやキー操作でボタンを押せるようにする仕組み（EventSystem）が無ければ作る。</summary>
         public static void EnsureEventSystem()
@@ -107,9 +97,8 @@ namespace Mocer.Hud
         {
             RectTransform rt = Place(new GameObject("Label", typeof(RectTransform)), parent, x, y, width, height);
             var text = rt.gameObject.AddComponent<Text>();
-            text.font = JapaneseFont;
             text.fontSize = size;
-            text.fontStyle = style;
+            GameFonts.Apply(text, style); // 字（Noto Sans JP）。太字は太字のファイルを使う
             text.alignment = anchor;
             text.color = Color.white;
             text.raycastTarget = false;

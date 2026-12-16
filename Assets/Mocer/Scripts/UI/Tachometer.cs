@@ -21,7 +21,6 @@ namespace Mocer.Hud
 
         RectTransform root, ticks, needle, shiftMarker, launchMarker, statusBack;
         Text gearText, speedText, modeText, statusText;
-        Font font;
         float builtMax = -1f, builtRedline = -1f;
 
         /// <summary>回転計の一番外の枠（置き場所を変えるとき・テスト用）。</summary>
@@ -44,9 +43,8 @@ namespace Mocer.Hud
         }
 
         /// <summary>回転計を作る。corner は親のどの角に置くか（(1, 0) = 右下）、offset はそこからのずれ。</summary>
-        public void Build(Transform parent, Font font, Vector2 corner, Vector2 offset)
+        public void Build(Transform parent, Vector2 corner, Vector2 offset)
         {
-            this.font = font;
             var go = new GameObject("Tachometer", typeof(RectTransform));
             go.layer = 5;
             root = (RectTransform)go.transform;
@@ -196,9 +194,8 @@ namespace Mocer.Hud
             rt.anchoredPosition = position;
             rt.sizeDelta = new Vector2(width, height);
             var text = rt.gameObject.AddComponent<Text>();
-            text.font = font;
             text.fontSize = size;
-            text.fontStyle = style;
+            GameFonts.Apply(text, style); // 字（Noto Sans JP）。太字は太字のファイルを使う
             text.alignment = TextAnchor.MiddleCenter;
             text.color = color;
             text.raycastTarget = false;

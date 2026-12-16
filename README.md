@@ -206,6 +206,7 @@ docs/         開発の資料（目次は docs/README.md）と、この README �
 
 ## 更新履歴
 
+- **2026-12-16** ゲームに字（フォント）を入れた。本文と数字は Noto Sans JP、勝ち負けや章の名前などの大きな見出しは太く力強い Dela Gothic One。前は遊ぶ人のパソコンに入っている字を使っていたので、Mac と Windows で字が変わっていた
 - **2026-12-16** ゼロヨンの画面を新しくした。右下に針の回転計（タコメーター）が付き、シフトにいちばん良い回転と発進の回転を、盤のふちの印で見られる。色は夜の埠頭に合う、茶色がかった黒と橙。ストーリーの賭けのゼロヨンでは、走り出す前に相手・賭け金・先輩への借りのカードが出る
 - **2026-12-16** ゼロヨンのコースを「夜の古い埠頭」にした。右は海（岸壁・古いクレーン・とまっている貨物船）、左はさびた倉庫の並び。街灯は橙のナトリウム灯で、夜だけ灯る。見物の車が並び、海の向こうには新しい湾岸の街の白い明かりが見える。道の壁は古いコンクリートのブロックになった（形と当たり方は前と同じ）
 - **2026-12-16** ストーリーの 2 章「埠頭」を作った（作っている途中）。お金に困る先輩の工場を助けるため、夜の埠頭の賭けのゼロヨンに出る。1 本勝負で、合図はスターターの七瀬 灯が光る棒を振り下ろす（3D の灯ができるまでは、いまのスターターが代わりに出る）。勝てば相手の賭け金が入り、負ければ払う（お金が足りなくても走れて、足りない分は先輩への借りになる）。稼いだお金で先輩への借りを少しずつ返せる。最後は、仕切り役と同じ車で、仲間の車を取り戻す勝負。街を走る場面・警察から逃げる場面は、街ができるまで会話で見せる。台詞は下書き
@@ -269,4 +270,6 @@ docs/         開発の資料（目次は docs/README.md）と、この README �
 | --- | --- | --- |
 | VRM（VRoid Studio の 3D の人）を読むしくみ [UniVRM](https://github.com/vrm-c/UniVRM)（v0.131.4。会話の絵を作るときだけ使う） | `Packages/manifest.json`（Unity が取ってくる） | MIT（Copyright (c) 2020 VRM Consortium、Copyright (c) 2018 Masataka SUMI for MToon） |
 | ゼロヨンのスターターの人の 3D モデル（[Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox) の `Female_Adult_05` と `Pilot_Female_01`。画像の形式と大きさを変えた） | `Assets/Mocer/ThirdParty/Rocketbox` | MIT（Copyright (c) 2020 Microsoft。そのフォルダの `LICENSE.md`） |
+| フォント [Noto Sans JP](https://fonts.google.com/noto/specimen/Noto+Sans+JP)（本文と数字。Regular・Bold） | `Assets/Mocer/Resources/Fonts` | SIL Open Font License 1.1（Copyright 2014-2021 Adobe, with Reserved Font Name 'Source'。そのフォルダの `OFL_NotoSansJP.txt`） |
+| フォント [Dela Gothic One](https://fonts.google.com/specimen/Dela+Gothic+One)（見出し） | `Assets/Mocer/Resources/Fonts` | SIL Open Font License 1.1（Copyright 2020 The Dela Gothic Project Authors。そのフォルダの `OFL_DelaGothicOne.txt`） |
 | Unity のひな形に含まれていた Google の部品 | `Assets/MobileDependencyResolver` | そのフォルダの `LICENSE` |

@@ -135,10 +135,11 @@ namespace Mocer.Story
             PlayerProfile p = GameProfile.Current;
             string carId = spec.ResolveCarId(p.currentCar);
             CarModel model = string.IsNullOrEmpty(carId) ? null : CarCatalog.Find(carId);
-            string car = model != null ? $"   {model.name}" : "";
-            string stake = spec.stake > 0 ? $"賭け金 <color=#FF8C33><b>¥{spec.stake:N0}</b></color>" : "賭け金なし";
+            // 太字の指定（<b>）は使わない（Unity が字を太く描くと、にじんで見えるため）。名前は少し大きく、車は灰色
+            string car = model != null ? $"   <color=#9AA0A6>{model.name}</color>" : "";
+            string stake = spec.stake > 0 ? $"賭け金 <color=#FF8C33>¥{spec.stake:N0}</color>" : "賭け金なし";
             string debt = p.story.debt > 0 ? $"\n<color=#9AA0A6>鷲尾への借り ¥{p.story.debt:N0}</color>" : "";
-            return $"<b>{spec.opponent}</b>{car}\n{stake}{debt}";
+            return $"<size=16>{spec.opponent}</size>{car}\n{stake}{debt}";
         }
 
         void Update()

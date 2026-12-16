@@ -65,6 +65,7 @@ namespace Mocer.Hud
             RectTransform titleBox = MenuKit.Place(new GameObject("Title", typeof(RectTransform)), root, 60, 70, 700, 160);
             Text title = MenuKit.Label(titleBox, 0, 0, 700, 90, 72, FontStyle.Bold);
             title.text = "MOCER";
+            GameFonts.ApplyHeading(title); // 見出しの字（Dela Gothic One）
             title.color = Color.white;
             var shadow = title.gameObject.AddComponent<Shadow>();
             shadow.effectColor = new Color(0f, 0f, 0f, 0.6f);

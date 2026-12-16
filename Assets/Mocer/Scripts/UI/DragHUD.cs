@@ -37,7 +37,6 @@ namespace Mocer.Hud
         static readonly Color Off = new Color(0.2f, 0.18f, 0.16f);
         static readonly Color Gray = HudStyle.Muted;
 
-        Font font;
         Canvas canvas;
         Text title, stakeText, heatLine, gap, timer, hint, guide, goText, runInfo, flaggerText, storyCardText;
         Text bannerTitle, bannerText, resultTitle, resultBody, resultPrize, resultHint;
@@ -376,7 +375,6 @@ namespace Mocer.Hud
 
         void Build()
         {
-            font = Font.CreateDynamicFontFromOSFont(new[] { "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Arial" }, 16);
             var canvasObject = new GameObject("DragCanvas");
             canvasObject.transform.SetParent(transform, false);
             canvasObject.layer = 5;
@@ -424,7 +422,7 @@ namespace Mocer.Hud
             runInfo = Label(run, 0, 4, 480, 22, 13, FontStyle.Normal, TextAnchor.MiddleCenter);
 
             // 右下: 針の回転計と、その上のシフトのランプ
-            tacho.Build(root, font, new Vector2(1f, 0f), new Vector2(-16f, 16f));
+            tacho.Build(root, new Vector2(1f, 0f), new Vector2(-16f, 16f));
             const float lampBarWidth = 232f;
             RectTransform shift = Panel(root, new Vector2(1f, 0f), new Vector2(-16f - (Tachometer.Size - lampBarWidth) * 0.5f, 22f + Tachometer.Size),
                                         new Vector2(lampBarWidth, 22f), 0.82f);
@@ -445,6 +443,7 @@ namespace Mocer.Hud
             HudStyle.AccentLine(banner);
             bannerPanel = banner.gameObject;
             bannerTitle = Label(banner, 0, 10, 600, 40, 28, FontStyle.Bold, TextAnchor.MiddleCenter);
+            GameFonts.ApplyHeading(bannerTitle); // 見出しの字（Dela Gothic One）
             bannerText = Label(banner, 20, 56, 560, 110, 14, FontStyle.Normal, TextAnchor.UpperLeft);
             bannerText.horizontalOverflow = HorizontalWrapMode.Wrap;
             bannerText.lineSpacing = 1.15f;
@@ -457,6 +456,7 @@ namespace Mocer.Hud
             resultPanel = result.gameObject;
             const float inner = ResultWidth - 40f;
             resultTitle = Label(result, 0, 0, ResultWidth, 50, 40, FontStyle.Bold, TextAnchor.MiddleCenter);
+            GameFonts.ApplyHeading(resultTitle); // 見出しの字（Dela Gothic One）
             resultBody = WrappedLabel(result, 20, inner, 13, FontStyle.Normal);
             resultPrize = Label(result, 0, 0, ResultWidth, 26, 17, FontStyle.Bold, TextAnchor.MiddleCenter);
             resultPrize.color = Green;
@@ -572,9 +572,8 @@ namespace Mocer.Hud
             rt.anchoredPosition = new Vector2(x, -y);
             rt.sizeDelta = new Vector2(width, height);
             var text = go.AddComponent<Text>();
-            text.font = font;
             text.fontSize = size;
-            text.fontStyle = style;
+            GameFonts.Apply(text, style); // 字（Noto Sans JP）。太字は太字のファイルを使う
             text.alignment = anchor;
             text.color = HudStyle.Text;
             text.raycastTarget = false;

@@ -116,6 +116,7 @@ namespace Mocer.Story
                 titleCard = Stretch(new GameObject("TitleCard", typeof(RectTransform)), root);
                 titleCard.gameObject.AddComponent<Image>().color = new Color(0.02f, 0.02f, 0.03f, 1f);
                 titleText = MenuKit.Label(titleCard, 0, 300, 1280, 80, 44, FontStyle.Bold, TextAnchor.MiddleCenter);
+                GameFonts.ApplyHeading(titleText); // 見出しの字（Dela Gothic One）
                 titleText.color = StoryStyle.TextColor;
                 titleText.text = chapterTitle;
                 titleLeft = 2.5f;

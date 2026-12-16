@@ -46,7 +46,6 @@ namespace Mocer.Hud
         static readonly Color Blue = new Color(0.3f, 0.8f, 1f);
         static readonly Color Amber = new Color(1f, 0.72f, 0.3f);
 
-        Font font;
         Canvas canvas;
         GameObject helpPanel, weatherPanel, timingPanel, driftPanel, resultPanel, moneyPanel, toastPanel, tirePanel, mainPanel;
         Text helpText, driftTotal, driftChain, resultTitle, resultValue, resultRank, resultPrize, resultInfo, resultToast, moneyText, toastText;
@@ -443,7 +442,7 @@ namespace Mocer.Hud
                     t.rectTransform.anchoredPosition = new Vector2(t.rectTransform.anchoredPosition.x, -y);
                 y += rowHeight + 6f;
                 Place(resultPrize, 6f);
-                Place(resultInfo, 8f);
+                Place(resultInfo, 6f);
                 resultToast.gameObject.SetActive(resultToast.text.Length > 0);
                 Place(resultToast, 6f);
                 resultRect.sizeDelta = new Vector2(resultRect.sizeDelta.x, y);
@@ -458,11 +457,12 @@ namespace Mocer.Hud
             if (!reviewPanel.activeSelf) return;
             reviewRect.anchoredPosition = new Vector2(0f, reviewTop);
             y = 8f;
+            // すき間は、直すところが 3 つ・お知らせありでも画面の下に収まる大きさ（2026-12-16、Noto Sans JP にして少し詰めた）
             Place(reviewTitle, 6f);
-            Place(reviewFacts, 8f);
+            Place(reviewFacts, 6f);
             Place(adviceTitle, 4f);
-            Place(adviceBody, 10f);
-            Place(tipsBody, 8f);
+            Place(adviceBody, 6f);
+            Place(tipsBody, 6f);
             reviewRect.sizeDelta = new Vector2(reviewRect.sizeDelta.x, y);
         }
 
@@ -559,10 +559,6 @@ namespace Mocer.Hud
 
         void Build()
         {
-            // 日本語を表示できるOSのフォントを順に探す（Mac → Windows の順）
-            font = Font.CreateDynamicFontFromOSFont(
-                new[] { "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Arial" }, 16);
-
             var canvasObject = new GameObject("TelemetryCanvas");
             canvasObject.transform.SetParent(transform, false);
             canvasObject.layer = 5; // UI レイヤー
@@ -774,7 +770,9 @@ namespace Mocer.Hud
         {
             Text t = Label(parent, x, 0, width, 20, size, FontStyle.Normal, anchor);
             t.horizontalOverflow = HorizontalWrapMode.Wrap;
-            t.lineSpacing = 1.2f; // 日本語の長い文は、行の間を少し広げると読みやすい
+            // 日本語の長い文は、行の間を少し広げると読みやすい。Noto Sans JP は字そのものの行の間が広いので、
+            // 前の字（ヒラギノ）の 1.2 より狭くして、だいたい同じ見た目にする（2026-12-16。GameFonts）
+            t.lineSpacing = 1.05f;
             return t;
         }
 
@@ -831,9 +829,8 @@ namespace Mocer.Hud
             rt.anchoredPosition = new Vector2(x, -y);
             rt.sizeDelta = new Vector2(width, height);
             var text = go.AddComponent<Text>();
-            text.font = font;
             text.fontSize = size;
-            text.fontStyle = style;
+            GameFonts.Apply(text, style); // 字（Noto Sans JP）。太字は太字のファイルを使う
             text.alignment = anchor;
             text.color = Color.white;
             text.raycastTarget = false;

@@ -16,7 +16,6 @@ namespace Mocer.Hud
         static readonly Color Yellow = new Color(1f, 0.85f, 0.3f);
         static readonly Color Grey = new Color(0.75f, 0.77f, 0.8f);
 
-        Font font;
         Canvas canvas;
         Text title, position, lapTime, hint, countdown, resultTitle, resultPrize, resultHint;
         Text[] rows, resultRows;
@@ -94,7 +93,6 @@ namespace Mocer.Hud
 
         void Build()
         {
-            font = Font.CreateDynamicFontFromOSFont(new[] { "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Arial" }, 16);
             var canvasObject = new GameObject("RaceCanvas");
             canvasObject.transform.SetParent(transform, false);
             canvasObject.layer = 5;
@@ -128,6 +126,7 @@ namespace Mocer.Hud
             RectTransform result = Panel(root, new Vector2(0.5f, 0.5f), new Vector2(0f, -20f), new Vector2(560f, 320f), 0.82f);
             resultPanel = result.gameObject;
             resultTitle = Label(result, 0, 10, 560, 56, 44, FontStyle.Bold, TextAnchor.MiddleCenter);
+            GameFonts.ApplyHeading(resultTitle); // 見出しの字（Dela Gothic One）
             resultRows = new Text[6];
             for (int i = 0; i < resultRows.Length; i++) resultRows[i] = Label(result, 40, 74 + i * 26, 500, 24, 15);
             resultPrize = Label(result, 0, 238, 560, 30, 18, FontStyle.Bold, TextAnchor.MiddleCenter);
@@ -165,9 +164,8 @@ namespace Mocer.Hud
             rt.anchoredPosition = new Vector2(x, -y);
             rt.sizeDelta = new Vector2(width, height);
             var text = go.AddComponent<Text>();
-            text.font = font;
             text.fontSize = size;
-            text.fontStyle = style;
+            GameFonts.Apply(text, style); // 字（Noto Sans JP）。太字は太字のファイルを使う
             text.alignment = anchor;
             text.color = Color.white;
             text.raycastTarget = false;

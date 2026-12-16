@@ -214,6 +214,23 @@ namespace Mocer.Tests
             TelemetryHUD telemetry = Object.FindAnyObjectByType<TelemetryHUD>();
             Assert.IsTrue(telemetry == null || telemetry.compactLayout, "共通の計器は、ゼロヨンの並べ方（細かい計器を隠す）");
 
+            // 字は、ゲームに入れたフォント（Noto Sans JP・見出しは Dela Gothic One）。OS の字（読めなかったときの代わり）ではない
+            Assert.IsTrue(GameFonts.Bundled, "フォントのファイルを Resources から読める");
+            var bundled = new[] { GameFonts.BodyName, GameFonts.BodyBoldName, GameFonts.HeadingName };
+            int checkedTexts = 0;
+            foreach (var root in new Component[] { hud, telemetry, drag })
+            {
+                if (root == null) continue;
+                foreach (UnityEngine.UI.Text text in root.GetComponentsInChildren<UnityEngine.UI.Text>(true))
+                {
+                    checkedTexts++;
+                    Assert.Contains(text.font != null ? text.font.name : "(なし)", bundled, $"「{text.text}」の字が、ゲームに入れたフォントではない");
+                    if (text.font != null && text.font.name == GameFonts.BodyBoldName)
+                        Assert.AreEqual(FontStyle.Normal, text.fontStyle, "太字のファイルを、さらに太く描いていない");
+                }
+            }
+            Assert.Greater(checkedTexts, 30, "画面の文字を調べた");
+
             // 台詞の箱（画面の下の中央）と、説明の欄・反応時間の欄が重ならない
             Assert.IsNotNull(drag.Showing, "相手のはじめの台詞を出している");
             var line = drag.transform.Find("StoryDragCanvas/Line") as RectTransform;

@@ -26,7 +26,7 @@ Assets/Mocer/
   Scripts/Garage/       GarageLogic、GarageUI、PartCatalog、TuningSetup、CarBuild（素の性能＋パーツ＋セッティング → 物理の値）
   Scripts/Save/         PlayerProfile（セーブの中身）、SaveSystem（読み書き・旧セーブの引き継ぎ）、TireShop
   Scripts/UI/           TelemetryHUD、RaceHUD、BattleHUD、DragHUD、DrivingLine（走行ラインの表示）、TitleMenu、PauseMenu、
-                        SettingsPanel、MenuKit
+                        SettingsPanel、MenuKit、HudStyle（色）、Tachometer（針の回転計）、GameFonts（字）
   Scripts/Audio/        CarSoundSynth（音の合成）、CarAudio、GameAudio（消音のフラグ）
   Scripts/Story/        ストーリー（StoryDirector 進め役、StoryScript 台詞のファイル、StoryChapters 出来事の並び、StoryLogic セーブの決まり、
                         ConversationView 会話、StoryDrive 走る出来事、StoryBattle 峠バトル、StoryDrag 賭けのゼロヨン、
@@ -48,6 +48,7 @@ Assets/Mocer/
   Data/Cars/            車の性能データ（CarSpec アセット）
   Resources/Cars/       車の 3D モデル（Blender で作った FBX。ゲームの中で読むので Resources に置く。作り方は Tools/CarModel/README.md）
   ThirdParty/Rocketbox/ ほかの人の素材（ゼロヨンのスターターの人の 3D モデル。MIT。README とライセンスの文はそのフォルダ）
+  Resources/Fonts/      ゲームに入れたフォント（Noto Sans JP の Regular・Bold、Dela Gothic One。SIL OFL 1.1。ライセンスの文 OFL_*.txt も同じ所に置き、ゲームと一緒に配る）
   Generated/ Materials/ Scenes/   シーンの作成で作られるもの
 Tools/                  テストとビルドのスクリプト（testing.md を参照）。CarModel/ は、三面図から車の 3D モデルを作る Blender のスクリプト
 docs/                   この資料と README の画像
@@ -209,6 +210,14 @@ docs/                   この資料と README の画像
 - **画面の作り（2026-12-16 に上質化。[ui.md](ui.md#5-走っている間の画面hud)）**: 色は `HudStyle`（裏の板 #1A1612・差し色の橙 #FF8C33・大事な板の上のふちの橙の線 `AccentLine`・丸の画像はコードで描く `Circle`）。右下に針の回転計 `Tachometer`（uGUI の Image と Text だけ。盤のいちばん上 = 回転の上限 ＋500 を 1000 の倍数に切り上げ、針の角度 = 135° − 270° × 回転 ÷ 盤のいちばん上。針はエンジンの回転、緑の印はシフトのいちばん速い回転、橙の印は発進の回転。回転の上限が変わったら目盛りを作り直す）。シフトのランプは回転計の上。共通の計器 `TelemetryHUD` は `compactLayout`（`DragHUD.Start` が立てる）で、左上の細かい計器とタイヤの欄を隠し、天気とお金の欄を左上へ移す。ストーリーでは `StoryDrag` が左上の賭けのカード（`DragHUD.StoryCard`。リッチテキスト）を勝負を始めるたびに作り直し、走り出す前だけ出す。画面の下の中央に台詞の箱（`StoryLineBox`、下から 24〜98）が出るので、待ち方の説明と反応時間の欄は `DragHUD.StoryLift`（84）だけ上へずらす
 - **タイムアタックのコーナーごとの振り返り**（`CornerReview`。2026-12-07。Unity に頼らない計算。EditMode のテストで確かめる）: `CourseSession` が、タイムアタックのとき（ストーリーの走りとドリフトのイベントでは作らない）、スタートラインを越えたら毎ステップ `CornerSample`（この周の位置・横のずれ・速さ・ギア・変速の途中か・AT か・アクセル・ドリフトの角度・車速から求めた回転と、その回転で出る力の割合（`ShiftPoint.PowerRatio`）・1 段下のギアの回転と力の割合）を渡し、1 周ごと（峠はゴール）に区切る。コーナーの区切りは `CornerReview.FindCorners`: 走行ライン（`RacingLine`、雨で変わらないよう決まったグリップで作る）の「出してよい速さ」の谷のうち、前後より 4m/s 以上低く 50m/s より遅い所をコーナーとし、区切りは谷と谷の間のいちばん速い所の終わり（次のコーナーのブレーキを始める所）。区切りはスタートからゴールまですき間なくつながる（コースごとに 1 回だけ求めて覚える。`CourseSession.Initialize` で求める）。見分け方: **ギアが高い** = アクセル 0.8 以上で、いまの回転の力がいちばん出る回転の 65% 未満、1 段下なら回りすぎず（シフトアップの回転の 500 手前まで）力が 1.2 倍以上、が 1 秒より長い。**深い角度** = そのコーナーでいちばん遅かった所のあとで、25° 以上・アクセル 0.5 以上が 0.5 秒より長い。**はみ出し** = 車の中心が道の端から 1m（サーキットの縁石の幅）より外に 0.2 秒より長く。振り返るのは、いちばん速い有効な周（無ければ最後の周）。同じ車・同じイベントの前の走り（有効な周）は、ゲームを起動している間だけ覚え（`CornerReview.PreviousFor`）、コーナーごとのタイムの差を出す。直すところは大事な順（前より遅くなったコーナー、比べられなければ直すところの時間）に 3 つまで、コーナーごとに事実だけを 1 行にし、どうすればよいかは種類ごとの「こつ」（`Tips`）にまとめる。画面は `TelemetryHUD` の結果の欄（440 幅）の下の、横に広い欄（1000 幅）。出している間は右上の操作説明・右下のお金と天気の欄を隠す。**途中でやり直したとき**（2026-12-07）: 3 周走りきる前に Enter（一時停止メニューの「やり直す」も）でやり直すと、`CourseSession.Restart` が、それまでに走りきった周があれば `Finish` して（振り返る周を決め、次の走りと比べられるように覚える）、`RestartReview` に入れる。HUD は結果の欄なしで、振り返りの欄だけを左上の速度の欄の下（上端 332）から出す（左下のタイヤの欄も隠す）。スタートラインを越えて次の走りが始まる（`TimingEvent.Started`）と消える。スタート前にもう一度 Enter を押しても消えない（計測を待っている間のやり直しは、出しているものを残す）。Tab でモードを切り替えたとき（`Restart(false)`）と、1 周も走りきっていないときは出さない。記録・賞金は付けない（結果は 3 周走りきったときだけ）
 - **振り返り**（`DragReview`。Unity に頼らない計算。EditMode のテストで確かめる）: `DragRace` が、合図を待つ間と走っている間、プレイヤーの車の状態（`DragSample`: ギア・変速の途中か・車速から求めた回転・エンジンの回転・駆動輪の滑り・アクセル・ローンチ・クラッチが切れているか・TCS）を毎ステップ渡し、1 本が終わったら `DragHeatResult.review` に入れる。シフトは変速を始めた瞬間の回転で評価し（早すぎ = いちばん速い回転より 500rpm 以上低い）、遅れは「そのギアで最初にランプが緑になってから」上げ始めるまでの時間で見る（0.35 秒より長いと遅れ。回転の上限に当たると回転が緑のあたりを上下するので、最初に緑になった時から数える）。AT のシフトは評価しない。発進の回転は「動き出す前に、クラッチを切っていた最後の瞬間」の回転（合図の瞬間ではない。合図の少し前に離す人がいるため）。空転は、画面の「空転中」と同じ判断の時間と、タイヤの力が落ちるほどの大きな空転（駆動輪の滑り率が `spinLossStart` より上）の時間を数える。大きな空転が 0.3 秒より長いときだけ、車ごとの発進の目安（`DragReview.plan`、`DragRace.BeginReview` が入れる）と一緒に「発進の回転を下げる」か「TCS を入れる」をすすめる（目安が「回転の上限まで」の車や、もう目安どおりの回転で発進したときは言わない）。TCS を入れていて、目安が TCS 切の車なら「切ったほうが速い」と出す。TCS のキーの名前は `DragHUD.TcsKey`。同じ車の「前の 1 本」は、ゲームを起動している間だけ覚える（`DragReview.PreviousFor`。セーブには残さない）。画面は `DragHUD` の勝負の結果の欄（中身に合わせて高さを変える。結果の間は `TelemetryHUD.hideTirePanel` でタイヤの欄を隠す）。詳しくは [drag-race.md](drag-race.md#6-操作性の補助とガイド)
+
+## 画面の字（`GameFonts`、2026-12-16）
+
+- 画面はゲームを動かしたときにコードで組み立てるので、フォントは `Resources/Fonts/` から `Resources.Load<Font>` で読む（シーンの作り直しは要らない）。読めなければ、前と同じ OS の日本語の字（ヒラギノなど）を使い、警告を出す
+- 本文と数字は Noto Sans JP。**太字は太字のファイル（NotoSansJP-Bold）を使う**: 文字の部品を作る所（各画面の `Label`・`MenuKit.Label`）は `GameFonts.Apply(text, style)` を呼び、太字なら Bold のファイルにして、部品の太字の指定は外す。Unity の古い文字の部品（旧 Text）は、太字を指定しても同じ字の家族の Bold のファイルを自動では使わず、ふつうの字を太く描くだけだったため（幅で確かめた）
+- 見出しは Dela Gothic One（`GameFonts.ApplyHeading`）。幅が広いので、決まった短い大きな文字だけ: 勝ち負けの大きな文字（ゼロヨン・峠バトル・サーキットレース）・1 本ごとの結果・章の名前・タイトルの「MOCER」。人物の名前と章の名前の漢字はすべて入っている（`HasCharacter` で確かめた）。足りない字は Noto Sans JP で出す（取り込みの設定の `fallbackFontReferences`）
+- 文の中の太字の指定（リッチテキストの `<b>`）は、Unity が太く描くので、少しにじんで見える。新しく書くときは使わず、大きさ（`<size>`）や色で目立たせる
+- 世界の中の看板の字（`WorldLabel`）も `MenuKit.JapaneseFont` = Noto Sans JP
 
 ## 音
 
