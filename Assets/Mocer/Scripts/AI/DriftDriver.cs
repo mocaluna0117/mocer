@@ -92,6 +92,14 @@ namespace Mocer.AI
 
         /// <summary>出口で、横に流れて道の縁へ向かっていたら、曲がるキーで道の内へ戻すか（出口で角度が残ったまま、道の外へ流れていた）。</summary>
         public bool exitLateralGuard = true;
+        /// <summary>出口の見張りが、何秒先の横の位置を見込むか。</summary>
+        public float exitGuardLook = 0.8f;
+        /// <summary>出口の見張りが効き始める所（道の縁から何 m 内側）。</summary>
+        public float exitGuardMargin = 1.5f;
+        /// <summary>出口の見張りの押す強さ（越えそうな 1m あたりのキーの量）。</summary>
+        public float exitGuardGain = 0.3f;
+        /// <summary>出口の見張りが効いているとき、アクセルも戻すか（押す強さに合わせて、アクセルを 0.1 まで戻す）。</summary>
+        public bool exitGuardLift = false;
         /// <summary>コーナーの終わりのすぐ先（何秒ぶんの道のり）に反対向きのコーナーがあれば、出口の処理をせず、そのまま反対へつなぐ（振り返し）。0 = つながない。
         /// 出口の見張りと合わせて、湾岸 1 周を 8 通りずつ走り比べ、中央 12,246 → 15,445 点・平均 12,012 → 15,905 点（2026-12-17）。</summary>
         public float linkSeconds = 1.8f;
@@ -348,7 +356,7 @@ namespace Mocer.AI
                     // 反対向きのコーナーへつなぐ: 曲がるキーを離してアクセルは踏んだまま、補助のカウンターで車を振り戻す。
                     // 次のコーナーが近づいたら（上の Hold の「反対向きのコーナーが続く」）、曲がるキーを反対へ押して振り返す
                     raw.steer = ExitGuard(lat);
-                    raw.throttle = 1f;
+                    raw.throttle = GuardThrottle(1f, raw.steer);
                     if (cornerAhead && aheadSign != Direction)
                     {
                         Direction = aheadSign;
@@ -362,7 +370,7 @@ namespace Mocer.AI
                 {
                     // 曲がるキーを離し、アクセルを控えて、補助に車をまっすぐに戻してもらう
                     raw.steer = ExitGuard(lat);
-                    raw.throttle = 0.5f;
+                    raw.throttle = GuardThrottle(0.5f, raw.steer);
                     if (Mathf.Abs(slip) < 6f) SetState(Phase.Grip);
                     else if (cornerAhead && phaseTime > 0.3f)
                     {
@@ -463,10 +471,17 @@ namespace Mocer.AI
         float ExitGuard(float lat)
         {
             if (!exitLateralGuard) return 0f;
-            float predicted = lat + latVel * 0.8f;
-            float over = Mathf.Abs(predicted) - (halfWidth - 1.5f);
+            float predicted = lat + latVel * exitGuardLook;
+            float over = Mathf.Abs(predicted) - (halfWidth - exitGuardMargin);
             if (over <= 0f) return 0f;
-            return -Mathf.Sign(predicted) * Mathf.Clamp01(over * 0.3f);
+            return -Mathf.Sign(predicted) * Mathf.Clamp01(over * exitGuardGain);
+        }
+
+        /// <summary>出口の見張りが効いているときのアクセル（exitGuardLift が入なら、押す強さに合わせて 0.1 まで戻す）。</summary>
+        float GuardThrottle(float baseThrottle, float guardSteer)
+        {
+            if (!exitGuardLift) return baseThrottle;
+            return Mathf.Lerp(baseThrottle, 0.1f, Mathf.Abs(guardSteer));
         }
 
         /// <summary>いまのドリフトと反対向きのコーナー（minDriftCurvature より急）が、meters m 先までにあるか。</summary>
