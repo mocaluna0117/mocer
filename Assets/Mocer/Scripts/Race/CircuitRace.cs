@@ -25,6 +25,12 @@ namespace Mocer.Race
         public float finalProgress;   // ゴールした瞬間の距離（順位を固定するため）
         public int position;
         public bool Finished => finishTime >= 0f;
+        /// <summary>公式戦のコースアウトの罰則を数えるもの（CircuitRace.trackLimits のときだけ使う）。</summary>
+        public readonly TrackLimits limits = new TrackLimits();
+        /// <summary>罰則で足す秒数。</summary>
+        public float Penalty => limits.PenaltyTime;
+        /// <summary>ゴールのタイムに罰則を足したもの（順位はこれで決める）。</summary>
+        public float TotalTime => finishTime + Penalty;
     }
 
     /// <summary>
@@ -35,6 +41,8 @@ namespace Mocer.Race
     ///  ・3周してゴール。プレイヤーがゴールしたら、ほかの車のゴールを最大 waitAfterPlayer 秒待って結果を出す
     ///  ・ゴールしたAIも、そのまま周回を続ける（コース上で止まって邪魔にならないように）
     ///  ・Enter でやり直し、Tab でクラス（相手の強さ）を変える、G でガレージへ
+    ///  ・ストーリー（3 章「表の扉」の公式戦）では、StoryRace が相手の名前・腕・賞金を決める（Tab で変えられない・記録に入れない）。
+    ///    公式戦では、コースアウトの罰則（TrackLimits。4 輪とも白線の外へ出て、速さを保って戻ったら +3 秒）を使う
     /// </summary>
     [DefaultExecutionOrder(50)]
     public class CircuitRace : MonoBehaviour
@@ -59,6 +67,25 @@ namespace Mocer.Race
 
         /// <summary>相手の名前（架空）。</summary>
         public static readonly string[] RivalNames = { "高橋", "中村", "小林", "山本", "伊藤" };
+
+        // ---- ストーリー（3 章の公式戦。StoryRace が、シーンを読み込んだすぐあと＝Start より前に入れる） ----
+        /// <summary>ストーリーの勝負（Tab で強さを変えられない・記録に入れない・賞金は storyPrizeLevel）。</summary>
+        [System.NonSerialized] public bool storyMode;
+        /// <summary>画面の上に出すレースの名前（ストーリーのとき）。</summary>
+        [System.NonSerialized] public string storyTitle;
+        /// <summary>相手の名前（ストーリーのとき。rivals と同じ順）。</summary>
+        [System.NonSerialized] public List<string> storyNames;
+        /// <summary>相手の腕（ストーリーのとき。rivals と同じ順。ばらつきは付けない）。</summary>
+        [System.NonSerialized] public List<AISkill> storySkills;
+        /// <summary>賞金の段階（RaceRules.Prize のクラス。ストーリーのとき）。</summary>
+        [System.NonSerialized] public int storyPrizeLevel;
+        /// <summary>公式戦のコースアウトの罰則（TrackLimits）を使うか。</summary>
+        [System.NonSerialized] public bool trackLimits;
+
+        /// <summary>レースを最初から始めたとき（やり直しも）。</summary>
+        public event System.Action Began;
+        /// <summary>だれかがコースアウトした・戻ったとき（罰則のありなし）。</summary>
+        public event System.Action<RaceEntrant, TrackLimits.Result> TrackLimitEvent;
 
         public Phase State { get; private set; } = Phase.Countdown;
         public float CountdownLeft { get; private set; }
@@ -101,12 +128,13 @@ namespace Mocer.Race
             LapLength = path.Length;
             playerInput = player.GetComponent<PlayerDriverInput>();
             playerAi = player.GetComponent<AIDriver>();
-            Level = Mathf.Clamp(GameProfile.Current.raceLevel, 0, AISkill.Levels.Length - 1);
+            Level = Mathf.Clamp(storyMode ? storyPrizeLevel : GameProfile.Current.raceLevel, 0, AISkill.Levels.Length - 1);
 
             Entrants.Clear();
             for (int i = 0; i < rivals.Count; i++)
             {
-                var e = new RaceEntrant { name = RivalNames[i % RivalNames.Length], car = rivals[i], ai = rivals[i].GetComponent<AIDriver>() };
+                string name = storyNames != null && i < storyNames.Count ? storyNames[i] : RivalNames[i % RivalNames.Length];
+                var e = new RaceEntrant { name = name, car = rivals[i], ai = rivals[i].GetComponent<AIDriver>() };
                 Entrants.Add(e);
             }
             PlayerEntrant = new RaceEntrant { name = "あなた", car = player, ai = playerAi, isPlayer = true };
@@ -132,6 +160,15 @@ namespace Mocer.Race
             foreach (RaceEntrant e in Entrants)
             {
                 if (e.isPlayer || e.ai == null) continue;
+                if (storyMode && storySkills != null && n < storySkills.Count)
+                {
+                    // ストーリー: 相手ごとに決めた腕（StoryRace。ばらつきは付けない）
+                    AISkill story = storySkills[n].Clone();
+                    story.name = $"{e.name}（{story.tier}）";
+                    e.ai.skill = story;
+                    n++;
+                    continue;
+                }
                 AISkill skill = AISkill.Level(Level);
                 float spread = (2 - n) * 0.03f; // +0.06（ポール）〜 -0.06（プレイヤーのすぐ前）
                 // 車の限界（横G 約0.92）を超える見込みで走るとスピンするので、上限を設ける
@@ -145,6 +182,7 @@ namespace Mocer.Race
 
         public void SetLevel(int level)
         {
+            if (storyMode) return; // ストーリーでは相手の強さを変えない
             Level = Mathf.Clamp(level, 0, AISkill.Levels.Length - 1);
             GameProfile.Current.raceLevel = Level;
             GameProfile.Save();
@@ -160,7 +198,7 @@ namespace Mocer.Race
             if (Mocer.Core.GamePause.InputBlocked) return; // 一時停止中はキーを受け付けない
             // ゲームパッドでやり直すときは、Start（一時停止メニュー）の「やり直す」を使う
             bool restart = keys != null && (keys.enterKey.wasPressedThisFrame || keys.numpadEnterKey.wasPressedThisFrame);
-            bool nextLevel = (keys != null && keys.tabKey.wasPressedThisFrame) || (pad != null && pad.rightStickButton.wasPressedThisFrame);
+            bool nextLevel = !storyMode && ((keys != null && keys.tabKey.wasPressedThisFrame) || (pad != null && pad.rightStickButton.wasPressedThisFrame));
             if (nextLevel) SetLevel((Level + 1) % AISkill.Levels.Length);
             else if (restart) BeginRace();
         }
@@ -188,6 +226,7 @@ namespace Mocer.Race
                 e.finishTime = -1f;
                 e.position = i + 1;
                 if (e.ai != null) { e.ai.ResetProgress(distance); e.ai.coolDown = false; }
+                e.limits.Reset();
                 if (!e.isPlayer && e.car.tires != null) e.car.FitNewTires(); // 相手は毎回、新品のタイヤで走る
                 Lock(e, true);
             }
@@ -197,6 +236,7 @@ namespace Mocer.Race
             FirstWin = false;
             State = Phase.Countdown;
             UpdateStandings();
+            Began?.Invoke();
         }
 
         /// <summary>グリッドの位置（i=0 がポールポジション）。2列で、右の列は半車身うしろ。</summary>
@@ -236,6 +276,7 @@ namespace Mocer.Race
                     foreach (RaceEntrant e in Entrants)
                     {
                         if (e.Finished) continue;
+                        if (trackLimits) CheckTrackLimits(e);
                         int done = Mathf.Max(0, Mathf.FloorToInt(e.progress.Progress / LapLength));
                         if (done > e.lapsDone)
                         {
@@ -262,10 +303,25 @@ namespace Mocer.Race
             }
         }
 
+        /// <summary>公式戦のコースアウトの罰則（TrackLimits）。プレイヤーには、その場で画面に知らせる。</summary>
+        void CheckTrackLimits(RaceEntrant e)
+        {
+            if (e.car.Body == null) return;
+            TrackLimits.Result r = e.limits.Update(e.progress.Lateral, def.HalfWidth, Mathf.Abs(e.car.ForwardSpeed), e.progress.Jumped);
+            if (r == TrackLimits.Result.None) return;
+            TrackLimitEvent?.Invoke(e, r);
+            if (!e.isPlayer) return;
+            if (r == TrackLimits.Result.Penalty)
+                GameMessages.Post($"コースアウト（4 輪とも白線の外で、速さを保った）: ゴールのタイムに +{TrackLimits.PenaltySeconds:0} 秒", new Color(1f, 0.55f, 0.4f));
+            else if (r == TrackLimits.Result.NoPenalty)
+                GameMessages.Post("コースアウト: 速さを落としたので、罰則はなし", new Color(1f, 0.85f, 0.4f));
+        }
+
         void UpdateStandings()
         {
             var list = new List<(float, float)>();
-            foreach (RaceEntrant e in Entrants) list.Add((e.finishTime, e.Finished ? e.finalProgress : e.progress.Progress));
+            // ゴールした車は、罰則を足したタイムで比べる
+            foreach (RaceEntrant e in Entrants) list.Add((e.Finished ? e.TotalTime : -1f, e.Finished ? e.finalProgress : e.progress.Progress));
             List<int> order = RaceRules.Order(list);
             Standings.Clear();
             for (int i = 0; i < order.Count; i++)
@@ -283,12 +339,13 @@ namespace Mocer.Race
             Prize = RaceRules.Prize(Level, position);
 
             PlayerProfile profile = GameProfile.Current;
-            EventRecord record = profile.RecordFor(RaceRules.RecordId(def.id, Level));
+            // ストーリーの勝負は、フリー走行の記録（優勝の回数・ベストラップ・初優勝ボーナス）に入れない
+            EventRecord record = storyMode ? new EventRecord() : profile.RecordFor(RaceRules.RecordId(def.id, Level));
             record.runs++;
             if (record.bestPosition <= 0 || position < record.bestPosition) record.bestPosition = position;
             if (position == 1)
             {
-                FirstWin = record.bestScore <= 0;
+                FirstWin = !storyMode && record.bestScore <= 0;
                 record.bestScore = Mathf.Max(0, (int)record.bestScore) + 1; // 優勝した回数
                 if (FirstWin) Bonus = Mathf.RoundToInt(Prize * RaceRules.FirstWinBonus);
             }

@@ -21,6 +21,61 @@ namespace Mocer.Tests
         }
 
         [Test]
+        public void 公式戦のコースアウト_4輪とも外へ出て速さを保って戻ると罰則_減速したら罰則なし()
+        {
+            const float half = 6f; // 道幅 12m
+            var limits = new TrackLimits();
+            // 片側の車輪だけ外（車の真ん中が白線から 0.5m 外）: まだコースアウトではない
+            Assert.AreEqual(TrackLimits.Result.None, limits.Update(half + 0.5f, half, 30f, false));
+            Assert.IsFalse(limits.Off);
+            // 4 輪とも外（車の真ん中が白線から 1.2m 外）: コースアウト
+            Assert.AreEqual(TrackLimits.Result.Left, limits.Update(half + 1.2f, half, 30f, false));
+            Assert.IsTrue(limits.Off);
+            Assert.AreEqual(TrackLimits.Result.None, limits.Update(half + 2f, half, 28f, false), "外にいる間は何も起きない");
+            // 境目のすぐ内側では、まだ戻ったことにしない（ばたつかないため）
+            Assert.AreEqual(TrackLimits.Result.None, limits.Update(half + TrackLimits.CarHalfWidth - 0.1f, half, 28f, false));
+            // 戻った。速さを 8 割より多く保った → 罰則
+            Assert.AreEqual(TrackLimits.Result.Penalty, limits.Update(half - 1f, half, 27f, false));
+            Assert.AreEqual(1, limits.Penalties);
+            Assert.AreEqual(TrackLimits.PenaltySeconds, limits.PenaltyTime, 1e-4f);
+
+            // 左側（- の向き）でも同じ。外で大きく減速した → 罰則なし
+            Assert.AreEqual(TrackLimits.Result.Left, limits.Update(-(half + 1.5f), half, 30f, false));
+            limits.Update(-(half + 2f), half, 12f, false); // 砂利で減速
+            Assert.AreEqual(TrackLimits.Result.NoPenalty, limits.Update(-(half - 1f), half, 15f, false));
+            Assert.AreEqual(2, limits.Excursions);
+            Assert.AreEqual(1, limits.Penalties, "減速したときは数えない");
+
+            // R でコースに戻した（位置が大きく飛んだ）ときは数えない
+            limits.Update(half + 1.5f, half, 30f, false);
+            Assert.AreEqual(TrackLimits.Result.None, limits.Update(0f, half, 0f, true));
+            Assert.IsFalse(limits.Off);
+            Assert.AreEqual(1, limits.Penalties);
+
+            // 止まりかけの車が、ゆっくり外を通ったときは数えない
+            Assert.AreEqual(TrackLimits.Result.None, limits.Update(half + 1.5f, half, 3f, false));
+            Assert.IsFalse(limits.Off);
+
+            limits.Reset();
+            Assert.AreEqual(0, limits.Penalties);
+            Assert.AreEqual(0, limits.Excursions);
+            Assert.IsTrue(TrackLimits.AllWheelsOff(half + 1f, half));
+            Assert.IsFalse(TrackLimits.AllWheelsOff(half + 0.5f, half));
+        }
+
+        [Test]
+        public void 罰則を足したタイムで順位を決める()
+        {
+            // ゴールした順は 0 → 1。0 は罰則 3 秒で、1 より遅くなる
+            var entries = new List<(float, float)>
+            {
+                (270.0f + TrackLimits.PenaltySeconds, 6900f),
+                (271.5f, 6900f),
+            };
+            CollectionAssert.AreEqual(new[] { 1, 0 }, RaceRules.Order(entries));
+        }
+
+        [Test]
         public void 賞金は順位とクラスで決まる()
         {
             Assert.AreEqual(60000, RaceRules.Prize(1, 1), "中級で優勝");

@@ -179,8 +179,8 @@ namespace Mocer.Tests
             Assert.IsFalse(GameProfile.Current.HasCar, "まだ車を持っていない");
 
             StoryDirector.AutoChooseCar = "murakumo";
-            // 序章のあとは、そのまま 1 章・2 章へ続く（走る出来事・峠バトル・ゼロヨンは、すぐに終えたことにする。借りを返す画面は返さずに進む）
-            yield return WaitUntil(() => StoryDirector.Current == null, 120f, "序章と 1 章と 2 章が終わる");
+            // 序章のあとは、そのまま 1 章・2 章・3 章へ続く（走る出来事・峠バトル・ゼロヨン・サーキットの公式戦は、すぐに終えたことにする。借りを返す画面は返さずに進む）
+            yield return WaitUntil(() => StoryDirector.Current == null, 150f, "序章と 1 章と 2 章と 3 章が終わる");
             yield return null;
             yield return null;
             Assert.AreEqual("Title", SceneManager.GetActiveScene().name, "終わったらタイトルへ戻る");
@@ -188,9 +188,9 @@ namespace Mocer.Tests
             PlayerProfile p = GameProfile.Current;
             Assert.AreEqual("murakumo", p.currentCar, "選んだ車に乗っている");
             Assert.AreEqual(CarCatalog.Find("murakumo").price, p.story.debt, "値段を鷲尾に借りている");
-            Assert.AreEqual(0, p.money, "峠バトル・ゼロヨンはすぐに終えたことにしたので、賞金も賭けのお金も動かない");
-            Assert.AreEqual(2, p.story.chapter, "2 章まで進んだ");
-            Assert.IsTrue(StoryChapters.Finished(p.story), "作ってある章（序章・1 章・2 章）を終えた");
+            Assert.AreEqual(0, p.money, "峠バトル・ゼロヨン・公式戦はすぐに終えたことにしたので、賞金も賭けのお金も動かない");
+            Assert.AreEqual(3, p.story.chapter, "3 章まで進んだ");
+            Assert.IsTrue(StoryChapters.Finished(p.story), "作ってある章（序章・1 章・2 章・3 章）を終えた");
             GameProfile.Reload();
             Assert.AreEqual("murakumo", GameProfile.Current.currentCar, "セーブされている");
         }

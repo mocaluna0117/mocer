@@ -10,6 +10,7 @@ namespace Mocer.Story
         Tune,      // 鷲尾の工場で、中古の部品を半値で買って付ける（StoryTuneView）
         Drag,      // 夜の埠頭の賭けのゼロヨン（2 章。相手の人・車・腕・賭け金を決めて、1 本勝負。StoryDrag）
         Repay,     // 鷲尾への借金を返す（2 章。返す額を選ぶ。StoryRepayView）
+        Race,      // 湾岸サーキットの公式戦（3 章。相手 5 台の人・車・腕を決めて、3 周。コースアウトは罰則。StoryRace）
     }
 
     /// <summary>
@@ -104,6 +105,39 @@ namespace Mocer.Story
         }
     }
 
+    /// <summary>ストーリーのサーキットレースの相手 1 台（3 章の公式戦）。</summary>
+    public class StoryRival
+    {
+        public string name;          // 相手の名前（画面の順位表に出す）
+        public string carId;         // 相手の車（CarCatalog の id）
+        public string[] parts;       // 相手の車に付いている部品（無ければ null）
+        public string tire;          // 相手の車のタイヤ（null ならはじめのタイヤ）
+        public string tier;          // 腕前の段階（AISkill.Tiers の E〜SS）
+        public float powerScale = 1f; // 相手の車の力の倍率（StoryBattleSpec と同じ）
+
+        /// <summary>相手の車の性能データ。</summary>
+        public Mocer.Vehicle.CarSpec BuildCar() => StoryBattleSpec.BuildStoryCar(carId, parts, tire, powerScale);
+    }
+
+    /// <summary>
+    /// ストーリーのサーキットレースの決まり（3 章「表の扉」。湾岸サーキットの公式戦。docs/story.md の 4 節・18 節）。
+    /// 表の勝負なので、コースアウトは罰則（TrackLimits。7 節の決まり）。昼に走る。
+    /// 相手の速さは、相手の車と腕で出す。物理は変えない（7 節）。
+    /// </summary>
+    public class StoryRaceSpec
+    {
+        public string title;          // 画面の上に出すレースの名前
+        public StoryRival[] rivals;   // 相手（グリッドの前から順。シーンの相手の車は 5 台）
+        public int laps = 3;          // 周回数
+        public int needPosition;      // この順位までにゴールすると先へ進める（負けたら Enter でもう一度）。0 なら何位でも進む
+        public string lines;          // 台詞のファイルの場面の名前の頭（<頭>_はじめ・_最終周・_勝ち・_負け）
+        public int prizeLevel;        // 賞金の段階（RaceRules.Prize のクラス: 0 ルーキー・1 中級・2 走り屋）
+        public bool trackLimits = true; // コースアウトの罰則を使う（公式戦）
+
+        /// <summary>先へ進める順位か。</summary>
+        public bool Passed(int position) => needPosition <= 0 || (position >= 1 && position <= needPosition);
+    }
+
     /// <summary>走る出来事の種類（StoryDrive が、種類ごとに目標と台詞を出す）。</summary>
     public enum DriveKind
     {
@@ -120,6 +154,7 @@ namespace Mocer.Story
         public DriveKind drive; // Drive: 走る出来事の種類
         public StoryBattleSpec battle; // Battle: 相手と決まり
         public StoryDragSpec drag;     // Drag: 相手と決まり
+        public StoryRaceSpec race;     // Race: 相手と決まり
 
         public static StoryStep Talk(string section) => new StoryStep { kind = StepKind.Talk, section = section };
         public static StoryStep Talk(string section, string ifWon) => new StoryStep { kind = StepKind.Talk, section = section, sectionIfWon = ifWon };
@@ -142,6 +177,8 @@ namespace Mocer.Story
                     case StepKind.Drag:
                         return $"ゼロヨン  {drag.opponent}（{drag.lines}）" + (drag.stake > 0 ? $"・賭け ¥{drag.stake:N0}" : "") + (drag.mustWin ? "" : "・負ける勝負");
                     case StepKind.Repay: return "借金を返す";
+                    case StepKind.Race:
+                        return $"サーキット  {race.title}" + (race.needPosition > 0 ? $"・{race.needPosition} 位まで" : "");
                     default: return kind.ToString();
                 }
             }
@@ -154,9 +191,11 @@ namespace Mocer.Story
         public static StoryStep Battle(StoryBattleSpec spec) => new StoryStep { kind = StepKind.Battle, battle = spec };
         public static StoryStep Drag(StoryDragSpec spec) => new StoryStep { kind = StepKind.Drag, drag = spec };
         public static StoryStep Repay() => new StoryStep { kind = StepKind.Repay };
+        public static StoryStep Race(StoryRaceSpec spec) => new StoryStep { kind = StepKind.Race, race = spec };
 
-        /// <summary>走る出来事・峠バトル・ゼロヨンで読み込むシーン。</summary>
+        /// <summary>走る出来事・峠バトル・ゼロヨン・サーキットレースで読み込むシーン。</summary>
         public string Scene => kind == StepKind.Battle ? "TougeBattle" : kind == StepKind.Drag ? "DragRace"
+                             : kind == StepKind.Race ? "CircuitRace"
                              : drive == DriveKind.ParkingLot ? "SkidPad" : "Touge";
     }
 
@@ -344,20 +383,63 @@ namespace Mocer.Story
             StoryStep.Talk("9_埠頭_早乙女"),            // 10. 早乙女に表に誘われる。御堂が公式の大会に出る → 3 章へ
         };
 
+        // ---- 3 章「表の扉」（2026-12-16〜。作っている途中: サーキットの公式戦まで。公式のドリフト大会はまだ） ----
+        // 表の勝負なので、コースアウトは罰則（TrackLimits。docs/story.md の 7 節）。昼に走る。
+        // 相手の速さは、相手の車と腕で決める（物理は変えない）。名前は Claude の仮。
+        // 透はいちばん後ろ（6 番目）から出て、3 周で 3 位までに入ると先へ進める（表彰台）。
+        // どの最初の車でも、上手く走れば（A の腕の AI）3 位までに入れることは、PlayMode のテスト「三章の公式戦は…」で確かめる。
+
+        /// <summary>
+        /// 3 章の公式戦「湾岸ジュニアカップ」の相手（グリッドの前から順）。地方の公式戦に出てくる、表の若手たち。
+        /// 前の 2 台は、透の最初の車より少し速い車（Hibari MR・Kogarashi S）と、峠の常連くらいの腕（B）。表彰台の上 2 つは届かない相手。
+        /// 後ろの 3 台は、透と同じくらいの車で、腕は D・D・E。はじめは C・C・D にしたが、A の腕の AI がベストラップでは速いのに、
+        /// 速さの差が小さくて抜けず、6 台中 5 台で 4〜5 位だった（2026-12-16 に測った）。3 位を取るには、この 3 台を抜く
+        /// </summary>
+        public static readonly StoryRaceSpec WanganCup = new StoryRaceSpec
+        {
+            title = "公式戦  湾岸ジュニアカップ",
+            rivals = new[]
+            {
+                new StoryRival { name = "片桐", carId = "hibari", tier = "B" },
+                new StoryRival { name = "宇野", carId = "kogarashi", tier = "B" },
+                new StoryRival { name = "江藤", carId = "kazahana", tier = "D" },
+                new StoryRival { name = "久保", carId = "nowaki", tier = "D" },
+                new StoryRival { name = "三浦", carId = "tsumuji16v", tier = "E" },
+            },
+            laps = 3, needPosition = 3, lines = "湾岸1", prizeLevel = 1,
+        };
+
+        /// <summary>3 章「表の扉」の台詞のファイル（Resources/Story/chapter3.txt）。</summary>
+        public const string Chapter3Script = "chapter3";
+
+        /// <summary>
+        /// 3 章の流れ（docs/story.md の 4 節。作っている途中）。公式のドリフト大会（御堂との決着）・御堂がアメリカへ・
+        /// 鷲尾がお金を受け取らない場面は、ドリフトして点を出す相手の AI ができてから足す。
+        /// </summary>
+        public static readonly StoryStep[] Chapter3 =
+        {
+            StoryStep.Talk("1_工場_表へ"),          // 1. Lap Theory に入る。車は自分の車のまま、鷲尾の工場で仕上げる
+            StoryStep.Tune(),                       //    中古の部品を半値で
+            StoryStep.Talk("2_湾岸_早乙女"),         // 2. 湾岸サーキット。早乙女がデータと公式戦の決まりを教える
+            StoryStep.Race(WanganCup),              //    公式戦（3 周・6 台・いちばん後ろから。3 位までに入ると先へ）
+            StoryStep.Talk("3_湾岸_表彰台"),         //    表彰台。御堂が、公式のドリフト大会に出ると言う
+            StoryStep.Talk("4_工場_大会へ"),         //    工場。ドリフト大会へ（ここまで作ってある）
+        };
+
         /// <summary>いま作ってある、いちばん後ろの章。</summary>
-        public const int LastChapter = 2;
+        public const int LastChapter = 3;
 
         /// <summary>その章の出来事の並び（まだ作っていない章は空）。</summary>
         public static StoryStep[] Steps(int chapter) =>
-            chapter == 0 ? Prologue : chapter == 1 ? Chapter1 : chapter == 2 ? Chapter2 : new StoryStep[0];
+            chapter == 0 ? Prologue : chapter == 1 ? Chapter1 : chapter == 2 ? Chapter2 : chapter == 3 ? Chapter3 : new StoryStep[0];
 
         /// <summary>その章の台詞のファイルの名前。</summary>
         public static string ScriptName(int chapter) =>
-            chapter == 0 ? PrologueScript : chapter == 1 ? Chapter1Script : chapter == 2 ? Chapter2Script : "";
+            chapter == 0 ? PrologueScript : chapter == 1 ? Chapter1Script : chapter == 2 ? Chapter2Script : chapter == 3 ? Chapter3Script : "";
 
         /// <summary>章の名前（画面に出す。名前は仮。作ってから決める）。</summary>
         public static string ChapterTitle(int chapter) =>
-            chapter == 0 ? "序章「夜の霧坂」" : chapter == 1 ? "1 章「走り屋」" : chapter == 2 ? "2 章「埠頭」" : $"{chapter} 章";
+            chapter == 0 ? "序章「夜の霧坂」" : chapter == 1 ? "1 章「走り屋」" : chapter == 2 ? "2 章「埠頭」" : chapter == 3 ? "3 章「表の扉」" : $"{chapter} 章";
 
         /// <summary>いま作ってある章を、すべて終えたか。</summary>
         public static bool Finished(Mocer.Save.StoryState s) =>

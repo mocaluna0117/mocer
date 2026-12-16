@@ -21,7 +21,7 @@ namespace Mocer.Story
         public System.Action Closed;
 
         RectTransform panel, list;
-        Button chapterButton0, chapterButton1, chapterButton2, carButton, closeButton;
+        Button chapterButton0, chapterButton1, chapterButton2, chapterButton3, carButton, closeButton;
         readonly List<Button> stepButtons = new List<Button>();
         readonly List<CarModel> cars = new List<CarModel>();
         int chapter = 1, carIndex;
@@ -56,7 +56,8 @@ namespace Mocer.Story
             chapterButton0 = MenuKit.Button(panel, 30, 48, 90, 34, "序章", () => SetChapter(0), 15);
             chapterButton1 = MenuKit.Button(panel, 128, 48, 90, 34, "1 章", () => SetChapter(1), 15);
             chapterButton2 = MenuKit.Button(panel, 226, 48, 90, 34, "2 章", () => SetChapter(2), 15);
-            carButton = MenuKit.Button(panel, 330, 48, 355, 34, "", NextCar, 15);
+            chapterButton3 = MenuKit.Button(panel, 324, 48, 90, 34, "3 章", () => SetChapter(3), 15);
+            carButton = MenuKit.Button(panel, 424, 48, 266, 34, "", NextCar, 14);
             closeButton = MenuKit.Button(panel, 700, 48, 150, 34, "閉じる（Esc）", Close, 15);
 
             list = MenuKit.Place(new GameObject("Steps", typeof(RectTransform)), panel, 30, 94, 820, 580);
@@ -95,7 +96,8 @@ namespace Mocer.Story
             MenuKit.SetLabel(chapterButton0, chapter == 0 ? "▶ 序章" : "序章");
             MenuKit.SetLabel(chapterButton1, chapter == 1 ? "▶ 1 章" : "1 章");
             MenuKit.SetLabel(chapterButton2, chapter == 2 ? "▶ 2 章" : "2 章");
-            var all = new List<Selectable> { chapterButton0, chapterButton1, chapterButton2, carButton };
+            MenuKit.SetLabel(chapterButton3, chapter == 3 ? "▶ 3 章" : "3 章");
+            var all = new List<Selectable> { chapterButton0, chapterButton1, chapterButton2, chapterButton3, carButton };
             all.AddRange(stepButtons);
             all.Add(closeButton);
             MenuKit.LinkVertical(all.ToArray());
@@ -111,7 +113,8 @@ namespace Mocer.Story
 
         void RefreshCar()
         {
-            MenuKit.SetLabel(carButton, cars.Count > 0 ? $"車: {cars[carIndex].name}（押すと替わる）" : "車: なし");
+            // 押すと次の車に替わる（3 章のボタンを足して幅が狭くなったので、短く）
+            MenuKit.SetLabel(carButton, cars.Count > 0 ? $"車: {cars[carIndex].name}  ▶" : "車: なし");
         }
 
         /// <summary>その出来事から始める。</summary>

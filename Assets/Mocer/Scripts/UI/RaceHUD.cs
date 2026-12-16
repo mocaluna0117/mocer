@@ -25,6 +25,9 @@ namespace Mocer.Hud
 
         public Canvas Canvas => canvas;
 
+        /// <summary>ストーリーのとき、結果の欄のいちばん下に出す案内（StoryRace が入れる。「まもなく次へ進みます」など）。</summary>
+        [System.NonSerialized] public string StoryResultHint = "";
+
         void Start()
         {
             if (race == null) race = FindAnyObjectByType<CircuitRace>();
@@ -37,13 +40,18 @@ namespace Mocer.Hud
         {
             if (race == null || race.PlayerEntrant == null || title == null) return;
             RaceEntrant me = race.PlayerEntrant;
-            title.text = $"サーキットレース  {race.ClassName}クラス   （優勝 {race.Wins}回）";
+            title.text = race.storyMode ? race.storyTitle : $"サーキットレース  {race.ClassName}クラス   （優勝 {race.Wins}回）";
             position.text = $"{me.position} 位 / {race.Entrants.Count}";
             int lap = Mathf.Clamp(me.lapsDone + 1, 1, race.laps);
+            // 公式戦の罰則があれば、タイムの横に出す
+            string penalty = me.Penalty > 0f ? $"   罰則 +{me.Penalty:0} 秒" : "";
             lapTime.text = race.State == CircuitRace.Phase.Countdown ? $"{race.laps}周   スタート前"
-                         : me.Finished ? $"ゴール  {LapTimer.Format(me.finishTime)}"
-                         : $"{lap} 周目 / {race.laps}   {LapTimer.Format(race.RaceTime)}";
-            hint.text = "Enter=やり直し   Tab=クラスを変える   G=ガレージ";
+                         : me.Finished ? $"ゴール  {LapTimer.Format(me.TotalTime)}{penalty}"
+                         : $"{lap} 周目 / {race.laps}   {LapTimer.Format(race.RaceTime)}{penalty}";
+            lapTime.color = me.Penalty > 0f ? Yellow : Color.white;
+            hint.text = race.storyMode
+                ? (race.trackLimits ? "公式戦: 4 輪とも白線の外で得をしたら +3 秒   Enter=やり直し" : "Enter=やり直し")
+                : "Enter=やり直し   Tab=クラスを変える   G=ガレージ";
 
             // 順位表（操作説明 H を出している間は、その下へずらして重ならないようにする）
             if (telemetry == null) telemetry = FindAnyObjectByType<TelemetryHUD>();
@@ -77,15 +85,17 @@ namespace Mocer.Hud
                 {
                     if (i >= race.Standings.Count) { resultRows[i].text = ""; continue; }
                     RaceEntrant e = race.Standings[i];
+                    // タイムは罰則を足したもの（順位もこれで決まる）
                     string time = !e.Finished ? "完走できず"
-                                : i == 0 ? LapTimer.Format(e.finishTime)
-                                : $"+{e.finishTime - winner.finishTime:0.000}";
+                                : i == 0 ? LapTimer.Format(e.TotalTime)
+                                : $"+{e.TotalTime - winner.TotalTime:0.000}";
                     string best = e.bestLap > 0f ? LapTimer.Format(e.bestLap) : "-";
-                    resultRows[i].text = $"{i + 1}位   {e.name,-4}   {time}   ベストラップ {best}";
+                    string pen = e.Penalty > 0f ? $"（罰則 +{e.Penalty:0} 秒）" : "";
+                    resultRows[i].text = $"{i + 1}位   {e.name,-4}   {time}{pen}   ベストラップ {best}";
                     resultRows[i].color = e.isPlayer ? Yellow : Color.white;
                 }
                 resultPrize.text = $"賞金 ¥{race.Prize:N0}" + (race.Bonus > 0 ? $"  ＋ 初優勝ボーナス ¥{race.Bonus:N0}" : "");
-                resultHint.text = "Enter=もう一度   Tab=クラスを変える   G=ガレージ";
+                resultHint.text = race.storyMode ? StoryResultHint : "Enter=もう一度   Tab=クラスを変える   G=ガレージ";
             }
         }
 

@@ -227,6 +227,11 @@ namespace Mocer.Tests
             Assert.IsTrue(StoryChapters.AdvanceChapter(p.story), "1 章を終えたら 2 章へ進む");
             Assert.AreEqual(2, p.story.chapter);
             p.story.step = StoryChapters.Chapter2.Length;
+            Assert.IsFalse(StoryChapters.Finished(p.story), "2 章を終えたセーブも、3 章を足したら続きがある");
+            Assert.IsTrue(StoryChapters.AdvanceChapter(p.story), "2 章を終えたら 3 章へ進む");
+            Assert.AreEqual(3, p.story.chapter);
+            Assert.AreEqual(0, p.story.step);
+            p.story.step = StoryChapters.Chapter3.Length;
             Assert.IsFalse(StoryChapters.AdvanceChapter(p.story), "作ってある最後の章のあとは進まない");
             Assert.IsTrue(StoryChapters.Finished(p.story), "作ってある章をすべて終えた");
         }
@@ -398,7 +403,48 @@ namespace Mocer.Tests
                     StringAssert.DoesNotMatch("(?<!直)線", l.text, $"「{sec.name}」: 走行ラインの話を人物の台詞で言わない");
             StringAssert.Contains("ゼロヨン", s.Get("3_埠頭_黒田と灯").guide, "ゼロヨンの走り方はガイドで出す");
             Assert.AreEqual("2 章「埠頭」", StoryChapters.ChapterTitle(2));
-            Assert.AreEqual(2, StoryChapters.LastChapter);
+        }
+
+        [Test]
+        public void 三章で使う場面が台詞のファイルにすべてあり_公式戦は3位までで罰則あり()
+        {
+            StoryScript s = StoryScript.Load(StoryChapters.Chapter3Script);
+            Assert.Greater(s.Sections.Count, 0, "chapter3.txt を読める");
+            int races = 0;
+            foreach (StoryStep step in StoryChapters.Chapter3)
+            {
+                Assert.IsNotEmpty(step.Label, "開発用の一覧に出す説明がある");
+                if (step.kind == StepKind.Talk) Assert.IsNotNull(s.Get(step.section), $"会話の場面「{step.section}」がある");
+                if (step.kind != StepKind.Race) continue;
+                races++;
+                StoryRaceSpec r = step.race;
+                foreach (string end in new[] { "_はじめ", "_最終周", "_罰則", "_勝ち", "_負け" })
+                    Assert.IsNotNull(s.Get(r.lines + end), $"公式戦の台詞「{r.lines + end}」がある");
+                Assert.AreEqual("CircuitRace", step.Scene);
+                Assert.IsTrue(r.trackLimits, "公式戦（表）はコースアウトの罰則あり（7 節）");
+                Assert.AreEqual(3, r.needPosition, "3 位まで（表彰台）で先へ");
+                Assert.IsTrue(r.Passed(1) && r.Passed(3));
+                Assert.IsFalse(r.Passed(4) || r.Passed(6) || r.Passed(0), "4 位より後ろ・完走できないと進めない");
+                Assert.AreEqual(5, r.rivals.Length, "サーキットレースのシーンの相手は 5 台");
+                var names = new System.Collections.Generic.HashSet<string>();
+                foreach (StoryRival rival in r.rivals)
+                {
+                    Assert.IsTrue(names.Add(rival.name), $"相手の名前 {rival.name} は重ならない");
+                    Assert.IsNotNull(CarCatalog.Find(rival.carId), $"{rival.name} の車 {rival.carId} がある");
+                    Assert.AreEqual(rival.tier, Mocer.AI.AISkill.Tier(rival.tier).tier, $"{rival.name} の腕 {rival.tier} がある");
+                }
+            }
+            Assert.AreEqual(1, races, "湾岸ジュニアカップ");
+            // 工場の中古部品の場面（3 章の言い方）
+            foreach (string id in StoryChapters.TuneParts)
+                Assert.IsNotNull(s.Get("部品_" + id), $"部品の場面「部品_{id}」がある");
+            // 線（走行ライン）の話は人物に言わせない（1 章と同じ決まり）。白線の話はガイドで
+            foreach (StorySection sec in s.Sections.Values)
+                foreach (StoryLine l in sec.lines)
+                    StringAssert.DoesNotMatch("(?<!直)線", l.text, $"「{sec.name}」: 走行ラインの話を人物の台詞で言わない");
+            StringAssert.Contains("3 秒", s.Get("2_湾岸_早乙女").guide, "公式戦の罰則はガイドで出す");
+            Assert.AreEqual("3 章「表の扉」", StoryChapters.ChapterTitle(3));
+            Assert.AreEqual(3, StoryChapters.LastChapter);
         }
 
         [Test]
