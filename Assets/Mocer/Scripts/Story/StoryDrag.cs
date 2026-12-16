@@ -118,7 +118,27 @@ namespace Mocer.Story
             resultHandled = false;
             afterResult = 0f;
             Leaving = false;
-            if (hud != null) hud.StoryResultHint = "";
+            if (hud != null)
+            {
+                hud.StoryResultHint = "";
+                hud.StoryCard = Card();
+            }
+        }
+
+        /// <summary>
+        /// 画面の左上に出す賭けのカード（走り出す前だけ出る）: 相手と車・賭け金・鷲尾への借り
+        /// （所持金は、すぐ上のお金の欄に出ているので、ここには書かない）。
+        /// 負けて払ったあとのやり直しでも、そのときの借りを出す（OnMatchBegan のたびに作り直す）。
+        /// </summary>
+        string Card()
+        {
+            PlayerProfile p = GameProfile.Current;
+            string carId = spec.ResolveCarId(p.currentCar);
+            CarModel model = string.IsNullOrEmpty(carId) ? null : CarCatalog.Find(carId);
+            string car = model != null ? $"   {model.name}" : "";
+            string stake = spec.stake > 0 ? $"賭け金 <color=#FF8C33><b>¥{spec.stake:N0}</b></color>" : "賭け金なし";
+            string debt = p.story.debt > 0 ? $"\n<color=#9AA0A6>鷲尾への借り ¥{p.story.debt:N0}</color>" : "";
+            return $"<b>{spec.opponent}</b>{car}\n{stake}{debt}";
         }
 
         void Update()

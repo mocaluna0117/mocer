@@ -163,6 +163,87 @@ namespace Mocer.Tests
             Assert.AreEqual(sawai + 1, GameProfile.Current.story.step);
         }
 
+        /// <summary>画面を撮る（ゼロヨンの画面・共通の計器・台詞の箱の Canvas を、カメラに写るようにしてから）。</summary>
+        static void Capture(string path)
+        {
+            foreach (Canvas c in Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+            {
+                if (!c.isRootCanvas) continue;
+                c.renderMode = RenderMode.ScreenSpaceCamera;
+                c.worldCamera = Camera.main;
+                c.planeDistance = 0.5f;
+            }
+            Object.FindAnyObjectByType<DragHUD>()?.Refresh();
+            Object.FindAnyObjectByType<TelemetryHUD>()?.Refresh();
+            Canvas.ForceUpdateCanvases();
+            SkidPadSceneTestsCapture.Save(Camera.main, path, 1280, 720);
+        }
+
+        /// <summary>画面の上での四すみ（Overlay の Canvas なら、画面の点の位置）。</summary>
+        static Rect ScreenRect(RectTransform rt)
+        {
+            var corners = new Vector3[4];
+            rt.GetWorldCorners(corners);
+            return Rect.MinMaxRect(corners[0].x, corners[0].y, corners[2].x, corners[2].y);
+        }
+
+        [UnityTest]
+        [Timeout(300000)]
+        public IEnumerator 二章の賭けのゼロヨンの画面_賭けのカードと回転計が出て_説明の欄が台詞の箱に重ならない()
+        {
+            int sawai = System.Array.FindIndex(StoryChapters.Chapter2, x => x.drag == StoryChapters.Sawai);
+            StoryLogic.StartAt(2, sawai, "murakumo");
+            GameProfile.Current.money = 5000;
+            GameProfile.Save();
+
+            StoryDirector director = StoryDirector.Begin();
+            yield return WaitUntil(() => director.Drag != null && director.Drag.Race != null, 20f, "ゼロヨンの勝負が始まる");
+            for (int i = 0; i < 5; i++) yield return null;
+            StoryDrag drag = director.Drag;
+            DragRace race = drag.Race;
+            DragHUD hud = Object.FindAnyObjectByType<DragHUD>();
+            Assert.IsNotNull(hud);
+            hud.Refresh();
+
+            // 走り出す前: 左上に賭けのカード（相手・賭け金・借り）、右下に針の回転計
+            Assert.IsTrue(hud.StoryCardShowing, "走り出す前は、賭けのカードを出す");
+            StringAssert.Contains("沢井", hud.StoryCardText);
+            StringAssert.Contains($"¥{StoryChapters.Sawai.stake:N0}", hud.StoryCardText, "賭け金を出す");
+            StringAssert.Contains("鷲尾への借り", hud.StoryCardText, "序章の車の借りを出す");
+            Assert.IsTrue(hud.Tacho.Root.gameObject.activeInHierarchy, "回転計を出す");
+            TelemetryHUD telemetry = Object.FindAnyObjectByType<TelemetryHUD>();
+            Assert.IsTrue(telemetry == null || telemetry.compactLayout, "共通の計器は、ゼロヨンの並べ方（細かい計器を隠す）");
+
+            // 台詞の箱（画面の下の中央）と、説明の欄・反応時間の欄が重ならない
+            Assert.IsNotNull(drag.Showing, "相手のはじめの台詞を出している");
+            var line = drag.transform.Find("StoryDragCanvas/Line") as RectTransform;
+            Assert.IsNotNull(line, "台詞の箱がある");
+            Rect lineRect = ScreenRect(line);
+            foreach (RectTransform panel in new[] { hud.GuidePanelRect, hud.RunPanelRect })
+            {
+                Rect r = ScreenRect(panel);
+                Assert.IsFalse(r.Overlaps(lineRect), $"{panel.name} が台詞の箱に重なっている（欄 {r} / 箱 {lineRect}）");
+            }
+            Capture("Logs/story_drag_staging.png");
+
+            // 走っている間: 賭けのカードは隠す。回転計の針は回転に合わせて動く
+            DragDriver ai = TakeOver(race);
+            ai.skill = DragSkill.Level(2);
+            race.Reinitialize();
+            yield return null;
+            RunUntil(race, ai, true, () => race.State == DragRace.Phase.Running && race.SinceGo > 3f);
+            yield return null;
+            hud.Refresh();
+            Assert.IsFalse(hud.StoryCardShowing, "走っている間は、賭けのカードを隠す");
+            float max = Tachometer.ScaleMax(race.player.spec.engine.redlineRpm);
+            Assert.AreEqual(Tachometer.Angle(race.player.Powertrain.EngineRpm, max), hud.Tacho.NeedleAngle, 0.5f, "針はエンジンの回転を指す");
+            Capture("Logs/story_drag_running.png");
+
+            RunUntil(race, ai, true, () => race.Won.HasValue);
+            for (int i = 0; i < 3; i++) yield return null;
+            Capture("Logs/story_drag_result.png");
+        }
+
         [UnityTest]
         public IEnumerator 二章の借りを返す画面_半分を返すと借りが減り_次へ進む()
         {

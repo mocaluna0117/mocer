@@ -542,9 +542,18 @@ namespace Mocer.Tests
             };
             float maxWaiting = 0f, rpmAtGo = 0f;
             bool activeWhileWaiting = true;
+            string tachoStatus = null;
             for (float t = 0f; t < 20f && !s.race.PlayerRun.started; t += Dt)
             {
                 Step(s);
+                // 合図の少し前に、画面の回転計を撮る（発進の回転の橙の印と「ローンチ」が出ているか）
+                if (tachoStatus == null && s.race.State == DragRace.Phase.Signal && s.race.SinceGo > -0.5f)
+                {
+                    DragHUD hud = Object.FindAnyObjectByType<DragHUD>();
+                    hud.Refresh();
+                    tachoStatus = hud.Tacho.Status;
+                    Capture("Logs/drag_launch.png");
+                }
                 // 合図の 1 秒前から（回転が上がりきってから）を見る
                 if (s.race.State == DragRace.Phase.Signal && s.race.SinceGo > -1f)
                 {
@@ -559,6 +568,7 @@ namespace Mocer.Tests
             Debug.Log($"[SCENARIO] ゼロヨン ローンチコントロール 4500rpm（キーボードの操作）: 待っている間のいちばん高い回転 {maxWaiting:0} 合図の瞬間 {rpmAtGo:0} "
                       + $"反応 {race.PlayerRun.startTime:0.000}秒 60ft {race.PlayerRun.sixtyFootTime:0.000}秒");
             Assert.IsTrue(activeWhileWaiting, "待っている間はずっと効いている");
+            Assert.AreEqual("ローンチ", tachoStatus, "待っている間、回転計の上に「ローンチ」と出す");
             Assert.Less(maxWaiting, 4500f + 250f, "全開で待っても、発進の回転を大きく超えない");
             Assert.Greater(rpmAtGo, 4500f - 500f, "発進の回転の近くで待てている");
             Assert.AreEqual(DragFoul.None, race.PlayerRun.foul, "フライングにならない");

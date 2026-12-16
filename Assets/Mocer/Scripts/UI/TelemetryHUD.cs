@@ -27,6 +27,13 @@ namespace Mocer.Hud
 
         /// <summary>ほかの画面の結果（ゼロヨンの勝負の結果など）を出している間、左下のタイヤの欄を隠す。</summary>
         [System.NonSerialized] public bool hideTirePanel;
+
+        /// <summary>
+        /// ゼロヨンの並べ方（2026-12-16。DragHUD が入れる）。左上の細かい計器（速度・回転・ブースト・入力など）と左下のタイヤの欄を隠し、
+        /// 天気とお金の欄を左上へ移して、ゼロヨンの板の色（裏の暖かい黒）にする。速度・回転・ギアは、ゼロヨンの針の回転計が出す。
+        /// </summary>
+        [System.NonSerialized] public bool compactLayout;
+        bool appliedCompact;
         public bool showHelp = true;
 
         [Tooltip("表示を更新する間隔 [秒]。毎フレーム更新すると数字がちらついて読みにくい")]
@@ -41,7 +48,7 @@ namespace Mocer.Hud
 
         Font font;
         Canvas canvas;
-        GameObject helpPanel, weatherPanel, timingPanel, driftPanel, resultPanel, moneyPanel, toastPanel, tirePanel;
+        GameObject helpPanel, weatherPanel, timingPanel, driftPanel, resultPanel, moneyPanel, toastPanel, tirePanel, mainPanel;
         Text helpText, driftTotal, driftChain, resultTitle, resultValue, resultRank, resultPrize, resultInfo, resultToast, moneyText, toastText;
         // 結果の欄の、コーナーごとの振り返り（タイムアタックのとき）
         Text resultRankCaption, reviewTitle, reviewFacts, adviceTitle, adviceBody, tipsBody;
@@ -121,6 +128,7 @@ namespace Mocer.Hud
         public void Refresh()
         {
             if (canvas == null || vehicle == null || !vehicle.IsReady) return;
+            if (compactLayout != appliedCompact) ApplyLayout();
             if (playerInput == null) playerInput = vehicle.GetComponent<PlayerDriverInput>();
 
             Powertrain pt = vehicle.Powertrain;
@@ -253,7 +261,7 @@ namespace Mocer.Hud
             {
                 driftPanel.SetActive(false);
                 resultPanel.SetActive(false);
-                tirePanel.SetActive(!hideTirePanel);
+                tirePanel.SetActive(!hideTirePanel && !compactLayout);
                 return;
             }
 
@@ -349,7 +357,7 @@ namespace Mocer.Hud
             bool reviewOnly = before != null && before.HasContent;
             resultPanel.SetActive(r != null);
             // 横幅の狭い画面で結果・振り返りと重ならないよう、出している間は左下のタイヤ欄を隠す
-            tirePanel.SetActive(r == null && !reviewOnly && !hideTirePanel);
+            tirePanel.SetActive(r == null && !reviewOnly && !hideTirePanel && !compactLayout);
             if (r == null)
             {
                 if (reviewOnly) RefreshReview(before, true);
@@ -581,6 +589,7 @@ namespace Mocer.Hud
         void BuildMainPanel(Transform parent)
         {
             RectTransform panel = Panel(parent, "Main", new Vector2(0f, 1f), new Vector2(12f, -12f), new Vector2(320f, 312f));
+            mainPanel = panel.gameObject;
 
             speedText = Label(panel, 14, 4, 110, 52, 42, FontStyle.Bold, TextAnchor.MiddleRight);
             Label(panel, 130, 28, 60, 24, 16).text = "km/h";
@@ -674,10 +683,39 @@ namespace Mocer.Hud
             toastPanel.SetActive(false);
         }
 
+        /// <summary>
+        /// ゼロヨンの並べ方（compactLayout）と、ふだんの並べ方を切り替える。ふだんの並べ方は、作ったときと同じ位置・色に戻す。
+        /// </summary>
+        void ApplyLayout()
+        {
+            appliedCompact = compactLayout;
+            mainPanel.SetActive(!compactLayout);
+            if (compactLayout) tirePanel.SetActive(false);
+            Move(weatherPanel, compactLayout ? new Vector2(0f, 1f) : new Vector2(1f, 0f), compactLayout ? new Vector2(12f, -12f) : new Vector2(-12f, 12f));
+            Move(moneyPanel, compactLayout ? new Vector2(0f, 1f) : new Vector2(1f, 0f), compactLayout ? new Vector2(12f, -92f) : new Vector2(-12f, 92f));
+            // 左上では、上の中央の勝負の欄（幅 360）と重ならないよう、天気の欄を少し細くする
+            // （Mac の 16:10 の画面では、画面の幅が基準の 1280 より狭い 1190 前後になり、中央の欄の左端が 415 前後に来る）
+            float weatherWidth = compactLayout ? CompactWeatherWidth : WeatherWidth;
+            ((RectTransform)weatherPanel.transform).sizeDelta = new Vector2(weatherWidth, 74f);
+            foreach (Text t in new[] { weatherText, roadText, hydroText })
+                t.rectTransform.sizeDelta = new Vector2(weatherWidth - 20f, t.rectTransform.sizeDelta.y);
+
+            void Move(GameObject panel, Vector2 corner, Vector2 offset)
+            {
+                var rt = (RectTransform)panel.transform;
+                rt.anchorMin = rt.anchorMax = rt.pivot = corner;
+                rt.anchoredPosition = offset;
+                panel.GetComponent<Image>().color = compactLayout ? HudStyle.Panel(false, 0.82f) : new Color(0f, 0f, 0f, 0.6f);
+            }
+        }
+
+        /// <summary>天気の欄の幅（ふだん・ゼロヨンの並べ方）。</summary>
+        const float WeatherWidth = 440f, CompactWeatherWidth = 392f;
+
         // 右下: 天候（上の中央だと、横幅の狭い画面で左上・右上の欄と重なるため右下に置く）
         void BuildWeatherPanel(Transform parent)
         {
-            RectTransform panel = Panel(parent, "Weather", new Vector2(1f, 0f), new Vector2(-12f, 12f), new Vector2(440f, 74f));
+            RectTransform panel = Panel(parent, "Weather", new Vector2(1f, 0f), new Vector2(-12f, 12f), new Vector2(WeatherWidth, 74f));
             weatherPanel = panel.gameObject;
             weatherText = Label(panel, 14, 4, 420, 22, 15);
             roadText = Label(panel, 14, 26, 420, 20, 13);

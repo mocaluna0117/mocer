@@ -12,11 +12,14 @@ namespace Mocer.Hud
     ///  ・その下: スタートの合図の小さな帯（黄・黄・黄・緑・赤のランプ、または振り下ろす人の様子）と「GO」。
     ///    合図そのものは、コースの上の信号の柱・振り下ろす人（DragStartProps）で見せる。ここは見落とさないための補助で、
     ///    コースの上の柱や人に重ならないよう、細い帯にしている
-    ///  ・下の中央: 待ち方の説明
-    ///  ・下の中央: シフトのランプ（その車でいちばん速くなる回転で点く）と、反応時間・60ft
+    ///  ・下の中央: 待ち方の説明と、反応時間・60ft
+    ///  ・右下: 針の回転計（Tachometer。ギア・速度・シフトのいちばん速い回転と発進の回転の印）と、その上のシフトのランプ
+    ///    （その車でいちばん速くなる回転で点く）
+    ///  ・左上（ストーリーだけ）: 賭けのカード（相手・車・賭け金・鷲尾への借り。StoryDrag が StoryCard に入れる）
     ///  ・画面の中央: 1 本ごとの結果と、勝負の結果。勝負の結果には、最後の 1 本の振り返り（DragReview）を付ける:
     ///    数字（反応・60ft・ET・発進の回転・空転・シフト・前の 1 本との差）と、直すと速くなるところ
-    /// 速度・回転などの表示は TelemetryHUD がそのまま受け持つ。
+    /// 色は「裏」の場面の色（茶色がかった黒の板・差し色の橙。docs/ui.md。HudStyle）。2026-12-16 に上質化した。
+    /// TelemetryHUD は、ゼロヨンでは並べ方を変える（compactLayout: 細かい計器とタイヤの欄を隠し、天気とお金を左上へ）。
     /// </summary>
     public class DragHUD : MonoBehaviour
     {
@@ -25,20 +28,24 @@ namespace Mocer.Hud
         /// <summary>ストーリーの勝負で、結果の欄のいちばん下に出す案内（StoryDrag が入れる。「まもなく次へ進みます」など）。</summary>
         public string StoryResultHint;
 
-        static readonly Color Green = new Color(0.35f, 1f, 0.45f);
-        static readonly Color Red = new Color(1f, 0.3f, 0.25f);
+        /// <summary>ストーリーの賭けのカード（相手・車・賭け金・鷲尾への借り。StoryDrag が入れる。空なら出さない）。</summary>
+        public string StoryCard;
+
+        static readonly Color Green = HudStyle.Good;
+        static readonly Color Red = HudStyle.Bad;
         static readonly Color Amber = new Color(1f, 0.68f, 0.1f);
-        static readonly Color Off = new Color(0.16f, 0.16f, 0.17f);
-        static readonly Color Gray = new Color(0.75f, 0.77f, 0.8f);
+        static readonly Color Off = new Color(0.2f, 0.18f, 0.16f);
+        static readonly Color Gray = HudStyle.Muted;
 
         Font font;
         Canvas canvas;
-        Text title, heatLine, gap, timer, hint, guide, goText, shiftLabel, runInfo, flaggerText;
+        Text title, stakeText, heatLine, gap, timer, hint, guide, goText, runInfo, flaggerText, storyCardText;
         Text bannerTitle, bannerText, resultTitle, resultBody, resultPrize, resultHint;
         Text reviewTitle, reviewFacts, adviceTitle, adviceBody;
-        RectTransform resultRect;
+        RectTransform resultRect, guideRect, runRect;
         TelemetryHUD telemetry;
-        GameObject signalPanel, guidePanel, treeObject, flaggerObject, bannerPanel, resultPanel, shiftPanel;
+        GameObject signalPanel, guidePanel, treeObject, flaggerObject, bannerPanel, resultPanel, shiftPanel, runPanel, storyCardPanel;
+        readonly Tachometer tacho = new Tachometer();
         Image[] ambers = new Image[3];
         Image greenLamp, redLamp;
         Image[] shiftLamps = new Image[5];
@@ -47,10 +54,24 @@ namespace Mocer.Hud
         /// <summary>画面の Canvas（テストで撮影するときに使う）。</summary>
         public Canvas Canvas => canvas;
 
+        /// <summary>針の回転計（テスト用）。</summary>
+        public Tachometer Tacho => tacho;
+
+        /// <summary>賭けのカードを出しているか・その文（テスト用）。</summary>
+        public bool StoryCardShowing => storyCardPanel != null && storyCardPanel.activeSelf;
+        public string StoryCardText => storyCardText != null ? storyCardText.text : "";
+
+        /// <summary>下の中央の、待ち方の説明の欄と反応時間の欄（テスト用。台詞の箱と重ならないかを見る）。</summary>
+        public RectTransform GuidePanelRect => guideRect;
+        public RectTransform RunPanelRect => runRect;
+
         void Start()
         {
             if (race == null) race = FindAnyObjectByType<DragRace>();
             Build();
+            // 共通の計器をゼロヨンの並べ方に（細かい計器とタイヤの欄を隠し、天気とお金を左上へ。速度と回転は回転計が出す）
+            telemetry = FindAnyObjectByType<TelemetryHUD>();
+            if (telemetry != null) telemetry.compactLayout = true;
         }
 
         void Update() { Refresh(); }
@@ -63,8 +84,10 @@ namespace Mocer.Hud
             DragRace.Phase state = race.State;
 
             title.text = race.storyMode
-                ? $"ゼロヨン  vs {race.Skill.name}   1本勝負" + (race.storyStake > 0 ? $"   賭け金 ¥{race.storyStake:N0}" : "")
+                ? $"賭けのゼロヨン  vs {race.Skill.name}   1本勝負"
                 : $"ゼロヨン  vs {race.Skill.name}   {(race.Format == DragFormat.Single ? "1本勝負" : "3本勝負")}（勝ち {race.Wins}回）";
+            // 賭け金は、差し色の橙で右に分けて出す（いちばん大事な数字なので）
+            stakeText.text = race.storyMode && race.storyStake > 0 ? $"¥{race.storyStake:N0}" : "";
             string score = race.Format == DragFormat.BestOfThree ? $"   {race.PlayerWins} - {race.OpponentWins}" : "";
             heatLine.text = $"{race.Heat + 1}本目   あなた: {(race.PlayerOnLeft ? "左" : "右")}の車線{score}";
 
@@ -79,8 +102,10 @@ namespace Mocer.Hud
             hint.text = race.storyMode ? $"Enter=やり直し   {ToggleKey}=AT/MT   Esc=一時停止"
                                        : $"Enter=やり直し   Tab=相手の強さ   {ToggleKey}=AT/MT   G=ガレージ";
 
+            PlaceBottomPanels();
             RefreshSignal(state);
             RefreshShiftLight(state);
+            RefreshStoryCard(state);
             RefreshBanner(state);
             RefreshResult();
         }
@@ -144,7 +169,12 @@ namespace Mocer.Hud
             VehicleController car = race.player;
             bool show = car != null && car.IsReady && state != DragRace.Phase.Finished;
             shiftPanel.SetActive(show);
-            if (!show) return;
+            tacho.Root.gameObject.SetActive(show);
+            if (!show)
+            {
+                runPanel.SetActive(false);
+                return;
+            }
             Powertrain pt = car.Powertrain;
             int gear = pt.Gear;
             // いまのギアから上げるのにいちばん速い回転（いちばん上のギアなら回転の上限の手前）
@@ -162,11 +192,15 @@ namespace Mocer.Hud
             // 空転していると、エンジンの回転だけが上がる（車速から求めた回転で判断しているので、ランプは点かない）
             // （振り返りの「空転していた時間」と同じ判断）
             bool spinning = state == DragRace.Phase.Running && DragReview.IsSpinning(DragRace.MaxDrivenSlip(car), car.SpeedKmh);
-            // MT なら、上げるキーも出す（AT は自分で上がるので「シフト！」は出さない）
-            shiftLabel.text = shiftNow && !pt.AutoShift ? $"シフト！（{ShiftUpKey}）" : spinning ? "空転中"
-                : state == DragRace.Phase.Signal ? $"{(pt.AutoShift ? "AT" : "MT")}  {gear}速   {pt.EngineRpm:0}rpm{(pt.LaunchControlActive ? "  ローンチ" : "")}"
-                : $"{(pt.AutoShift ? "AT" : "MT")}  {gear}速";
-            shiftLabel.color = shiftNow && !pt.AutoShift ? Green : spinning ? Amber : Color.white;
+            // 回転計の上に出す様子: MT なら上げるキーも出す（AT は自分で上がるので「シフト！」は出さない）
+            string status = shiftNow && !pt.AutoShift ? $"シフト！（{ShiftUpKey}）" : spinning ? "空転中"
+                : pt.LaunchControlActive ? "ローンチ" : "";
+            Color statusColor = shiftNow && !pt.AutoShift ? Green : spinning ? Amber : HudStyle.Accent;
+            string tcs = !car.aids.tcs ? "TCS 切" : car.TcsActive ? "TCS 作動" : "TCS 入";
+            string gearText = pt.IsShifting ? "-" : gear < 0 ? "R" : gear == 0 ? "N" : gear.ToString();
+            // 針はエンジンの回転（本物の回転計と同じ）。緑の印はシフトのいちばん速い回転、橙の印は発進の回転
+            tacho.Set(pt.EngineRpm, car.spec.engine.redlineRpm, gear >= 1 && gear < pt.GearCount ? best : 0f, LaunchRpm,
+                      gearText, car.SpeedKmh, $"{(pt.AutoShift ? "AT" : "MT")}  ・  {tcs}", status, statusColor);
 
             DragRun me = race.PlayerRun;
             var info = new System.Text.StringBuilder();
@@ -178,6 +212,16 @@ namespace Mocer.Hud
             if (me.sixtyFootTime > 0f) info.Append($"   60ft {me.sixtyFootTime:0.000}秒");
             if (me.halfTime > 0f) info.Append($"   200m {me.halfTime:0.000}秒");
             runInfo.text = info.ToString();
+            runPanel.SetActive(runInfo.text.Length > 0 && !race.Won.HasValue);
+        }
+
+        /// <summary>ストーリーの賭けのカード: 走り出す前だけ出す（走っている間と結果の間は、じゃまにならないよう隠す）。</summary>
+        void RefreshStoryCard(DragRace.Phase state)
+        {
+            bool before = state == DragRace.Phase.Staging || (state == DragRace.Phase.Signal && !race.PlayerRun.started);
+            bool show = race.storyMode && !string.IsNullOrEmpty(StoryCard) && before && !race.Won.HasValue;
+            storyCardPanel.SetActive(show);
+            if (show) storyCardText.text = StoryCard;
         }
 
         /// <summary>
@@ -345,40 +389,60 @@ namespace Mocer.Hud
             scaler.matchWidthOrHeight = 0.5f;
             Transform root = canvasObject.transform;
 
-            // 上の中央
-            RectTransform top = Panel(root, new Vector2(0.5f, 1f), new Vector2(0f, -12f), new Vector2(340f, 128f), 0.6f);
-            title = Label(top, 10, 4, 320, 20, 13);
-            heatLine = Label(top, 10, 24, 320, 20, 13);
-            gap = Label(top, 0, 46, 340, 32, 22, FontStyle.Bold, TextAnchor.MiddleCenter);
-            timer = Label(top, 0, 80, 340, 22, 15, FontStyle.Normal, TextAnchor.MiddleCenter);
-            hint = Label(top, 0, 104, 340, 20, 11, FontStyle.Normal, TextAnchor.MiddleCenter);
+            // 上の中央（勝負の名前・何本目・相手との差・タイム）。大事な板なので、上のふちに差し色の線
+            RectTransform top = Panel(root, new Vector2(0.5f, 1f), new Vector2(0f, -12f), new Vector2(360f, 128f), 0.82f);
+            HudStyle.AccentLine(top);
+            title = Label(top, 12, 5, 250, 20, 13);
+            title.color = HudStyle.Muted;
+            stakeText = Label(top, 230, 3, 118, 22, 17, FontStyle.Bold, TextAnchor.MiddleRight);
+            stakeText.color = HudStyle.Accent;
+            heatLine = Label(top, 12, 25, 336, 20, 13);
+            gap = Label(top, 0, 46, 360, 32, 22, FontStyle.Bold, TextAnchor.MiddleCenter);
+            timer = Label(top, 0, 80, 360, 22, 15, FontStyle.Normal, TextAnchor.MiddleCenter);
+            hint = Label(top, 0, 104, 360, 20, 11, FontStyle.Normal, TextAnchor.MiddleCenter);
             hint.color = Gray;
 
             // スタートの合図の帯（上の中央の下。コースの上の信号の柱・振り下ろす人に重ならない細さ）
             // （右の車線から見ると、信号の柱は画面の中央の少し左に見えるので、帯は細くする）
-            RectTransform signal = Panel(root, new Vector2(0.5f, 1f), new Vector2(0f, -146f), new Vector2(250f, 38f), 0.55f);
+            RectTransform signal = Panel(root, new Vector2(0.5f, 1f), new Vector2(0f, -146f), new Vector2(250f, 38f), 0.72f);
             signalPanel = signal.gameObject;
             BuildTree(signal);
             BuildFlagger(signal);
             goText = Label(signal, 186, 0, 64, 38, 26, FontStyle.Bold, TextAnchor.MiddleCenter);
 
-            // 待ち方の説明（下の中央、シフトのランプの上）
-            // 幅は、左下のタイヤの欄に重ならない大きさ
-            RectTransform guideRect = Panel(root, new Vector2(0.5f, 0f), new Vector2(0f, 112f), new Vector2(456f, 46f), 0.6f);
+            // 待ち方の説明（下の中央、反応時間の欄の上）。使うキーはここに出る（台詞の「使うキーは、走る画面に出ます」）
+            // （ストーリーでは台詞の箱の上へずらす。PlaceBottomPanels）
+            guideRect = Panel(root, new Vector2(0.5f, 0f), new Vector2(0f, GuideY), new Vector2(480f, 46f), 0.8f);
             guidePanel = guideRect.gameObject;
-            guide = Label(guideRect, 8, 4, 440, 40, 13, FontStyle.Normal, TextAnchor.MiddleCenter);
+            guide = Label(guideRect, 8, 4, 464, 40, 13, FontStyle.Normal, TextAnchor.MiddleCenter);
             guide.horizontalOverflow = HorizontalWrapMode.Wrap;
 
-            // シフトのランプ（下の中央）
-            RectTransform shift = Panel(root, new Vector2(0.5f, 0f), new Vector2(0f, 20f), new Vector2(360f, 86f), 0.6f);
+            // 反応時間・60ft（下の中央）
+            RectTransform run = Panel(root, new Vector2(0.5f, 0f), new Vector2(0f, RunY), new Vector2(480f, 30f), 0.8f);
+            runRect = run;
+            runPanel = run.gameObject;
+            runInfo = Label(run, 0, 4, 480, 22, 13, FontStyle.Normal, TextAnchor.MiddleCenter);
+
+            // 右下: 針の回転計と、その上のシフトのランプ
+            tacho.Build(root, font, new Vector2(1f, 0f), new Vector2(-16f, 16f));
+            const float lampBarWidth = 232f;
+            RectTransform shift = Panel(root, new Vector2(1f, 0f), new Vector2(-16f - (Tachometer.Size - lampBarWidth) * 0.5f, 22f + Tachometer.Size),
+                                        new Vector2(lampBarWidth, 22f), 0.82f);
             shiftPanel = shift.gameObject;
             for (int i = 0; i < shiftLamps.Length; i++)
-                shiftLamps[i] = Lamp(shift, 30f + i * 62f, 10f, 52f, 18f);
-            shiftLabel = Label(shift, 0, 32, 360, 28, 20, FontStyle.Bold, TextAnchor.MiddleCenter);
-            runInfo = Label(shift, 0, 60, 360, 22, 13, FontStyle.Normal, TextAnchor.MiddleCenter);
+                shiftLamps[i] = Lamp(shift, 4f + i * 45.6f, 4f, 40f, 14f);
+
+            // 左上（ストーリーだけ）: 賭けのカード。天気とお金の欄（TelemetryHUD をゼロヨンの並べ方にしたとき左上に来る）の下
+            RectTransform card = Panel(root, new Vector2(0f, 1f), new Vector2(12f, -130f), new Vector2(300f, 88f), 0.85f);
+            HudStyle.AccentLine(card);
+            storyCardPanel = card.gameObject;
+            storyCardText = Label(card, 12, 8, 280, 74, 14, FontStyle.Normal, TextAnchor.UpperLeft);
+            storyCardText.lineSpacing = 1.2f;
+            storyCardText.supportRichText = true;
 
             // 1 本ごとの結果
-            RectTransform banner = Panel(root, new Vector2(0.5f, 0.5f), new Vector2(0f, 110f), new Vector2(600f, 170f), 0.8f);
+            RectTransform banner = Panel(root, new Vector2(0.5f, 0.5f), new Vector2(0f, 110f), new Vector2(600f, 170f), 0.88f);
+            HudStyle.AccentLine(banner);
             bannerPanel = banner.gameObject;
             bannerTitle = Label(banner, 0, 10, 600, 40, 28, FontStyle.Bold, TextAnchor.MiddleCenter);
             bannerText = Label(banner, 20, 56, 560, 110, 14, FontStyle.Normal, TextAnchor.UpperLeft);
@@ -387,7 +451,8 @@ namespace Mocer.Hud
 
             // 勝負の結果と振り返り（上の欄のすぐ下から。高さは中身に合わせて LayoutResult で決める）
             // 幅は、左上の速度の欄・右下のお金と天気の欄に重ならない大きさ
-            RectTransform result = Panel(root, new Vector2(0.5f, 1f), new Vector2(0f, -148f), new Vector2(ResultWidth, 300f), 0.86f);
+            RectTransform result = Panel(root, new Vector2(0.5f, 1f), new Vector2(0f, -148f), new Vector2(ResultWidth, 300f), 0.9f);
+            HudStyle.AccentLine(result);
             resultRect = result;
             resultPanel = result.gameObject;
             const float inner = ResultWidth - 40f;
@@ -396,7 +461,7 @@ namespace Mocer.Hud
             resultPrize = Label(result, 0, 0, ResultWidth, 26, 17, FontStyle.Bold, TextAnchor.MiddleCenter);
             resultPrize.color = Green;
             reviewTitle = Label(result, 0, 0, ResultWidth, 20, 14, FontStyle.Bold, TextAnchor.MiddleCenter);
-            reviewTitle.color = Amber;
+            reviewTitle.color = HudStyle.Accent;
             reviewFacts = WrappedLabel(result, 20, inner, 13, FontStyle.Normal);
             adviceTitle = Label(result, 20, 0, inner, 20, 14, FontStyle.Bold, TextAnchor.MiddleLeft);
             adviceBody = WrappedLabel(result, 20, inner, 13, FontStyle.Normal);
@@ -407,7 +472,25 @@ namespace Mocer.Hud
             guidePanel.SetActive(false);
             bannerPanel.SetActive(false);
             resultPanel.SetActive(false);
+            runPanel.SetActive(false);
+            storyCardPanel.SetActive(false);
         }
+
+        const float GuideY = 58f, RunY = 20f;
+
+        /// <summary>
+        /// ストーリーでは、画面の下の中央に相手の台詞の箱（StoryLineBox。下から 24〜98）が出るので、
+        /// 待ち方の説明と反応時間の欄を、その上（StoryLift だけ上）へずらす。
+        /// </summary>
+        void PlaceBottomPanels()
+        {
+            float lift = race.storyMode ? StoryLift : 0f;
+            guideRect.anchoredPosition = new Vector2(0f, GuideY + lift);
+            runRect.anchoredPosition = new Vector2(0f, RunY + lift);
+        }
+
+        /// <summary>ストーリーで説明の欄をずらす高さ（台詞の箱の上端 98 ＋すきま 6 − 反応時間の欄の下端 20）。</summary>
+        public const float StoryLift = 84f;
 
         /// <summary>
         /// 勝負の結果の欄の幅。画面の中央に置くと、左上の速度の欄（右端 332）に重ならない。
@@ -472,7 +555,7 @@ namespace Mocer.Hud
             rt.anchoredPosition = offset;
             rt.sizeDelta = size;
             var image = go.AddComponent<Image>();
-            image.color = new Color(0f, 0f, 0f, alpha);
+            image.color = HudStyle.Panel(false, alpha); // 裏の場面の板（茶色がかった黒）
             image.raycastTarget = false;
             return rt;
         }
@@ -493,7 +576,7 @@ namespace Mocer.Hud
             text.fontSize = size;
             text.fontStyle = style;
             text.alignment = anchor;
-            text.color = Color.white;
+            text.color = HudStyle.Text;
             text.raycastTarget = false;
             text.horizontalOverflow = HorizontalWrapMode.Overflow;
             text.verticalOverflow = VerticalWrapMode.Overflow;
