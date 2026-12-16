@@ -93,9 +93,12 @@ namespace Mocer.EditorTools
             Material road = TexturedMaterial("Road", RoadTexture(), 0.25f);
             Material line = SkidPadBuilder.GetOrCreateMaterial("LineWhite", new Color(0.92f, 0.92f, 0.92f), 0f, "Universal Render Pipeline/Unlit");
             Material curb = TexturedMaterial("Curb", CurbTexture(), 0.3f);
-            Material wall = def.wallStyle == WallStyle.Guardrail
-                ? SkidPadBuilder.GetOrCreateMaterial("Guardrail", new Color(0.72f, 0.74f, 0.78f), 0.65f, "Universal Render Pipeline/Lit")
-                : SkidPadBuilder.GetOrCreateMaterial("TireBarrier", new Color(0.07f, 0.07f, 0.08f), 0.15f, "Universal Render Pipeline/Lit");
+            Material wall = def.wallStyle switch
+            {
+                WallStyle.Guardrail => SkidPadBuilder.GetOrCreateMaterial("Guardrail", new Color(0.72f, 0.74f, 0.78f), 0.65f, "Universal Render Pipeline/Lit"),
+                WallStyle.ConcreteBlock => PierSceneryBuilder.BarrierMaterial(),
+                _ => SkidPadBuilder.GetOrCreateMaterial("TireBarrier", new Color(0.07f, 0.07f, 0.08f), 0.15f, "Universal Render Pipeline/Lit")
+            };
             Material checker = TexturedMaterial("Checker", CheckerTexture(), 0.2f);
             Material trunk = SkidPadBuilder.GetOrCreateMaterial("TreeTrunk", new Color(0.3f, 0.2f, 0.12f), 0.05f, "Universal Render Pipeline/Lit");
             Material leaves = SkidPadBuilder.GetOrCreateMaterial("TreeLeaves", new Color(0.1f, 0.24f, 0.1f), 0.05f, "Universal Render Pipeline/Lit");
@@ -218,10 +221,16 @@ namespace Mocer.EditorTools
 
             // ---- 地形と木 ----
             var index = new TrackSpatialIndex(path);
-            // サーキット「湾岸」は、南と東が海（海岸線は景色づくり CircuitSceneryBuilder が決める）
-            CircuitSceneryBuilder.Layout bay = def.kind == TrackKind.Circuit ? CircuitSceneryBuilder.CreateLayout(def, path) : null;
+            // サーキット「湾岸」は、南と東が海（海岸線は景色づくり CircuitSceneryBuilder が決める）。
+            // ゼロヨン（夜の埠頭）は、道の右が海（PierSceneryBuilder が決める）
+            CircuitSceneryBuilder.Layout bay = def.kind switch
+            {
+                TrackKind.Circuit => CircuitSceneryBuilder.CreateLayout(def, path),
+                TrackKind.Drag => PierSceneryBuilder.CreateLayout(def, path),
+                _ => null
+            };
             Terrain terrain = CreateTerrain(def, path, index, sceneName, bay, out float[,] heights, out Vector2 origin, out Vector2 size);
-            CreateFarGround(terrain, origin, size, sceneName, bay, meshes);
+            CreateFarGround(def, terrain, origin, size, sceneName, bay, meshes);
 
             // ---- 名所（トンネル・橋・展望台） ----
             var landmarks = new TrackTerrain.Landmarks(path, def);
@@ -262,7 +271,9 @@ namespace Mocer.EditorTools
                 SkidPadBuilder.GetOrCreateMaterial("TreeLeavesYellow", new Color(0.82f, 0.6f, 0.1f), 0.05f, "Universal Render Pipeline/Lit")
             };
             // サーキットの景色（海辺・コースの設備・海の向こう）。木を植えない所を決めるので、木より先に作る
-            if (bay != null) CircuitSceneryBuilder.Build(def, path, bay, origin, size, heights, sceneName, meshes);
+            if (def.kind == TrackKind.Circuit) CircuitSceneryBuilder.Build(def, path, bay, origin, size, heights, sceneName, meshes);
+            // ゼロヨンの景色（夜の古い埠頭: 岸壁・倉庫・橙の街灯・遠くの街）。メッシュを保存する前に作る
+            if (def.kind == TrackKind.Drag) PierSceneryBuilder.Build(def, path, bay, sceneName, meshes);
             // ゼロヨン（夜の埠頭）には木を植えない
             if (def.kind != TrackKind.Drag)
                 CreateTrees(def, path, index, landmarks, hill, terrain, heights, origin, size, sceneName, treeMaterials, bay, meshes);
@@ -511,7 +522,8 @@ namespace Mocer.EditorTools
             TrackTerrain.Extent(path, out origin, out size);
             int resolution = TrackTerrain.ResolutionFor(def);
             heights = TrackTerrain.ComputeHeights(path, def, index, origin, size, resolution);
-            if (bay != null) CircuitSceneryBuilder.CarveSea(bay, heights, origin, size); // 岸壁の外を海の底まで下げる
+            if (def.kind == TrackKind.Drag) PierSceneryBuilder.ShapeGround(bay, heights, origin, size); // 埠頭は平らにして、岸壁の外を海の底まで下げる
+            else if (bay != null) CircuitSceneryBuilder.CarveSea(bay, heights, origin, size); // 岸壁の外を海の底まで下げる
 
             float low = float.MaxValue, high = float.MinValue;
             foreach (float h in heights) { low = Mathf.Min(low, h); high = Mathf.Max(high, h); }
@@ -525,9 +537,10 @@ namespace Mocer.EditorTools
             data.size = new Vector3(size.x, range, size.y);
             data.SetHeights(0, 0, normalized);
 
-            // 地面の模様: 草と、急な斜面は岩
-            TerrainLayer grass = Layer("Grass", GrassTexture(), 6f);
-            TerrainLayer rock = Layer("Rock", RockTexture(), 10f);
+            // 地面の模様: 草と、急な斜面は岩。夜の埠頭（ゼロヨン）は、コンクリートの板と、つぎはぎのアスファルト
+            bool pier = def.kind == TrackKind.Drag;
+            TerrainLayer grass = pier ? Layer("PierGround", PierSceneryBuilder.GroundTexture(), 10f) : Layer("Grass", GrassTexture(), 6f);
+            TerrainLayer rock = pier ? Layer("PierAsphalt", PierSceneryBuilder.AsphaltTexture(), 8f) : Layer("Rock", RockTexture(), 10f);
             data.terrainLayers = new[] { grass, rock };
             // 草と岩の塗り分けの細かさ（地形の点の数の半分）
             int alphaRes = (resolution - 1) / 2;
@@ -539,6 +552,8 @@ namespace Mocer.EditorTools
                 {
                     float steep = data.GetSteepness((float)x / (alphaRes - 1), (float)z / (alphaRes - 1));
                     float r = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(26f, 40f, steep));
+                    // 埠頭: 平らなので、ところどころ（なめらかに変わる乱数で決めた所）をアスファルトにする
+                    if (pier) r = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.55f, 0.7f, Mathf.PerlinNoise(x * 0.045f + 3.3f, z * 0.045f + 8.8f)));
                     alpha[z, x, 0] = 1f - r;
                     alpha[z, x, 1] = r;
                 }
@@ -567,12 +582,15 @@ namespace Mocer.EditorTools
         /// <summary>
         /// 地形の外側に広がる、遠景用の大きな地面（当たり判定なし）。地形の端の向こうが空っぽに見えないようにする。
         /// </summary>
-        static void CreateFarGround(Terrain terrain, Vector2 origin, Vector2 size, string sceneName, CircuitSceneryBuilder.Layout bay, List<Mesh> store)
+        static void CreateFarGround(TrackDefinition def, Terrain terrain, Vector2 origin, Vector2 size, string sceneName, CircuitSceneryBuilder.Layout bay, List<Mesh> store)
         {
             if (bay != null)
             {
-                // サーキット: 北と西は陸、南と東は海
-                CircuitSceneryBuilder.FarGroundAndSea(bay, origin, size, TexturedMaterial("FarGround", GrassTexture(), 0.05f), sceneName, store);
+                // サーキット: 北と西は陸、南と東は海。夜の埠頭: 道の右が海、左は陸（コンクリートの地面）
+                Material land = def.kind == TrackKind.Drag
+                    ? TexturedMaterial("PierFarGround", PierSceneryBuilder.GroundTexture(), 0.1f)
+                    : TexturedMaterial("FarGround", GrassTexture(), 0.05f);
+                CircuitSceneryBuilder.FarGroundAndSea(bay, origin, size, land, sceneName, store);
                 return;
             }
             const float extent = 4000f;

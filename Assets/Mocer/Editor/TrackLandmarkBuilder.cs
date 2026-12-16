@@ -534,12 +534,16 @@ namespace Mocer.EditorTools
         /// <summary>
         /// 街灯 1 本（柱・腕・灯り・下を照らす光）。armDirection は腕の伸びる向き（水平）。
         /// 光は 2026-12-08 に足した（前は灯りの箱が光って見えるだけで、まわりを照らしていなかった。「夜が暗すぎる」）。
+        /// armHeight・intensity・range・color は、場所ごとに変えたいとき（夜の埠頭の高い街灯など）だけ渡す。
+        /// 渡さなければ、峠・テスト広場と同じ街灯になる。
         /// </summary>
-        public static void LampPost(Transform parent, Vector3 foot, Vector3 armDirection, Material metal, Material lamp)
+        public static void LampPost(Transform parent, Vector3 foot, Vector3 armDirection, Material metal, Material lamp,
+                                    float armHeight = 6.9f, float intensity = 130f, float range = 36f, Color? color = null)
         {
             Vector3 dir = Flat(armDirection);
-            Deco(parent, "LightPole", foot + Vector3.up * 3.2f, Quaternion.identity, new Vector3(0.16f, 7.6f, 0.16f), metal); // 下の0.6mは地面に埋まる
-            Vector3 arm = foot + Vector3.up * 6.9f + dir * 1.0f;
+            float poleLength = armHeight + 0.7f; // 下の0.6mは地面に埋まる
+            Deco(parent, "LightPole", foot + Vector3.up * (poleLength * 0.5f - 0.6f), Quaternion.identity, new Vector3(0.16f, poleLength, 0.16f), metal);
+            Vector3 arm = foot + Vector3.up * armHeight + dir * 1.0f;
             Deco(parent, "LightArm", arm, Quaternion.LookRotation(dir, Vector3.up), new Vector3(0.1f, 0.1f, 2.0f), metal);
             Vector3 head = arm + dir * 1.0f - Vector3.up * 0.1f;
             Deco(parent, "LightHead", head, Quaternion.LookRotation(dir, Vector3.up), new Vector3(0.35f, 0.12f, 0.6f), lamp);
@@ -550,9 +554,9 @@ namespace Mocer.EditorTools
             light.type = LightType.Spot;
             light.spotAngle = 130f;
             light.innerSpotAngle = 60f;
-            light.range = 36f;
-            light.intensity = 130f; // 2026-12-09 に 90 → 130（ユーザー: 夜の駐車場を「もう少しだけ明るくしたい」）
-            light.color = new Color(1f, 0.78f, 0.5f); // ナトリウム灯の暖かい色（差し色の橙と合う）
+            light.range = range;
+            light.intensity = intensity; // 2026-12-09 に 90 → 130（ユーザー: 夜の駐車場を「もう少しだけ明るくしたい」）
+            light.color = color ?? new Color(1f, 0.78f, 0.5f); // ナトリウム灯の暖かい色（差し色の橙と合う）
             light.shadows = LightShadows.None;   // 影を出すと重いので出さない
         }
 

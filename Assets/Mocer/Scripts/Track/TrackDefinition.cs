@@ -19,7 +19,9 @@ namespace Mocer.Tracks
         /// <summary>ガードレール（峠）。</summary>
         Guardrail,
         /// <summary>タイヤバリア（サーキット）。</summary>
-        TireBarrier
+        TireBarrier,
+        /// <summary>古いコンクリートのブロック（夜の埠頭のゼロヨン。2026-12-16）。形と当たり判定はほかと同じで、見た目だけ違う。</summary>
+        ConcreteBlock
     }
 
     /// <summary>雨のとき水がたまりやすい区間。</summary>

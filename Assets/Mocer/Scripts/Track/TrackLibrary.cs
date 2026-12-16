@@ -351,7 +351,7 @@ namespace Mocer.Tracks
                 wallOffset = 1.5f,
                 wallHeight = 1.0f,
                 paveToWall = true,
-                wallStyle = WallStyle.Guardrail,
+                wallStyle = WallStyle.ConcreteBlock, // 古い埠頭のコンクリートのブロック（2026-12-16 まではガードレール。形と当たり判定は同じ）
                 curbs = false,
                 centerLine = true,
                 terrainDrop = 0.05f,

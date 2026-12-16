@@ -123,7 +123,7 @@ namespace Mocer.EditorTools
             seaRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
-        static Mesh FlatQuad(float x0, float z0, float x1, float z1, float y, float tile, string name)
+        internal static Mesh FlatQuad(float x0, float z0, float x1, float z1, float y, float tile, string name)
         {
             var mesh = new Mesh { name = name };
             mesh.SetVertices(new List<Vector3> { new Vector3(x0, y, z0), new Vector3(x1, y, z0), new Vector3(x0, y, z1), new Vector3(x1, y, z1) });
@@ -763,10 +763,10 @@ namespace Mocer.EditorTools
         // ---- 箱をまとめて1つのメッシュにする道具 ----
 
         [System.Flags]
-        enum Faces { Top = 1, Bottom = 2, Sides = 4, All = 7 }
+        internal enum Faces { Top = 1, Bottom = 2, Sides = 4, All = 7 }
 
         /// <summary>面の模様（UV）の貼り方。</summary>
-        struct Uv
+        internal struct Uv
         {
             public int mode;       // 0: 面ごとに 0〜1、1: メートル単位でくり返す、2: 全部の点を同じ色の所に
             public Vector2 value;  // mode 1: くり返しの大きさ [m]（横, 縦）、mode 2: 色の位置
@@ -775,7 +775,7 @@ namespace Mocer.EditorTools
             public static Uv Unit => new Uv { mode = 0 };
         }
 
-        sealed class Batch
+        internal sealed class Batch
         {
             readonly List<Vector3> v = new List<Vector3>();
             readonly List<Vector3> n = new List<Vector3>();
@@ -882,9 +882,9 @@ namespace Mocer.EditorTools
 
         // ---- 色の見本（1枚の小さな模様に、色を横に並べる。箱の全部の点をその色の所に合わせて塗る） ----
 
-        enum Palette { White, LightGrey, DarkGrey, Black, Red, Blue, Navy, Yellow, Green, Orange, Pink, SkyBlue, Teal, Rust, Cream, Count }
+        internal enum Palette { White, LightGrey, DarkGrey, Black, Red, Blue, Navy, Yellow, Green, Orange, Pink, SkyBlue, Teal, Rust, Cream, Count }
 
-        static class Palettes
+        internal static class Palettes
         {
             public static readonly Color[] Colors =
             {
@@ -899,7 +899,7 @@ namespace Mocer.EditorTools
 
         // ---- 材料 ----
 
-        sealed class Materials
+        internal sealed class Materials
         {
             public readonly Material palette, paletteLit, concrete, shutters, windowsWhite, windowsBlue, windowsBeige, brakeBoards, lamp, wheelLights;
 
@@ -925,7 +925,7 @@ namespace Mocer.EditorTools
             }
         }
 
-        static Material Mat(string name, Color color, float smoothness, Texture2D texture, Texture2D emissionMap = null, float emission = 0f, Color emissionColor = default)
+        internal static Material Mat(string name, Color color, float smoothness, Texture2D texture, Texture2D emissionMap = null, float emission = 0f, Color emissionColor = default)
         {
             string path = $"{SkidPadBuilder.MaterialDir}/{name}.mat";
             bool glows = emissionMap != null || emissionColor != default;
@@ -954,7 +954,7 @@ namespace Mocer.EditorTools
         }
 
         /// <summary>海の材料: 深い青緑で、つるつる（空を映す）。波の凹凸の模様（ノーマルマップ）を貼る。</summary>
-        static Material SeaMaterial()
+        internal static Material SeaMaterial()
         {
             string path = $"{SkidPadBuilder.MaterialDir}/BaySea.mat";
             Material material = AssetDatabase.LoadAssetAtPath<Material>(path);
@@ -971,13 +971,13 @@ namespace Mocer.EditorTools
 
         // ---- 模様 ----
 
-        static Texture2D PaletteTexture() =>
+        internal static Texture2D PaletteTexture() =>
             NoMipmaps(TrackSceneBuilder.GeneratedTexture("BayPalette", (int)Palette.Count, 4, (x, y, r) => Palettes.Colors[x], true));
 
         /// <summary>
         /// 縮小版の模様（ミップマップ）を作らないようにする。色の見本は、縮小すると隣の色と混ざって、遠くの物が濁った色になるため。
         /// </summary>
-        static Texture2D NoMipmaps(Texture2D texture)
+        internal static Texture2D NoMipmaps(Texture2D texture)
         {
             string path = AssetDatabase.GetAssetPath(texture);
             if (AssetImporter.GetAtPath(path) is TextureImporter importer && importer.mipmapEnabled)
@@ -989,7 +989,7 @@ namespace Mocer.EditorTools
             return texture;
         }
 
-        static Texture2D ConcreteTexture() => TrackSceneBuilder.GeneratedTexture("BayConcrete", 128, 128, (x, y, r) =>
+        internal static Texture2D ConcreteTexture() => TrackSceneBuilder.GeneratedTexture("BayConcrete", 128, 128, (x, y, r) =>
         {
             float n = 0.56f + (float)r.NextDouble() * 0.05f + Mathf.PerlinNoise(x * 0.06f, y * 0.06f) * 0.06f;
             if (x % 64 < 1 || y % 64 < 1) n -= 0.12f; // 板の継ぎ目
@@ -1006,10 +1006,10 @@ namespace Mocer.EditorTools
         });
 
         /// <summary>1つの窓が灯っているか（窓の位置から決める。窓の絵と、光の絵で同じにするため）。</summary>
-        static bool WindowLit(int cx, int cy) => Mathf.Repeat(Mathf.Sin(cx * 12.9898f + cy * 78.233f) * 43758.547f, 1f) < 0.28f;
+        internal static bool WindowLit(int cx, int cy) => Mathf.Repeat(Mathf.Sin(cx * 12.9898f + cy * 78.233f) * 43758.547f, 1f) < 0.28f;
 
         /// <summary>ビルの壁: 8×8 の窓。窓の外は明るい壁、窓は暗いガラス（いくつかは灯っている）。</summary>
-        static Texture2D WindowTexture() => TrackSceneBuilder.GeneratedTexture("BayWindows", 128, 128, (x, y, r) =>
+        internal static Texture2D WindowTexture() => TrackSceneBuilder.GeneratedTexture("BayWindows", 128, 128, (x, y, r) =>
         {
             int cx = x / 16, cy = y / 16, px = x % 16, py = y % 16;
             bool glass = px >= 2 && px < 14 && py >= 4 && py < 13;
@@ -1019,7 +1019,7 @@ namespace Mocer.EditorTools
             return new Color(g, g + 0.04f, g + 0.09f);
         });
 
-        static Texture2D WindowLightTexture() => TrackSceneBuilder.GeneratedTexture("BayWindowsLight", 128, 128, (x, y, r) =>
+        internal static Texture2D WindowLightTexture() => TrackSceneBuilder.GeneratedTexture("BayWindowsLight", 128, 128, (x, y, r) =>
         {
             int px = x % 16, py = y % 16;
             bool glass = px >= 2 && px < 14 && py >= 4 && py < 13;

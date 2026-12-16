@@ -448,10 +448,17 @@ namespace Mocer.Environment
             }
         }
 
+        /// <summary>
+        /// いま明かりを点けるべきか（暗いとき・霧や強い雨で見通しが悪いとき）。車のヘッドライトと、
+        /// 夜だけ灯る街灯（NightLights。夜の埠頭の街灯など）が使う。
+        /// </summary>
+        public bool LightsOn { get; private set; }
+
         void UpdateVehicles(WeatherSettings w, float day)
         {
             // 暗いとき・霧や強い雨で見通しが悪いときは、ヘッドライトを点ける
             bool lightsOn = day < 0.6f || w.fogDensity > 0.01f || w.rain > 0.6f;
+            LightsOn = lightsOn;
             foreach (VehicleController v in VehicleController.All)
             {
                 if (v.headlights != null)
