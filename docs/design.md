@@ -49,6 +49,7 @@ Assets/Mocer/
   Resources/Cars/       車の 3D モデル（Blender で作った FBX。ゲームの中で読むので Resources に置く。作り方は Tools/CarModel/README.md）
   ThirdParty/Rocketbox/ ほかの人の素材（ゼロヨンのスターターの人の 3D モデル。MIT。README とライセンスの文はそのフォルダ）
   Resources/Fonts/      ゲームに入れたフォント（Noto Sans JP の Regular・Bold、Dela Gothic One。SIL OFL 1.1。ライセンスの文 OFL_*.txt も同じ所に置き、ゲームと一緒に配る）
+  Resources/Licenses/   クレジットの画面で見せる MIT ライセンスの全文（Rocketbox・UniVRM・UniGLTF）
   Generated/ Materials/ Scenes/   シーンの作成で作られるもの
 Tools/                  テストとビルドのスクリプト（testing.md を参照）。CarModel/ は、三面図から車の 3D モデルを作る Blender のスクリプト
 docs/                   この資料と README の画像
@@ -218,6 +219,13 @@ docs/                   この資料と README の画像
 - 見出しは Dela Gothic One（`GameFonts.ApplyHeading`）。幅が広いので、決まった短い大きな文字だけ: 勝ち負けの大きな文字（ゼロヨン・峠バトル・サーキットレース）・1 本ごとの結果・章の名前・タイトルの「MOCER」。人物の名前と章の名前の漢字はすべて入っている（`HasCharacter` で確かめた）。足りない字は Noto Sans JP で出す（取り込みの設定の `fallbackFontReferences`）
 - 文の中の太字の指定（リッチテキストの `<b>`）は、Unity が太く描くので、少しにじんで見える。新しく書くときは使わず、大きさ（`<size>`）や色で目立たせる
 - 世界の中の看板の字（`WorldLabel`）も `MenuKit.JapaneseFont` = Noto Sans JP
+
+## クレジットの画面（`CreditsPanel`、2026-12-16）
+
+- タイトルの「クレジット」から開く。ほかの人の素材（`CreditsPanel.Entries`）ごとに、名前・使っている所・ライセンスの名前・著作権の行を並べ、その下にライセンスの全文を並べる。全文は `Resources/Fonts/OFL_*.txt` と `Resources/Licenses/MIT_*.txt` から読む
+- 長いので、`RectMask2D` で切った枠の中を動かして読む。↑↓・スティック・十字キーはタイトルの `Update` から `Tick` で動かし、マウスのホイールは `ScrollRect` で動かす。「戻る」のボタンは、↑↓で選択が動かないよう、つながり（Navigation）を切ってある
+- 1 つの文字の部品（旧 Text）は 6 万 5 千点（約 1 万 6 千字）を超えると描けないので、全文は素材ごとに別の部品にした（いちばん長い OFL で約 4,400 字）
+- 素材を足したら `Entries` に 1 行足す。`Packages/manifest.json` の Unity 以外の部品（`package`）・`Assets/Mocer/ThirdParty` のフォルダ（`folder`）・`Resources/Fonts` のフォントは、足し忘れると `CreditsTests` が落ちる
 
 ## 音
 

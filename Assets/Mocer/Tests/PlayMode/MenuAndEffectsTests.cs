@@ -122,6 +122,80 @@ namespace Mocer.Tests
         }
 
         [UnityTest]
+        public IEnumerator タイトルからクレジットを開いて_キーで読み進め_Escで閉じる()
+        {
+            keyboard = InputSystem.AddDevice<Keyboard>();
+            keyboard.MakeCurrent();
+            yield return SceneManager.LoadSceneAsync("Title", LoadSceneMode.Single);
+            yield return null;
+            var title = Object.FindAnyObjectByType<TitleMenu>();
+            Assert.IsNotNull(title.Credits, "クレジットの画面を作ってある");
+            Assert.IsFalse(title.Credits.Visible, "最初は閉じている");
+
+            // メニューのボタンは、メニューの枠からはみ出さない（5 つに増やして詰めたため）
+            RectTransform menuRect = (RectTransform)FindButton("終了").transform.parent;
+            foreach (Button b in menuRect.GetComponentsInChildren<Button>())
+            {
+                var r = (RectTransform)b.transform;
+                Assert.LessOrEqual(-r.anchoredPosition.y + r.sizeDelta.y, menuRect.sizeDelta.y, $"「{b.GetComponentInChildren<Text>().text}」がメニューの枠に収まる");
+            }
+
+            FindButton("クレジット").onClick.Invoke();
+            yield return null;
+            CreditsPanel credits = title.Credits;
+            Assert.IsTrue(credits.Visible, "クレジットの画面が開く");
+            Assert.AreEqual("戻る", EventSystem.current.currentSelectedGameObject.GetComponentInChildren<Text>().text, "「戻る」が選ばれている");
+
+            // 載せる素材の名前・著作権の行・ライセンスの全文が出ている
+            string all = credits.AllText;
+            foreach (CreditsPanel.Entry e in CreditsPanel.Entries)
+            {
+                StringAssert.Contains(e.title, all);
+                foreach (string line in e.copyright.Split('\n')) StringAssert.Contains(line, all);
+            }
+            StringAssert.Contains("SIL OPEN FONT LICENSE Version 1.1", all, "SIL OFL の全文");
+            StringAssert.Contains("THE SOFTWARE IS PROVIDED \"AS IS\"", all, "MIT ライセンスの全文");
+            StringAssert.DoesNotContain("見つかりません", all, "全文のファイルが全部読めている");
+
+            // 字はゲームに入れたフォント。1 つの Text が長すぎて描けなくならない
+            var bundled = new[] { GameFonts.BodyName, GameFonts.BodyBoldName, GameFonts.HeadingName };
+            foreach (Text t in credits.Root.GetComponentsInChildren<Text>(true))
+            {
+                Assert.Contains(t.font != null ? t.font.name : "(なし)", bundled, $"「{t.text}」の字");
+                Assert.Less(t.text.Length, CreditsPanel.MaxCharsPerText);
+            }
+            Assert.Greater(credits.MaxScroll, 1000f, "全文は長いので、読み進める必要がある");
+            Capture(title.Canvas, "Logs/title_credits.png");
+
+            // ↓を押し続けると読み進める（「戻る」の選択は動かない）
+            yield return Press(Key.DownArrow);
+            for (int i = 0; i < 20; i++) yield return null;
+            yield return Press();
+            Assert.Greater(credits.ScrollY, 0f, "↓で下へ読み進める");
+            Assert.AreEqual("戻る", EventSystem.current.currentSelectedGameObject.GetComponentInChildren<Text>().text, "↓で選択が動かない");
+            float afterDown = credits.ScrollY;
+            yield return Press(Key.UpArrow);
+            for (int i = 0; i < 3; i++) yield return null;
+            yield return Press();
+            Assert.Less(credits.ScrollY, afterDown, "↑で上へ戻る");
+
+            // End でいちばん下（ライセンスの全文の最後）。Home でいちばん上
+            yield return Press(Key.End);
+            yield return Press();
+            Assert.AreEqual(credits.MaxScroll, credits.ScrollY, 0.5f, "End でいちばん下");
+            Capture(title.Canvas, "Logs/title_credits_end.png");
+            yield return Press(Key.Home);
+            yield return Press();
+            Assert.AreEqual(0f, credits.ScrollY, 0.5f, "Home でいちばん上");
+
+            // Esc で閉じて、メニューの「クレジット」に戻る
+            yield return Press(Key.Escape);
+            yield return Press();
+            Assert.IsFalse(credits.Visible, "Esc で閉じる");
+            Assert.AreEqual("クレジット", EventSystem.current.currentSelectedGameObject.GetComponentInChildren<Text>().text, "閉じたら「クレジット」のボタンに戻る");
+        }
+
+        [UnityTest]
         public IEnumerator Escで一時停止すると車もキーも止まり_Enterで続けてもやり直しにならない()
         {
             keyboard = InputSystem.AddDevice<Keyboard>();

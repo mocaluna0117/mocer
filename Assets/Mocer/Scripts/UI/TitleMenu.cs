@@ -12,7 +12,7 @@ namespace Mocer.Hud
 {
     /// <summary>
     /// タイトル画面。いま乗っている車を回転台に飾り、メニューを出す。
-    ///   ストーリー（はじめから / つづきから） / フリー走行（ガレージへ） / 設定 / 終了
+    ///   ストーリー（はじめから / つづきから） / フリー走行（ガレージへ） / 設定 / クレジット / 終了
     /// ストーリーとフリー走行は 1 つのセーブを使う。ストーリーをはじめから始めると、セーブを新しくする
     /// （前のセーブは別のファイルに残す。ユーザーが選んだ、2026-12-07）。
     /// フリー走行は、自分の車を持っているときだけ（ストーリーの序章で車を選ぶまでは借りた車なので、できない）。
@@ -28,7 +28,8 @@ namespace Mocer.Hud
         Canvas canvas;
         RectTransform root, menu, confirm;
         SettingsPanel settings;
-        Button storyButton, startButton, settingsButton, quitButton, confirmYes, confirmNo, devButton;
+        CreditsPanel credits;
+        Button storyButton, startButton, settingsButton, creditsButton, quitButton, confirmYes, confirmNo, devButton;
         StoryJumpPanel jump;
 
         /// <summary>開発用の「途中から」の画面（エディタと開発用のアプリだけ。無ければ null）。</summary>
@@ -36,6 +37,8 @@ namespace Mocer.Hud
 
         public Canvas Canvas => canvas;
         public SettingsPanel Settings => settings;
+        /// <summary>クレジットの画面（ほかの人の素材とライセンス）。</summary>
+        public CreditsPanel Credits => credits;
 
         void Start()
         {
@@ -77,21 +80,23 @@ namespace Mocer.Hud
             // メニュー（左下）
             PlayerProfile profile = GameProfile.Current;
             StoryState story = profile.story;
-            menu = MenuKit.Place(new GameObject("Menu", typeof(RectTransform)), root, 60, 250, 340, 420);
+            // 5 つのボタンが入るよう、前（y 250・ボタンの高さ 48）より上から始めて、間を詰めた（2026-12-16）
+            menu = MenuKit.Place(new GameObject("Menu", typeof(RectTransform)), root, 60, 236, 340, 434);
             menu.gameObject.AddComponent<Image>().color = MenuKit.PanelColor;
             string storyLabel = !story.started ? "ストーリー（はじめから）"
                 : StoryChapters.Finished(story) ? "ストーリー（はじめからもう一度）"
                 : "ストーリー（つづきから）";
-            storyButton = MenuKit.Button(menu, 30, 30, 280, 56, storyLabel, OnStory, 20);
-            startButton = MenuKit.Button(menu, 30, 100, 280, 48, "フリー走行", StartGame, 18);
-            settingsButton = MenuKit.Button(menu, 30, 162, 280, 48, "設定", OpenSettings, 18);
-            quitButton = MenuKit.Button(menu, 30, 224, 280, 48, "終了", Quit, 18);
+            storyButton = MenuKit.Button(menu, 30, 22, 280, 56, storyLabel, OnStory, 20);
+            startButton = MenuKit.Button(menu, 30, 88, 280, 44, "フリー走行", StartGame, 18);
+            settingsButton = MenuKit.Button(menu, 30, 140, 280, 44, "設定", OpenSettings, 18);
+            creditsButton = MenuKit.Button(menu, 30, 192, 280, 44, "クレジット", OpenCredits, 18);
+            quitButton = MenuKit.Button(menu, 30, 244, 280, 44, "終了", Quit, 18);
             startButton.interactable = StoryLogic.CanFreePlay(profile);
             // 押せないボタンには、キーボードの ↑↓ で止まらないようにする
-            if (startButton.interactable) MenuKit.LinkVertical(storyButton, startButton, settingsButton, quitButton);
-            else MenuKit.LinkVertical(storyButton, settingsButton, quitButton);
+            if (startButton.interactable) MenuKit.LinkVertical(storyButton, startButton, settingsButton, creditsButton, quitButton);
+            else MenuKit.LinkVertical(storyButton, settingsButton, creditsButton, quitButton);
 
-            Text info = MenuKit.Label(menu, 30, 284, 280, 72, 14);
+            Text info = MenuKit.Label(menu, 30, 298, 280, 80, 14);
             info.alignment = TextAnchor.UpperLeft;
             string carLine = profile.HasCar
                 ? $"いまの車  {CarCatalog.Find(profile.currentCar).name}"
@@ -100,7 +105,7 @@ namespace Mocer.Hud
             string freeLine = profile.HasCar ? "" : "\nフリー走行は、序章で車を選ぶとできる";
             info.text = $"所持金 ¥{profile.money:N0}\n{carLine}{debtLine}{freeLine}";
             info.color = MenuKit.Grey;
-            Text hint = MenuKit.Label(menu, 30, 372, 280, 36, 12);
+            Text hint = MenuKit.Label(menu, 30, 386, 280, 36, 12);
             hint.text = "↑↓ / 十字キーで選んで、Enter / A で決定";
             hint.color = MenuKit.Grey;
 
@@ -113,12 +118,19 @@ namespace Mocer.Hud
                 jump = StoryJumpPanel.Create(root);
                 jump.Closed = () => { menu.gameObject.SetActive(true); devButton.gameObject.SetActive(true); MenuKit.Select(devButton); };
                 // キーボードの ↑↓ でも選べるよう、メニューのいちばん下につなぐ
-                if (startButton.interactable) MenuKit.LinkVertical(storyButton, startButton, settingsButton, quitButton, devButton);
-                else MenuKit.LinkVertical(storyButton, settingsButton, quitButton, devButton);
+                if (startButton.interactable) MenuKit.LinkVertical(storyButton, startButton, settingsButton, creditsButton, quitButton, devButton);
+                else MenuKit.LinkVertical(storyButton, settingsButton, creditsButton, quitButton, devButton);
             }
 
             settings = SettingsPanel.Create(root);
             settings.Closed = () => { menu.gameObject.SetActive(true); MenuKit.Select(settingsButton); };
+            credits = CreditsPanel.Create(root);
+            credits.Closed = () =>
+            {
+                menu.gameObject.SetActive(true);
+                if (devButton != null) devButton.gameObject.SetActive(true); // 開くときに隠した開発用のボタン（枠と重なるため）を戻す
+                MenuKit.Select(creditsButton);
+            };
         }
 
         /// <summary>ストーリーをはじめから始めるときの、確かめの枠（いまのセーブを別のファイルに残すことを伝える）。</summary>
@@ -191,6 +203,12 @@ namespace Mocer.Hud
             bool back = (keys != null && keys.escapeKey.wasPressedThisFrame) || (pad != null && pad.buttonEast.wasPressedThisFrame);
             if (ConfirmVisible && back) CloseConfirm();
             if (jump != null && jump.Visible && back) jump.Close();
+            if (credits != null && credits.Visible)
+            {
+                // クレジット: ↑↓で読み進め、Esc / B で閉じる
+                if (back) credits.Close();
+                else credits.Tick(Time.unscaledDeltaTime);
+            }
             if (settings == null || !settings.Visible) return;
             if (back) settings.Close();
         }
@@ -211,6 +229,14 @@ namespace Mocer.Hud
         {
             menu.gameObject.SetActive(false);
             settings.Show();
+        }
+
+        /// <summary>「クレジット」: ほかの人の素材とライセンスの画面を開く。</summary>
+        public void OpenCredits()
+        {
+            menu.gameObject.SetActive(false);
+            if (devButton != null) devButton.gameObject.SetActive(false);
+            credits.Show();
         }
 
         void Quit()

@@ -186,7 +186,7 @@ docs/         開発の資料（目次は docs/README.md）と、この README �
 
 ## 開発の状況とこれから
 
-**できていること**: ストーリーの序章〜2 章（作っている途中。会話・助手席の先輩の指示・車選び・峠バトル・賭けのゼロヨン）、車の物理、タイヤの摩耗と温度、天候、峠とサーキット、ドリフト採点、峠バトル、サーキットレース、ゼロヨン（夜の古い埠頭）、ガレージ（パーツ・セッティング・車10台・見た目）、セーブ、タイトル・設定・一時停止、合成音、煙とタイヤの跡、走行ライン
+**できていること**: ストーリーの序章〜2 章（作っている途中。会話・助手席の先輩の指示・車選び・峠バトル・賭けのゼロヨン）、車の物理、タイヤの摩耗と温度、天候、峠とサーキット、ドリフト採点、峠バトル、サーキットレース、ゼロヨン（夜の古い埠頭）、ガレージ（パーツ・セッティング・車10台・見た目）、セーブ、タイトル・設定・クレジット・一時停止、合成音、煙とタイヤの跡、走行ライン
 
 **目指していること**: リアル寄りの車の動きと、だれでも気持ちよくドリフトできる操作性の両方。
 
@@ -206,6 +206,7 @@ docs/         開発の資料（目次は docs/README.md）と、この README �
 
 ## 更新履歴
 
+- **2026-12-16** タイトルに「クレジット」を足した。ゲームに入れているほかの人の素材（フォント・3D の人・部品）の著作権の表示とライセンスの全文を、ゲームの中で読める（↑↓で読み進める）
 - **2026-12-16** ゲームに字（フォント）を入れた。本文と数字は Noto Sans JP、勝ち負けや章の名前などの大きな見出しは太く力強い Dela Gothic One。前は遊ぶ人のパソコンに入っている字を使っていたので、Mac と Windows で字が変わっていた
 - **2026-12-16** ゼロヨンの画面を新しくした。右下に針の回転計（タコメーター）が付き、シフトにいちばん良い回転と発進の回転を、盤のふちの印で見られる。色は夜の埠頭に合う、茶色がかった黒と橙。ストーリーの賭けのゼロヨンでは、走り出す前に相手・賭け金・先輩への借りのカードが出る
 - **2026-12-16** ゼロヨンのコースを「夜の古い埠頭」にした。右は海（岸壁・古いクレーン・とまっている貨物船）、左はさびた倉庫の並び。街灯は橙のナトリウム灯で、夜だけ灯る。見物の車が並び、海の向こうには新しい湾岸の街の白い明かりが見える。道の壁は古いコンクリートのブロックになった（形と当たり方は前と同じ）
@@ -264,11 +265,11 @@ docs/         開発の資料（目次は docs/README.md）と、この README �
 
 ライセンスは指定していません。このリポジトリのコードや素材の権利は、下に書いたほかの人の素材を除いて、すべて作者にあります。
 
-ほかの人の素材（それぞれのライセンスに従います）:
+ほかの人の素材（それぞれのライセンスに従います）。ゲームの中では、タイトルの「クレジット」で、著作権の表示とライセンスの全文を読めます:
 
 | 素材 | 場所 | ライセンス |
 | --- | --- | --- |
-| VRM（VRoid Studio の 3D の人）を読むしくみ [UniVRM](https://github.com/vrm-c/UniVRM)（v0.131.4。会話の絵を作るときだけ使う） | `Packages/manifest.json`（Unity が取ってくる） | MIT（Copyright (c) 2020 VRM Consortium、Copyright (c) 2018 Masataka SUMI for MToon） |
+| VRM（VRoid Studio の 3D の人）を読むしくみ [UniVRM](https://github.com/vrm-c/UniVRM)（v0.131.4。会話の絵を作るときに使う。部品はアプリにも入る） | `Packages/manifest.json`（Unity が取ってくる） | MIT（Copyright (c) 2020 VRM Consortium、Copyright (c) 2018 Masataka SUMI for MToon） |
 | ゼロヨンのスターターの人の 3D モデル（[Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox) の `Female_Adult_05` と `Pilot_Female_01`。画像の形式と大きさを変えた） | `Assets/Mocer/ThirdParty/Rocketbox` | MIT（Copyright (c) 2020 Microsoft。そのフォルダの `LICENSE.md`） |
 | フォント [Noto Sans JP](https://fonts.google.com/noto/specimen/Noto+Sans+JP)（本文と数字。Regular・Bold） | `Assets/Mocer/Resources/Fonts` | SIL Open Font License 1.1（Copyright 2014-2021 Adobe, with Reserved Font Name 'Source'。そのフォルダの `OFL_NotoSansJP.txt`） |
 | フォント [Dela Gothic One](https://fonts.google.com/specimen/Dela+Gothic+One)（見出し） | `Assets/Mocer/Resources/Fonts` | SIL Open Font License 1.1（Copyright 2020 The Dela Gothic Project Authors。そのフォルダの `OFL_DelaGothicOne.txt`） |
