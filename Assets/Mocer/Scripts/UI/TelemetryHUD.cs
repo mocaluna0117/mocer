@@ -45,6 +45,12 @@ namespace Mocer.Hud
         [System.NonSerialized] public string storyStatus;
 
         /// <summary>
+        /// タイムの欄の左上の見出しに、イベントの名前の代わりに出す文（null ならイベントの名前）。
+        /// ドリフト大会は 1 周なので、フリー走行の「ドリフト（2周）」ではなく大会の名前を出す。
+        /// </summary>
+        [System.NonSerialized] public string storyTitle;
+
+        /// <summary>
         /// ゼロヨンの並べ方（2026-12-16。DragHUD が入れる）。左上の細かい計器（速度・回転・ブースト・入力など）と左下のタイヤの欄を隠し、
         /// 天気とお金の欄を左上へ移して、ゼロヨンの板の色（裏の暖かい黒）にする。速度・回転・ギアは、ゼロヨンの針の回転計が出す。
         /// </summary>
@@ -288,7 +294,7 @@ namespace Mocer.Hud
             string place = !running ? ""
                 : loop ? $"LAP {Mathf.Min(timer.Lap, session.Laps)}/{session.Laps}"
                 : $"ゴールまで {session.RemainingDistance / 1000f:0.00}km";
-            timingTitle.text = $"{ev.displayName}  {place}";
+            timingTitle.text = $"{storyTitle ?? ev.displayName}  {place}";
 
             EventRecord record = session.Record;
             if (drift)

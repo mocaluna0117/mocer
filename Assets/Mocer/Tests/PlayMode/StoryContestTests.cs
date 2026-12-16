@@ -113,6 +113,7 @@ namespace Mocer.Tests
             TelemetryHUD tele = Object.FindAnyObjectByType<TelemetryHUD>();
             tele.Refresh();
             StringAssert.Contains("1 本目", tele.storyNote, "タイムの欄に何本目かを出す");
+            Assert.AreEqual(spec.title, tele.storyTitle, "タイムの欄の見出しは、フリー走行の「ドリフト（2周）」でなく大会の名前");
             Capture("Logs/story_contest_start.png");
 
             // 1 本目: プレイヤーの車にドリフトの AI を乗せて、本当に 1 周走らせる
@@ -149,6 +150,7 @@ namespace Mocer.Tests
             Assert.AreEqual(off, contest.PlayerRuns[0].offTracks, "コースアウトと R の回数");
             Assert.IsFalse(contest.ResultShown, "まだ 2 本目がある");
             StringAssert.Contains("1 本目", contest.BoardNote, "走り終えた本の、罰則の中身を出す");
+            StringAssert.Contains("1 本目 おわり", tele.storyNote, "2 本目が始まるまでは、いま終えた本のことを出す（すぐ「2 本目」にしない）");
             Capture("Logs/story_contest_run1.png");
 
             // 少しあとに 2 本目が始まる（スタート位置へ戻り、相手の 2 本目が見える）

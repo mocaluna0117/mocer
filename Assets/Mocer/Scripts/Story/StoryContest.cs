@@ -115,6 +115,7 @@ namespace Mocer.Story
                 tele.showHelp = false;
                 tele.hideMoneyAndWeather = true;
                 tele.storyStatus = "R=コースに戻る（コースアウト 1 回と数える）";
+                tele.storyTitle = spec.title; // 見出しは「ドリフト（2周）」でなく大会の名前（1 周の大会なので）
             }
             lineBox.Build(transform, "StoryContestCanvas");
             BuildBoard();
@@ -345,9 +346,12 @@ namespace Mocer.Story
             }
             if (tele != null && session != null)
             {
-                int offNow = session.Result != null ? 0 : session.OffTrackCount + session.ResetCount;
-                tele.storyNote = ResultShown ? $"{spec.title}  結果 {Position} 位"
-                    : $"{runNo} 本目 / {spec.runs} 本   コースアウト {offNow} 回";
+                if (ResultShown) tele.storyNote = $"結果 {Position} 位";
+                else if (runRecorded && playerRuns.Count > 0)
+                    // 走り終えて、次の本を待っている間は、いま終えた本のコースアウトの回数（すぐ「2 本目」にしない）
+                    tele.storyNote = $"{playerRuns.Count} 本目 おわり   コースアウト {playerRuns[playerRuns.Count - 1].offTracks} 回";
+                else
+                    tele.storyNote = $"{runNo} 本目 / {spec.runs} 本   コースアウト {session.OffTrackCount + session.ResetCount} 回";
             }
         }
 
