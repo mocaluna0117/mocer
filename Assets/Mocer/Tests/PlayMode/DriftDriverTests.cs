@@ -87,6 +87,7 @@ namespace Mocer.Tests
             public long banked;          // そのコーナーでのドリフトで確定した点
             public int spins, offInside, offOutside, walls, recoveries;
             public float driftSeconds;
+            public int[] failPhase = new int[6]; // 失敗したときの走り方（立て直しに入る前の DriftDriver.Phase）ごとの回数
         }
 
         /// <summary>1 回の走りの結果。</summary>
@@ -94,7 +95,8 @@ namespace Mocer.Tests
         {
             public long score;
             public float seconds;
-            public int fails, recoveries, walls, reversals, resets;
+            public int fails, recoveries, walls, reversals, resets, shiftTries, shiftRefused;
+            public int[] entriesByGear = new int[8];
             public bool finished;
             public string stuckAt = ""; // 回りきれなかったときの、最後の様子
         }
@@ -110,7 +112,7 @@ namespace Mocer.Tests
         /// <summary>
         /// シーンを読み込み直して（前の走りの名残を消すため）、DriftDriver で湾岸を 1 周走り、コーナーごとの数を stats に足す。
         /// </summary>
-        IEnumerator RunOneLap(System.Action<DriftDriver> set, List<CornerStats> stats, RunResult result)
+        IEnumerator RunOneLap(System.Action<DriftDriver> set, List<CornerStats> stats, RunResult result, int laps = 1)
         {
             yield return Load("Circuit");
             yield return null;
@@ -139,8 +141,9 @@ namespace Mocer.Tests
             bool chainWas = false;
             long totalWas = 0;
             int lastDriftCorner = -1, recoveriesWas = 0;
+            DriftDriver.Phase lastPhase = DriftDriver.Phase.Grip;
             float startProgress = session.Progress.Progress, t;
-            for (t = 0f; t < 170f; t += Dt)
+            for (t = 0f; t < 170f * laps; t += Dt)
             {
                 car.command = ai.Drive(Dt);
                 car.Step(Dt);
@@ -148,6 +151,7 @@ namespace Mocer.Tests
                 session.Tick(Dt);
                 float here = path.WrapDistance(session.Progress.Distance);
                 int c = CornerAt(corners, here);
+                if (ai.State != DriftDriver.Phase.Recover) lastPhase = ai.State;
                 if (drift.Drifting)
                 {
                     if (c >= 0) { stats[c].driftSeconds += Dt; lastDriftCorner = c; }
@@ -161,7 +165,8 @@ namespace Mocer.Tests
                 }
                 if (chainWas && !drift.ChainActive)
                 {
-                    int fc = c >= 0 ? c : lastDriftCorner;
+                    // 失敗は、連続がドリフトしていたコーナーに数える（出口で流れて、次のコーナーの範囲で道の外へ出ることがある）
+                    int fc = lastDriftCorner >= 0 ? lastDriftCorner : c;
                     if (drift.Total > totalWas)
                     {
                         if (lastDriftCorner >= 0) stats[lastDriftCorner].banked += drift.Total - totalWas;
@@ -171,6 +176,7 @@ namespace Mocer.Tests
                         result.fails++;
                         if (fc >= 0)
                         {
+                            stats[fc].failPhase[(int)lastPhase]++;
                             string reason = drift.LastFailReason;
                             if (reason == "スピン") stats[fc].spins++;
                             else if (reason == "壁に接触") stats[fc].walls++;
@@ -181,7 +187,7 @@ namespace Mocer.Tests
                 }
                 chainWas = drift.ChainActive;
                 totalWas = drift.Total;
-                if (session.Progress.Progress - startProgress > lap + 30f) { result.finished = true; break; } // スタートの手前から 1 周
+                if (session.Progress.Progress - startProgress > lap * laps + 30f) { result.finished = true; break; } // スタートの手前から laps 周
             }
             drift.Finish();
             result.score = drift.Total;
@@ -189,6 +195,9 @@ namespace Mocer.Tests
             result.walls = car.WallHitCount;
             result.reversals = ai.Reversals;
             result.resets = ai.Resets;
+            result.shiftTries = ai.ShiftDownTries;
+            result.shiftRefused = ai.ShiftDownRefused;
+            System.Array.Copy(ai.EntriesByGear, result.entriesByGear, 8);
             if (!result.finished)
                 result.stuckAt = $"{path.WrapDistance(session.Progress.Distance):0}m 横{session.Progress.Lateral:+0.0;-0.0} {car.SpeedKmh:0}km/h {ai.State} 滑り{car.BodySlipAngleDeg:0}°";
             yield return Unload();
@@ -197,7 +206,7 @@ namespace Mocer.Tests
         /// <summary>
         /// DriftDriver の設定を変えて、湾岸を 1 周ずつ走り比べる。
         /// 少しの違いで結果が大きく変わる（連続は、確定すれば全部入り、失敗すれば全部消える）ので、1 つの設定を、
-        /// 目標の角度を少しずらした 8 通りで走らせて、中央の値で比べる。コーナーごとに、確定した点と失敗の理由も数える。
+        /// 目標の角度を少しずらした 16 通りで走らせて、中央の値で比べる。コーナーごとに、確定した点と失敗の理由も数える。
         /// </summary>
         [UnityTest]
         [Timeout(7200000)]
@@ -212,12 +221,20 @@ namespace Mocer.Tests
             var configs = new List<(string name, System.Action<DriftDriver> set)>
             {
                 ("基本", a => { }),
-                ("中は外のまま", a => a.gripCornerAware = false),
+                // 今日（2026-12-17）足した直しを切った、前（5b54bcc）の走りに近いもの（立て直しの狙い方・終え方とシフトダウンの決め方は、切れないので新しいまま）
+                ("前の走りに近い", a => { a.recoverTowardTrack = false; a.outwardLimit = 99f; a.anglePredictSeconds = 0f; a.gripCornerAware = false;
+                                         a.exitLateralGuard = false; a.linkSeconds = 0f; a.minEntrySpeed = 30f / 3.6f; a.entryGearsAbove = 9; }),
+                ("つながない", a => a.linkSeconds = 0f),
+                ("見張りなし", a => a.exitLateralGuard = false),
+                ("速いシフト", a => a.shiftRetrySeconds = 0.1f),
             };
             string only = System.Environment.GetEnvironmentVariable("MOCER_DRIFT_CONFIGS"); // 例: "基本,押し上限なし"
-            float[] jitter = { 0f, 0.3f, -0.3f, 0.6f, -0.6f, 0.9f, -0.9f, 1.2f };
+            float[] jitter = { 0f, 0.3f, -0.3f, 0.6f, -0.6f, 0.9f, -0.9f, 1.2f, -1.2f, 1.5f, -1.5f, 1.8f, -1.8f, 2.1f, -2.1f, 2.4f };
+            int laps = int.TryParse(System.Environment.GetEnvironmentVariable("MOCER_DRIFT_LAPS"), out int l) ? Mathf.Max(1, l) : 1; // 例: 2 = 大会と同じ 2 周
 
-            var log = new StringBuilder("ドリフトの AI の設定の比べ（Yogiri 280R・湾岸 1 周・8 通りずつ）:");
+            var log = new StringBuilder($"ドリフトの AI の設定の比べ（Yogiri 280R・湾岸 {laps} 周・{jitter.Length} 通りずつ）:");
+            // テストの最初の 2〜3 回は、同じ設定でも点が変わる（4 回目からは毎回同じ）。最初に 1 回走って捨てる
+            yield return RunOneLap(a => { }, new List<CornerStats>(), new RunResult(), 1);
             List<(float from, float to, float radius, float sign)> cornerList = null;
             foreach ((string name, System.Action<DriftDriver> set) in configs)
             {
@@ -225,13 +242,19 @@ namespace Mocer.Tests
                 var stats = new List<CornerStats>();
                 var scores = new List<long>();
                 var line = new StringBuilder();
-                int fails = 0, recoveries = 0, unfinished = 0, reversals = 0, resets = 0;
+                int fails = 0, recoveries = 0, unfinished = 0, reversals = 0, resets = 0, shiftTries = 0, shiftRefused = 0, transitions = 0;
+                var gears = new int[8];
                 var stuck = new StringBuilder();
                 float seconds = 0f;
                 foreach (float j in jitter)
                 {
                     var r = new RunResult();
-                    yield return RunOneLap(a => { set(a); a.targetAngle += j; }, stats, r);
+                    DriftDriver made = null;
+                    yield return RunOneLap(a => { set(a); a.targetAngle += j; made = a; }, stats, r, laps);
+                    transitions += made != null ? made.Transitions : 0;
+                    shiftTries += r.shiftTries;
+                    shiftRefused += r.shiftRefused;
+                    for (int g = 0; g < 8; g++) gears[g] += r.entriesByGear[g];
                     scores.Add(r.score);
                     fails += r.fails;
                     recoveries += r.recoveries;
@@ -251,13 +274,16 @@ namespace Mocer.Tests
                 long median = (scores[(scores.Count - 1) / 2] + scores[scores.Count / 2]) / 2;
                 long sum = 0;
                 foreach (long sc in scores) sum += sc;
-                log.Append($"\n  {name}: 中央 {median:N0} 点・平均 {sum / scores.Count:N0} 点（{line.ToString().Trim()}）・1 周 平均 {seconds / jitter.Length:0} 秒・失敗 {fails}・立て直し {recoveries}・バック {reversals}・戻す {resets}・回りきれず {unfinished}");
+                log.Append($"\n  {name}: 中央 {median:N0} 点・平均 {sum / scores.Count:N0} 点（{line.ToString().Trim()}）・1 回 平均 {seconds / jitter.Length:0} 秒・失敗 {fails}・立て直し {recoveries}・バック {reversals}・戻す {resets}・回りきれず {unfinished}・振り返し {transitions}・シフトダウン {shiftTries} 回（断られた {shiftRefused}）・入ったギア 2速 {gears[2]} 3速 {gears[3]}");
                 log.Append(stuck);
                 for (int i = 0; i < stats.Count && i < cornerList.Count; i++)
                 {
                     var c = cornerList[i];
                     var st = stats[i];
-                    log.Append($"\n    {c.from,5:0}m {(c.sign > 0 ? "右" : "左")}R{c.radius:0}: 確定 {st.banked,6:N0}  ドリフト {st.driftSeconds,4:0.0} 秒  回る {st.spins} 内へ {st.offInside} 外へ {st.offOutside} 壁 {st.walls}  立て直し {st.recoveries}");
+                    var phases = new StringBuilder();
+                    for (int k = 0; k < st.failPhase.Length; k++)
+                        if (st.failPhase[k] > 0) phases.Append($" {(DriftDriver.Phase)k}{st.failPhase[k]}");
+                    log.Append($"\n    {c.from,5:0}m {(c.sign > 0 ? "右" : "左")}R{c.radius:0}: 確定 {st.banked,6:N0}  ドリフト {st.driftSeconds,4:0.0} 秒  回る {st.spins} 内へ {st.offInside} 外へ {st.offOutside} 壁 {st.walls}  立て直し {st.recoveries}  失敗のとき:{phases}");
                 }
             }
             Debug.Log("[SCENARIO] " + log);

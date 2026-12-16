@@ -90,7 +90,15 @@ namespace Mocer.AI
         /// <summary>道がゆるくなるほど、曲がるキーをゆるめるか。</summary>
         public bool useTaper = true;
 
-        public enum Phase { Grip, Entry, Hold, Exit, Recover }
+        /// <summary>出口で、横に流れて道の縁へ向かっていたら、曲がるキーで道の内へ戻すか（出口で角度が残ったまま、道の外へ流れていた）。</summary>
+        public bool exitLateralGuard = true;
+        /// <summary>コーナーの終わりのすぐ先（何秒ぶんの道のり）に反対向きのコーナーがあれば、出口の処理をせず、そのまま反対へつなぐ（振り返し）。0 = つながない。
+        /// 出口の見張りと合わせて、湾岸 1 周を 8 通りずつ走り比べ、中央 12,246 → 15,445 点・平均 12,012 → 15,905 点（2026-12-17）。</summary>
+        public float linkSeconds = 1.8f;
+        /// <summary>シフトダウンが回りすぎで断られたとき、次に試すまでの秒数（ふつうは 0.4 秒ごと）。</summary>
+        public float shiftRetrySeconds = 0.4f;
+
+        public enum Phase { Grip, Entry, Hold, Exit, Recover, Link }
 
         /// <summary>いまの走り方。</summary>
         public Phase State { get; private set; }
@@ -112,6 +120,11 @@ namespace Mocer.AI
         public float TargetSpeed { get; private set; }
         /// <summary>直前に押したキー（テスト・調べ用）。</summary>
         public RawInput LastInput { get; private set; }
+        /// <summary>シフトダウンを試した回数と、回りすぎるので断られた回数（調べ用）。</summary>
+        public int ShiftDownTries { get; private set; }
+        public int ShiftDownRefused { get; private set; }
+        /// <summary>ドリフトに入ったときのギアごとの回数（調べ用。[2] = 2 速）。</summary>
+        public readonly int[] EntriesByGear = new int[8];
 
         readonly VehicleController car;
         readonly TrackPath path;
@@ -203,8 +216,14 @@ namespace Mocer.AI
                     bool slowing = raw.brake > 0.02f || raw.throttle < 0.35f;
                     if (slowing && car.Powertrain.Gear > driftGear && sinceShift > 0.4f && Mathf.Abs(soon) > minDriftCurvature)
                     {
-                        car.ShiftDown();
+                        ShiftDownTries++;
                         sinceShift = 0f;
+                        if (car.ShiftDown() == DownshiftResult.OverRev)
+                        {
+                            // まだ速すぎた: すぐに試し直す（0.4 秒待つと、その間に落ちきって、3 速のままドリフトに入っていた）
+                            ShiftDownRefused++;
+                            sinceShift = 0.4f - shiftRetrySeconds;
+                        }
                     }
                     // ドリフトで回れる速さまで落ちてから入る（速すぎるとサイドブレーキで回ってしまう）
                     int gear = car.Powertrain.Gear;
@@ -214,6 +233,7 @@ namespace Mocer.AI
                         Direction = aheadSign;
                         SetState(Phase.Entry);
                         Entries++;
+                        EntriesByGear[Mathf.Clamp(gear, 0, 7)]++;
                         assist.Reset(); // ここから補助を通す（前の操作の名残を消す）
                     }
                     break;
@@ -243,6 +263,11 @@ namespace Mocer.AI
                     float exitCheck = Curvature(d + Mathf.Max(4f, v * exitLookSeconds));
                     if (Mathf.Abs(exitCheck) < minDriftCurvature * 0.5f || Mathf.Sign(exitCheck) != Direction && !cornerAhead)
                     {
+                        if (linkSeconds > 0f && OppositeCornerWithin(d, Mathf.Max(10f, v * linkSeconds)))
+                        {
+                            SetState(Phase.Link);
+                            goto case Phase.Link;
+                        }
                         SetState(Phase.Exit);
                         goto case Phase.Exit;
                     }
@@ -276,10 +301,25 @@ namespace Mocer.AI
                     }
                     break;
                 }
+                case Phase.Link:
+                {
+                    // 反対向きのコーナーへつなぐ: 曲がるキーを離してアクセルは踏んだまま、補助のカウンターで車を振り戻す。
+                    // 次のコーナーが近づいたら（上の Hold の「反対向きのコーナーが続く」）、曲がるキーを反対へ押して振り返す
+                    raw.steer = ExitGuard(lat);
+                    raw.throttle = 1f;
+                    if (cornerAhead && aheadSign != Direction)
+                    {
+                        Direction = aheadSign;
+                        Transitions++;
+                        SetState(Phase.Hold);
+                    }
+                    else if (Mathf.Abs(slip) < 6f || phaseTime > 2.5f) SetState(Phase.Grip); // 角度が抜けた・つなげなかった
+                    break;
+                }
                 case Phase.Exit:
                 {
                     // 曲がるキーを離し、アクセルを控えて、補助に車をまっすぐに戻してもらう
-                    raw.steer = 0f;
+                    raw.steer = ExitGuard(lat);
                     raw.throttle = 0.5f;
                     if (Mathf.Abs(slip) < 6f) SetState(Phase.Grip);
                     else if (cornerAhead && phaseTime > 0.3f)
@@ -357,6 +397,30 @@ namespace Mocer.AI
                 return cmd;
             }
             return assist.Process(profile, raw, car, dt);
+        }
+
+        /// <summary>
+        /// 出口・つなぎの間の曲がるキー。ふつうは離す（0）。exitLateralGuard が入なら、少し先（0.8 秒）に道の縁（端から 1.5m）を
+        /// 越えそうなとき、道の内へ向けて押す（越えそうな量に合わせて強く）。
+        /// </summary>
+        float ExitGuard(float lat)
+        {
+            if (!exitLateralGuard) return 0f;
+            float predicted = lat + latVel * 0.8f;
+            float over = Mathf.Abs(predicted) - (halfWidth - 1.5f);
+            if (over <= 0f) return 0f;
+            return -Mathf.Sign(predicted) * Mathf.Clamp01(over * 0.3f);
+        }
+
+        /// <summary>いまのドリフトと反対向きのコーナー（minDriftCurvature より急）が、meters m 先までにあるか。</summary>
+        bool OppositeCornerWithin(float d, float meters)
+        {
+            for (float x = 4f; x <= meters; x += 4f)
+            {
+                float k = Curvature(d + x);
+                if (Mathf.Abs(k) > minDriftCurvature && Mathf.Sign(k) != Direction) return true;
+            }
+            return false;
         }
 
         void SetState(Phase next)
